@@ -1,0 +1,571 @@
+import type { AvailabilitySource, DayCapacityStatus } from '../../shared/capacityEngine.ts';
+import { DEFAULT_USER_TIMEZONE } from '../../shared/classRoutine.ts';
+import { formatRecurrenceSummary } from '../../shared/recurrenceEngine.ts';
+import { formatPreferenceSummary } from '../../shared/schedulingPreferences.ts';
+import { generateAIProposals, type ProposalAIService } from './aiProposalAdapter.ts';
+import { calculateHorizonCapacity } from './capacityCalculator.ts';
+import { analyzeConflictsAndAccounting } from './conflictAnalyzer.ts';
+import { validateSchedule } from './constraintValidator.ts';
+import { allocateByPriorityAndUrgency } from './priorityAllocator.ts';
+import { resolveRecurrenceSchedule } from './recurrenceResolver.ts';
+import { splitIntoSchedulableSessions } from './sessionSplitter.ts';
+import { getTodayDateInTimeZone, normalizeWorkItems } from './taskNormalizer.ts';
+import { optimizeTimeSlots } from './timeSlotOptimizer.ts';
+import type {
+  AICandidateTaskProposal,
+  AIProposalAdapterResult,
+  DistributionDraftOutput,
+  DistributionEngineRequest,
+  DistributionEngineResult,
+} from './types.ts';
+
+function groupProposalsByTargetId(
+  proposals?: AICandidateTaskProposal[]
+): Map<string, AICandidateTaskProposal[]> | undefined {
+  if (!proposals || proposals.length === 0) return undefined;
+  const map = new Map<string, AICandidateTaskProposal[]>();
+  for (const prop of proposals) {
+    if (!prop || !prop.targetId) continue;
+    const list = map.get(prop.targetId) ?? [];
+    list.push(prop);
+    map.set(prop.targetId, list);
+  }
+  return map.size > 0 ? map : undefined;
+}
+
+function addDaysYYYYMMDD(dayDate: string, days: number): string {
+  const ms = Date.parse(`${dayDate}T12:00:00Z`);
+  if (!Number.isFinite(ms)) return dayDate;
+  return new Date(ms + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+function generateNextDates(afterDate: string, count: number): string[] {
+  const out: string[] = [];
+  for (let i = 1; i <= count; i++) {
+    out.push(addDaysYYYYMMDD(afterDate, i));
+  }
+  return out;
+}
+
+function runSingleHorizonPass(params: {
+  request: DistributionEngineRequest;
+  aiProposalsByTargetId?: Map<string, AICandidateTaskProposal[]>;
+  aiResult?: AIProposalAdapterResult;
+  safetyLimitReached: boolean;
+  maxHorizonDays?: number;
+  initialHorizonDays: number;
+}) {
+  const {
+    request,
+    aiProposalsByTargetId,
+    aiResult,
+    safetyLimitReached,
+    maxHorizonDays,
+    initialHorizonDays,
+  } = params;
+  const timeZone = request.timeZone || DEFAULT_USER_TIMEZONE;
+  const todayDate = request.todayDate || getTodayDateInTimeZone(timeZone);
+  const targetTitleById = new Map(request.targets.map((t) => [t.id, t.title]));
+
+  // 1. Normalize Targets, Existing Pending/Partial Tasks, and AI Proposals
+  const normalization = normalizeWorkItems(
+    {
+      ...request,
+      todayDate,
+      timeZone,
+    },
+    aiProposalsByTargetId
+  );
+
+  // 2. Calculate Daily Usable Capacity & Free Intervals across Horizon
+  const capacity = calculateHorizonCapacity({
+    request: {
+      ...request,
+      todayDate,
+      timeZone,
+    },
+    preservedLockedTasks: normalization.preservedLockedTasks,
+    preservedInProgressTasks: normalization.preservedInProgressTasks,
+  });
+
+  // 3. Resolve Recurrence Rules, Eligibility & Regular Must Occurrences
+  const recurrence = resolveRecurrenceSchedule({
+    workItems: normalization.workItems,
+    horizonDates: capacity.orderedDates,
+    todayDate,
+    subcategories: request.subcategories,
+    existingTasks: request.existingTasks,
+  });
+
+  // 4. Priority-First & Capacity-Aware Allocation (Regular Must -> Critical -> High -> Medium -> Low)
+  const allocation = allocateByPriorityAndUrgency({
+    mandatoryByDate: recurrence.mandatoryByDate,
+    flexibleItems: recurrence.flexibleItems,
+    daysByDate: capacity.daysByDate,
+    orderedDates: capacity.orderedDates,
+  });
+
+  // 5. Session Splitting & Consolidation
+  const splitting = splitIntoSchedulableSessions({
+    allocationsByDate: allocation.allocationsByDate,
+    daysByDate: capacity.daysByDate,
+    orderedDates: capacity.orderedDates,
+  });
+
+  // 6. Time Slot Optimization (Soft Preferred Windows + Deterministic Fallback)
+  const optimization = optimizeTimeSlots({
+    sessionsByDate: splitting.sessionsByDate,
+    daysByDate: capacity.daysByDate,
+    orderedDates: capacity.orderedDates,
+  });
+
+  // 7. Independent Constraint Validation Gate
+  const itemsByWorkKey = new Map(normalization.workItems.map((w) => [w.workKey, w]));
+  const validation = validateSchedule({
+    placedSessions: optimization.placedSessions,
+    daysByDate: capacity.daysByDate,
+    completedSourceIds: normalization.completedSourceIds,
+    todayDate,
+    horizonDates: capacity.orderedDates,
+    itemsByWorkKey,
+  });
+
+  // 8. Conflict Diagnostics, Capacity Breakdown & Accounting Summary
+  const analysis = analyzeConflictsAndAccounting({
+    request: {
+      ...request,
+      todayDate,
+      timeZone,
+    },
+    normalization,
+    recurrence,
+    capacity,
+    allocation,
+    splitting,
+    optimization,
+    validation,
+    aiWarnings: aiResult?.warnings,
+    safetyLimitReached,
+    maxHorizonDays,
+  });
+
+  const sessionIndexByKey = new Map<string, number>();
+  validation.acceptedSessions.forEach((s, idx) => {
+    sessionIndexByKey.set(s.sessionKey, idx);
+  });
+
+  const tasks: DistributionDraftOutput[] = validation.acceptedSessions.map((s) => {
+    const depIndices = s.dependsOnSessionKeys
+      .map((dk) => sessionIndexByKey.get(dk))
+      .filter((idx): idx is number => idx !== undefined);
+    const normItem = itemsByWorkKey.get(s.workKey);
+
+    const recurrenceSummary = s.matchedSubcategory
+      ? formatRecurrenceSummary(
+          s.matchedSubcategory.recurrenceType,
+          s.matchedSubcategory.recurrenceConfig,
+          {
+            startDate: s.matchedSubcategory.startDate,
+            endDate: s.matchedSubcategory.endDate,
+          }
+        )
+      : formatPreferenceSummary(s.effectivePrefs, targetTitleById);
+
+    return {
+      workKey: s.workKey,
+      targetId: s.targetId,
+      dayDate: s.dayDate,
+      title: s.title,
+      category: s.category,
+      environmentCategoryId: s.environmentCategoryId,
+      subcategoryId: s.subcategoryId,
+      subcategory: s.subcategory,
+      plannedUnits: s.plannedUnits,
+      ...(s.preservedCompletedUnits > 0 ? { completedUnits: s.preservedCompletedUnits } : {}),
+      ...(s.alreadyCompletedMinutes > 0
+        ? { alreadyCompletedMinutes: s.alreadyCompletedMinutes }
+        : {}),
+      unitLabel: s.unitLabel,
+      estimatedMinutes: s.estimatedMinutes,
+      timeBlock: s.timeBlock,
+      scheduledTime: s.scheduledTime,
+      endTime: s.endTime,
+      aiRationale: s.aiRationale,
+      priority: s.priority,
+      dueDate: s.dueDate,
+      energyRequirement: s.energyRequirement,
+      recurrenceSummary,
+      ...(normItem?.taskRecurrence ? { recurrence: normItem.taskRecurrence } : {}),
+      preferenceCompatibility: s.preferenceMatch,
+      sourceTaskId: s.sourceTaskId,
+      splitGroupId: s.splitGroupId,
+      partIndex: s.partIndex,
+      partTotal: s.partTotal,
+      stepNumber: s.partIndex,
+      stepTotal: s.partTotal,
+      ...(depIndices.length > 0 ? { dependencyIndex: depIndices } : {}),
+      ...(s.dependsOnSessionKeys.length > 0
+        ? { dependsOnSessionKeys: s.dependsOnSessionKeys }
+        : {}),
+      isRegularMust: s.isRegularMust,
+      schedulingPreferences: s.effectivePrefs,
+      scheduleExplanation: s.scheduleExplanation,
+    };
+  });
+
+  const availabilitySourceSummary: Record<AvailabilitySource, number> = {
+    daily_override: 0,
+    recurring_weekday: 0,
+    weekend_rule: 0,
+    weekday_rule: 0,
+    missing_fallback: 0,
+  };
+  const dayCapacityStatusByDate: Record<string, DayCapacityStatus> = {};
+
+  for (const dayDate of capacity.orderedDates) {
+    const day = capacity.daysByDate.get(dayDate)!;
+    availabilitySourceSummary[day.computation.availabilitySource]++;
+    dayCapacityStatusByDate[dayDate] = day.computation.capacityStatus;
+  }
+
+  const missedTasksConsideredCount = normalization.workItems.filter(
+    (w) => w.sourceKind === 'existing_task' && w.existingDayDate && w.existingDayDate < todayDate
+  ).length;
+
+  const usingAI =
+    request.distributionMode === 'ai' &&
+    Boolean(aiProposalsByTargetId && aiProposalsByTargetId.size > 0) &&
+    !aiResult?.usedFallbackToManual;
+
+  const effectiveHorizonDays = capacity.orderedDates.length;
+  const extendedDatesCount = Math.max(0, effectiveHorizonDays - initialHorizonDays);
+
+  const horizonStatus: DistributionEngineResult['horizonStatus'] = safetyLimitReached
+    ? 'incomplete'
+    : analysis.pendingItems.length > 0
+    ? 'complete_with_pending'
+    : 'complete';
+
+  const strategySummary =
+    aiResult?.strategySummary ||
+    `Scheduled ${tasks.length} session(s) (${analysis.weeklyBalance.totalScheduledMinutes}m of ${analysis.weeklyBalance.totalAvailableCapacityMinutes}m usable capacity) across ${effectiveHorizonDays} day(s).`;
+
+  const weeklyPacingNote =
+    aiResult?.weeklyPacingNote ||
+    (safetyLimitReached
+      ? `Reached horizon safety limit (${maxHorizonDays} days); ${analysis.pendingItems.length} item(s) remain incomplete.`
+      : extendedDatesCount > 0 && analysis.pendingItems.length === 0
+      ? `Extended horizon by ${extendedDatesCount} day(s) to schedule all eligible work within daily capacity.`
+      : analysis.unscheduledItems.length > 0
+      ? `${analysis.unscheduledItems.length} item(s) remain pending due to hard constraints or horizon bounds.`
+      : `Remaining capacity across horizon: ${analysis.weeklyBalance.totalRemainingCapacityMinutes ?? 0}m.`);
+
+  const result: DistributionEngineResult = {
+    tasks,
+    dailyBreakdown: analysis.dailyBreakdown,
+    weeklyBalance: analysis.weeklyBalance,
+    conflicts: analysis.conflicts,
+    unscheduledItems: analysis.unscheduledItems,
+    pendingItems: analysis.pendingItems,
+    brandAnalytics: analysis.brandAnalytics,
+    accounting: analysis.accounting,
+    rebalanceSummary: {
+      mode: request.mode,
+      preservedCompletedCount: normalization.preservedCompletedTasks.length,
+      preservedLockedCount: normalization.preservedLockedTasks.length,
+      missedTasksConsideredCount,
+      rescheduledPendingCount: normalization.replacedTaskIds.length,
+      replacedTaskIds: normalization.replacedTaskIds,
+    },
+    replacedTaskIds: normalization.replacedTaskIds,
+    preservedCompletedCount: normalization.preservedCompletedTasks.length,
+    preservedLockedCount: normalization.preservedLockedTasks.length,
+    preservedInProgressCount: normalization.preservedInProgressTasks.length,
+    strategySummary,
+    weeklyPacingNote,
+    distributionMode: request.distributionMode,
+    generationMethod: usingAI ? 'ai' : 'deterministic',
+    modelId: aiResult?.aiMeta?.model,
+    aiMeta: aiResult?.aiMeta,
+    availabilitySourceSummary,
+    dayCapacityStatusByDate,
+    validationViolations: validation.violations,
+    normalizationWarnings: normalization.normalizationWarnings,
+    horizonStatus,
+    safetyLimitReached,
+    initialHorizonDays,
+    effectiveHorizonDays,
+    extendedDatesCount,
+    ...(maxHorizonDays !== undefined ? { maxHorizonDays } : {}),
+  };
+
+  return {
+    result,
+    normalization,
+    recurrence,
+    allocation,
+    optimization,
+    validation,
+    orderedDates: capacity.orderedDates,
+  };
+}
+
+function hasExtendableUnscheduledWork(params: {
+  pass: ReturnType<typeof runSingleHorizonPass>;
+  lastHorizonDate: string;
+}): boolean {
+  const { pass, lastHorizonDate } = params;
+  const itemsByWorkKey = new Map(pass.normalization.workItems.map((w) => [w.workKey, w]));
+
+  const unplacedOrRejectedWorkKeys = new Set<string>([
+    ...pass.allocation.unallocatedRecords
+      .filter((r) => {
+        const item = itemsByWorkKey.get(r.workKey);
+        return item && !item.isRegularMust;
+      })
+      .map((r) => r.workKey),
+    ...pass.optimization.unplacedSessions
+      .filter((u) => !u.session.isRegularMust)
+      .map((u) => u.session.workKey),
+    ...pass.validation.rejectedSessions
+      .filter((r) => {
+        const item = itemsByWorkKey.get(r.workKey);
+        return item && !item.isRegularMust;
+      })
+      .map((r) => r.workKey),
+  ]);
+
+  if (unplacedOrRejectedWorkKeys.size === 0) {
+    return false;
+  }
+
+  // Classify each unresolved non-recurring work item: is it permanently hard-blocked or potentially schedulable on future dates?
+  const hardBlockedCache = new Map<string, boolean>();
+  const isPermanentlyHardBlocked = (workKey: string, visiting = new Set<string>()): boolean => {
+    if (hardBlockedCache.has(workKey)) return hardBlockedCache.get(workKey)!;
+    if (visiting.has(workKey)) return true;
+    visiting.add(workKey);
+
+    const item = itemsByWorkKey.get(workKey);
+    if (!item) {
+      hardBlockedCache.set(workKey, true);
+      return true;
+    }
+
+    // Ineligible diagnostics (contradiction, archived, inactive, exhausted specific_dates, past dueDate)
+    const inelig = pass.recurrence.ineligibleDiagnostics.find((d) => d.workKey === workKey);
+    if (inelig) {
+      if (
+        inelig.reasonCode === 'INVALID_RECURRENCE_CONFIGURATION' ||
+        inelig.reasonCode === 'SUBCATEGORY_INACTIVE' ||
+        inelig.reasonCode === 'CATEGORY_OR_SUBCATEGORY_ARCHIVED' ||
+        inelig.reasonCode === 'DEADLINE_WINDOW_EXHAUSTED'
+      ) {
+        hardBlockedCache.set(workKey, true);
+        return true;
+      }
+    }
+
+    if (item.environmentArchived || (item.matchedSubcategory && item.matchedSubcategory.status !== 'active')) {
+      hardBlockedCache.set(workKey, true);
+      return true;
+    }
+
+    // Deadline already reached or passed
+    if (item.dueDate && item.dueDate <= lastHorizonDate) {
+      hardBlockedCache.set(workKey, true);
+      return true;
+    }
+
+    // Specific dates with no future dates remaining
+    if (item.effectivePrefs.workFrequency === 'specific_dates') {
+      const hasFutureSpecific = (item.effectivePrefs.specificDates ?? []).some(
+        (d) => d > lastHorizonDate
+      );
+      if (!hasFutureSpecific) {
+        hardBlockedCache.set(workKey, true);
+        return true;
+      }
+    }
+
+    // Task recurrence endDate reached
+    if (item.taskRecurrence?.endDate && item.taskRecurrence.endDate <= lastHorizonDate) {
+      hardBlockedCache.set(workKey, true);
+      return true;
+    }
+
+    // Fixed-time item colliding with protected sleep window
+    const fixedSleepCollision = pass.optimization.unplacedSessions.some(
+      (u) =>
+        u.session.workKey === workKey &&
+        item.isFixedTime &&
+        u.reasonCode === 'sleep_protected_overlap'
+    );
+    if (fixedSleepCollision) {
+      hardBlockedCache.set(workKey, true);
+      return true;
+    }
+
+    // Dependency on a permanently hard-blocked prerequisite
+    for (const depKey of item.dependsOnWorkKeys) {
+      if (isPermanentlyHardBlocked(depKey, visiting)) {
+        hardBlockedCache.set(workKey, true);
+        return true;
+      }
+    }
+
+    hardBlockedCache.set(workKey, false);
+    return false;
+  };
+
+  for (const wk of unplacedOrRejectedWorkKeys) {
+    if (!isPermanentlyHardBlocked(wk)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function executeDeterministicPipeline(params: {
+  request: DistributionEngineRequest;
+  aiProposalsByTargetId?: Map<string, AICandidateTaskProposal[]>;
+  aiResult?: AIProposalAdapterResult;
+}): DistributionEngineResult {
+  const { request, aiProposalsByTargetId, aiResult } = params;
+  const initialDates = [...new Set(request.datesToPlan)].sort();
+  const initialHorizonDays = initialDates.length;
+
+  if (!request.unlimitedHorizon || initialDates.length === 0) {
+    return runSingleHorizonPass({
+      request: {
+        ...request,
+        datesToPlan: initialDates,
+      },
+      aiProposalsByTargetId,
+      aiResult,
+      safetyLimitReached: false,
+      initialHorizonDays,
+    }).result;
+  }
+
+  const maxHorizonDays = Math.max(
+    initialHorizonDays,
+    Math.min(365, Math.round(Number(request.maxHorizonDays) || 180))
+  );
+  const chunkDays = Math.max(1, Math.min(30, Math.round(Number(request.horizonChunkDays) || 7)));
+
+  let currentDates = [...initialDates];
+  let pass = runSingleHorizonPass({
+    request: {
+      ...request,
+      datesToPlan: currentDates,
+    },
+    aiProposalsByTargetId,
+    aiResult,
+    safetyLimitReached: false,
+    maxHorizonDays,
+    initialHorizonDays,
+  });
+
+  while (
+    hasExtendableUnscheduledWork({
+      pass,
+      lastHorizonDate: currentDates[currentDates.length - 1],
+    }) &&
+    currentDates.length < maxHorizonDays
+  ) {
+    const remainingBudget = maxHorizonDays - currentDates.length;
+    const step = Math.min(chunkDays, remainingBudget);
+    const nextChunk = generateNextDates(currentDates[currentDates.length - 1], step);
+    currentDates = [...currentDates, ...nextChunk];
+
+    pass = runSingleHorizonPass({
+      request: {
+        ...request,
+        datesToPlan: currentDates,
+      },
+      aiProposalsByTargetId,
+      aiResult,
+      safetyLimitReached: false,
+      maxHorizonDays,
+      initialHorizonDays,
+    });
+  }
+
+  const stillHasExtendableWork = hasExtendableUnscheduledWork({
+    pass,
+    lastHorizonDate: currentDates[currentDates.length - 1],
+  });
+  const safetyLimitReached = stillHasExtendableWork && currentDates.length >= maxHorizonDays;
+
+  // Trim trailing unused extended dates (beyond the last date carrying any non-recurring task) so we do not spawn extra trailing recurring tasks
+  const initialLastDate = initialDates[initialDates.length - 1];
+  if (!safetyLimitReached && currentDates.length > initialDates.length) {
+    let maxNonRecurringDate = initialLastDate;
+    for (const t of pass.result.tasks) {
+      if (!t.isRegularMust && t.dayDate > maxNonRecurringDate) {
+        maxNonRecurringDate = t.dayDate;
+      }
+    }
+    const trimmedDates = currentDates.filter((d) => d <= maxNonRecurringDate);
+    if (trimmedDates.length >= initialDates.length && trimmedDates.length < currentDates.length) {
+      pass = runSingleHorizonPass({
+        request: {
+          ...request,
+          datesToPlan: trimmedDates,
+        },
+        aiProposalsByTargetId,
+        aiResult,
+        safetyLimitReached: false,
+        maxHorizonDays,
+        initialHorizonDays,
+      });
+      return pass.result;
+    }
+  }
+
+  if (safetyLimitReached) {
+    pass = runSingleHorizonPass({
+      request: {
+        ...request,
+        datesToPlan: currentDates,
+      },
+      aiProposalsByTargetId,
+      aiResult,
+      safetyLimitReached: true,
+      maxHorizonDays,
+      initialHorizonDays,
+    });
+  }
+
+  return pass.result;
+}
+
+export function runDeterministicDistribution(
+  request: DistributionEngineRequest
+): DistributionEngineResult {
+  return executeDeterministicPipeline({
+    request,
+    aiProposalsByTargetId: groupProposalsByTargetId(request.aiProposalsOverride),
+  });
+}
+
+export async function runDistributionEngine(
+  request: DistributionEngineRequest,
+  deps?: { aiService?: ProposalAIService }
+): Promise<DistributionEngineResult> {
+  const overrideMap = groupProposalsByTargetId(request.aiProposalsOverride);
+  if (request.distributionMode !== 'ai' || overrideMap) {
+    return executeDeterministicPipeline({
+      request,
+      aiProposalsByTargetId: overrideMap,
+    });
+  }
+
+  const aiResult = await generateAIProposals(request, deps?.aiService);
+  return executeDeterministicPipeline({
+    request,
+    aiProposalsByTargetId: aiResult.proposalsByTargetId,
+    aiResult,
+  });
+}

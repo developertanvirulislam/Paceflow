@@ -1,0 +1,1602 @@
+PACEFLOW: FINAL PRODUCTION VERIFICATION + CATEGORY, SUBCATEGORY & RECURRENCE IMPLEMENTATION
+
+Project: My Growth OS / PaceFlow
+
+You are working on the existing PaceFlow application.
+
+Your task is to continue from the latest implementation state, complete the remaining end-to-end production verification, and implement the new Category, Subcategory and Recurrence Management module.
+
+IMPORTANT: Several major features have already been implemented and locally tested. Do not rebuild them or unnecessarily rewrite working code.
+
+Preserve existing functionality, architecture, database records and integrations.
+
+PART 1: CURRENT IMPLEMENTATION STATE
+
+The following features have already been implemented according to the latest development report.
+
+1. VAPID and Web Push
+
+Unified VAPID key resolution.
+
+ECDSA P-256 validation.
+
+VAPID subject validation.
+
+VAPID status and diagnostics endpoint.
+
+Service Worker and browser subscription diagnostics.
+
+Separate server readiness, browser permission and subscription states.
+
+Reported local verification: 6/6 notification tests passed.
+
+Remaining verification:
+
+Production VAPID configuration.
+
+Real Android Chrome subscription.
+
+Firestore subscription persistence.
+
+Actual OS notification delivery.
+
+Cross-device behavior.
+
+2. Notion Synchronization
+
+Token and encryption key validation.
+
+Database UUID validation.
+
+Notion schema reconciliation.
+
+Outbox retry handling.
+
+Sync history pagination and filtering.
+
+Firestore security rules for Notion integration.
+
+Reported local verification: 5/5 Notion tests passed.
+
+Remaining verification:
+
+Actual Notion workspace connection.
+
+Real page creation.
+
+Existing page update.
+
+Duplicate prevention.
+
+Real Sync History confirmation.
+
+3. Context-Aware Scheduling Preferences
+
+Already implemented:
+
+Shared Target and Task scheduling preference schemas.
+
+Preference contradiction validation.
+
+Target-to-Task inheritance.
+
+Explicit Task overrides.
+
+Preference source tracking.
+
+SchedulingPreferencesEditor.
+
+Global weekly optimizer integration.
+
+Selected-day scheduling.
+
+Excluded-day rules.
+
+Preferred time windows.
+
+Fixed, Preferred and Flexible time modes.
+
+Dependency handling.
+
+Break spacing.
+
+ConflictReasonCode diagnostics.
+
+Alternatives for scheduling conflicts.
+
+Reported local verification:
+
+64/64 backend tests passed.
+
+TypeScript check passed.
+
+Production compilation succeeded.
+
+Remaining verification:
+
+Full browser interaction.
+
+Mobile UI interaction.
+
+Real schedule behavior across Daily, Weekly, Monthly and Custom views.
+
+Treat these features as existing functionality.
+
+Do not duplicate their schemas, editors, validation systems or scheduling algorithms.
+
+PART 2: FINAL END-TO-END PRODUCTION VERIFICATION
+
+Before implementing the new module, verify the existing functionality.
+
+2.1 Production VAPID Verification
+
+Inspect the deployed environment.
+
+Verify:
+
+VAPID_PUBLIC_KEY.
+
+VAPID_PRIVATE_KEY.
+
+VAPID_SUBJECT.
+
+Public/private key consistency.
+
+Production API base URL.
+
+Correct Service Worker registration.
+
+Backend subscription endpoint.
+
+Firestore persistence.
+
+Do not use ephemeral development VAPID keys in production.
+
+Do not expose private keys.
+
+Do not regenerate an existing production key pair automatically.
+
+Using the published HTTPS application:
+
+Open PaceFlow on Android Chrome.
+
+Grant notification permission.
+
+Register the Service Worker.
+
+Subscribe using the production VAPID public key.
+
+Verify backend registration.
+
+Verify Firestore persistence.
+
+Send an actual test notification.
+
+Confirm receipt in Android's notification tray.
+
+Test after closing the browser.
+
+Verify multiple devices independently.
+
+Clearly distinguish configuration readiness from actual notification delivery.
+
+If physical device testing is unavailable, mark it as BLOCKED rather than claiming success.
+
+2.2 Real Notion Workspace Verification
+
+Using an authorized Notion integration:
+
+Connect the actual Notion workspace.
+
+Verify parent page and database permissions.
+
+Create a new PaceFlow Task.
+
+Run Manual Sync.
+
+Confirm the actual Notion page exists.
+
+Update the same Task in PaceFlow.
+
+Sync again.
+
+Confirm the existing Notion page is updated.
+
+Run sync repeatedly.
+
+Confirm no duplicate pages are created.
+
+Test:
+
+Invalid credentials.
+
+Invalid database IDs.
+
+Insufficient permissions.
+
+Notion API failures.
+
+Partial batch failures.
+
+Verify Sync History only reports success after a confirmed Notion API operation.
+
+Do not use mocked responses as proof of live synchronization.
+
+Maintain one-way synchronization:
+
+PaceFlow → Notion.
+
+Notion edits must never overwrite PaceFlow Tasks.
+
+2.3 Scheduling Preference UI Verification
+
+Use the actual application UI.
+
+Test:
+
+Create Target with Daily frequency and Early Morning preference.
+
+Edit Target preferences.
+
+Create a Task inheriting Target preferences.
+
+Override Task time preference.
+
+Verify explicit Task settings take precedence.
+
+Reset override and verify inheritance.
+
+Create Fixed Time Task.
+
+Create Preferred Time Task.
+
+Create Flexible Task.
+
+Test excluded weekdays.
+
+Test selected weekdays.
+
+Test session duration constraints.
+
+Test dependencies.
+
+Test contradictory preference validation.
+
+Verify settings persist after reload and re-login.
+
+2.4 Global Workload Verification
+
+Run actual scheduling through:
+
+Daily.
+
+Weekly.
+
+Monthly.
+
+Custom date range.
+
+Verify:
+
+Daily required work is not silently omitted.
+
+Critical deadlines receive appropriate priority.
+
+Low-priority flexible work can be deferred.
+
+Preferred time windows are respected when possible.
+
+Fixed-time constraints are never violated.
+
+Insufficient capacity produces visible conflicts.
+
+Alternatives are valid.
+
+Existing approved schedule revisions remain intact.
+
+All views must use the same active scheduling engine and schedule revision.
+
+2.5 Mobile UI Verification
+
+Test:
+
+Target Creation.
+
+Target Edit.
+
+Task Detail.
+
+Scheduling Preferences.
+
+AI Distributor.
+
+Conflict alternatives.
+
+Verify:
+
+No horizontal overflow.
+
+No inaccessible controls.
+
+Advanced settings expand and collapse correctly.
+
+Save and update feedback is visible.
+
+Conflict messages are readable.
+
+Mobile layouts remain usable.
+
+PART 3: NEW MODULE: CUSTOM CATEGORY, SUBCATEGORY & RECURRENCE MANAGEMENT ENGINE
+
+Implement a flexible hierarchical Category and Subcategory management system.
+
+Users must be able to create custom Subcategories under existing or newly created Categories and independently configure their recurrence patterns.
+
+This module must integrate with the existing:
+
+Target system.
+
+Task system.
+
+Scheduling Preferences Engine.
+
+Global Workload Optimizer.
+
+Personal Execution History.
+
+Analytics.
+
+AI Assistant.
+
+Do not implement a separate scheduling engine.
+
+3.1 Category and Subcategory Hierarchy
+
+Support:
+
+Category → Subcategory → Targets → Tasks → Scheduled Sessions.
+
+Users must be able to:
+
+Create custom Categories.
+
+Edit Categories.
+
+Rename Categories.
+
+Assign Category icons and colors.
+
+Create multiple Subcategories under each Category.
+
+Rename Subcategories.
+
+Edit Subcategory descriptions.
+
+Assign icons and colors.
+
+Reorder Subcategories.
+
+Activate or deactivate Subcategories.
+
+Archive Subcategories.
+
+Delete Categories or Subcategories safely when permitted.
+
+View related Targets and Tasks.
+
+Do not hardcode the entire Category structure.
+
+Make the system dynamically configurable.
+
+Preserve existing built-in Categories and user data.
+
+Maintain Fabricode and Tara as separate business areas and preserve their independent records.
+
+3.2 Subcategory Recurrence Types
+
+Each Subcategory must independently support the following scheduling patterns.
+
+A. Daily / Regular
+
+Schedule eligible work every day.
+
+Example:
+Tafseer, daily.
+
+B. Alternate Days
+
+Schedule every two days based on a configurable start date.
+
+Example:
+Starting 23 November:
+
+23, 25, 27, 29 November.
+
+C. Odd Calendar Dates
+
+Schedule on actual calendar dates:
+
+1, 3, 5, 7, 9, 11 and so on.
+
+Example:
+Fabricode Marketing on odd dates.
+
+D. Even Calendar Dates
+
+Schedule on actual calendar dates:
+
+2, 4, 6, 8, 10, 12 and so on.
+
+Example:
+Academic Revision on even dates.
+
+E. Selected Weekdays
+
+Allow independent selection of:
+
+Saturday.
+
+Sunday.
+
+Monday.
+
+Tuesday.
+
+Wednesday.
+
+Thursday.
+
+Friday.
+
+F. Weekly Frequency
+
+Allow the user to configure how many sessions per week are required.
+
+Allow preferred weekdays.
+
+G. Custom Interval
+
+Allow recurrence every X days.
+
+Example:
+
+Every 3 days.
+
+Every 5 days.
+
+Every 7 days.
+
+H. Specific Dates
+
+Allow multiple explicitly selected calendar dates.
+
+I. Flexible
+
+Allow the scheduler to choose suitable dates based on:
+
+Workload.
+
+Deadline.
+
+Available capacity.
+
+Priority.
+
+Preferred time.
+
+Other scheduling preferences.
+
+J. Custom Rule
+
+Keep the recurrence architecture extensible for future custom recurrence patterns.
+
+3.3 Important Recurrence Distinctions
+
+Do not treat these patterns as equivalent.
+
+Odd/Even Dates:
+Based on the actual local calendar date.
+
+Alternate Days:
+Based on the configured starting date and interval.
+
+Selected Weekdays:
+Based on selected weekday values.
+
+Weekly Frequency:
+Based on the required number of sessions per week.
+
+Custom Interval:
+Based on a configurable number of days.
+
+Use Asia/Dhaka as the default timezone.
+
+Handle:
+
+Month transitions.
+
+Year transitions.
+
+February.
+
+Leap years.
+
+Date boundaries.
+
+Timezone conversion.
+
+Use deterministic, timezone-aware date calculations.
+
+Never rely on inconsistent UTC/local date conversions.
+
+3.4 Subcategory Configuration
+
+Each Subcategory should support:
+
+Name.
+
+Description.
+
+Parent Category ID.
+
+Icon.
+
+Color.
+
+Recurrence type.
+
+Recurrence configuration.
+
+Start date.
+
+Optional end date.
+
+Preferred time windows.
+
+Time flexibility.
+
+Priority.
+
+Active/inactive status.
+
+Optional scheduling instructions.
+
+Reuse existing Scheduling Preferences fields and validation wherever possible.
+
+Avoid creating duplicate preference models.
+
+3.5 Category Management UI
+
+Create a dedicated Category Management interface.
+
+Users should be able to:
+
+View all Categories.
+
+Expand a Category.
+
+View its Subcategories.
+
+Create a Subcategory.
+
+Edit Subcategory details.
+
+Configure recurrence.
+
+Configure preferred time.
+
+Set priority.
+
+Activate or deactivate a Subcategory.
+
+Archive a Subcategory.
+
+Integrate Category and Subcategory selection into:
+
+Target Creation.
+
+Target Edit.
+
+Relevant Task views.
+
+Analytics filters.
+
+Use progressive disclosure for advanced settings.
+
+Keep the UI compact, intuitive and mobile-friendly.
+
+Display understandable recurrence summaries:
+
+Daily.
+
+Odd dates.
+
+Even dates.
+
+Every other day starting 23 November.
+
+Saturday, Monday and Wednesday.
+
+Three sessions per week.
+
+Every 3 days.
+
+3.6 Target and Task Integration
+
+Allow every Target to belong to a Category and optionally a Subcategory.
+
+Tasks should inherit the Subcategory recurrence and scheduling defaults through their Target.
+
+Use this precedence:
+
+Explicit Task-level settings.
+
+Explicit Target-level settings.
+
+Subcategory-level defaults.
+
+Category-level defaults.
+
+System defaults.
+
+Maintain preference source metadata.
+
+When a Target changes Subcategory:
+
+Preserve explicit Target preferences.
+
+Preserve explicit Task preferences.
+
+Update inherited defaults where appropriate.
+
+Show the user what future scheduling may change.
+
+Require confirmation before resetting explicit settings.
+
+Do not silently overwrite user-configured preferences.
+
+3.7 Global Scheduling Engine Integration
+
+Integrate Subcategory recurrence into the existing global optimizer.
+
+All scheduling views must respect the same recurrence rules:
+
+Daily.
+
+Weekly.
+
+Monthly.
+
+Custom date range.
+
+The scheduler must evaluate the complete requested date range.
+
+Respect:
+
+Daily recurrence.
+
+Odd calendar dates.
+
+Even calendar dates.
+
+Alternate days.
+
+Selected weekdays.
+
+Weekly frequency.
+
+Custom intervals.
+
+Specific dates.
+
+Flexible recurrence.
+
+Target scheduling preferences.
+
+Task-level overrides.
+
+Priority.
+
+Deadlines.
+
+Dependencies.
+
+Fixed commitments.
+
+Available capacity.
+
+Preferred time windows.
+
+Do not generate independent schedules that contradict one another.
+
+A required recurring task must not silently disappear.
+
+If required work cannot fit within available capacity, generate a visible scheduling conflict.
+
+Recurrence is not permission to exceed daily capacity.
+
+3.8 Daily Distribution Examples
+
+The following examples must work:
+
+Tafseer: Daily.
+
+Academic Study: Even Calendar Dates.
+
+English Vocabulary: Odd Calendar Dates.
+
+Fabricode Marketing: Alternate Days.
+
+Tara Design Review: Selected Weekdays.
+
+Business Research: Three sessions per week.
+
+The scheduler should distribute these activities while respecting:
+
+User availability.
+
+Fixed commitments.
+
+Class routine.
+
+Sleep schedule.
+
+Task priority.
+
+Deadlines.
+
+Existing scheduling preferences.
+
+Capacity-first workload distribution.
+
+Do not force every Subcategory into every day.
+
+3.9 Category-Based Context Grouping
+
+Use Category and Subcategory metadata to improve context-aware scheduling.
+
+Group compatible tasks when appropriate.
+
+Examples:
+
+Academic Study and Class Preparation.
+
+Tafseer and Reading.
+
+Fabricode Marketing and Product Research.
+
+Tara Design and Production Planning.
+
+Preserve the existing hybrid scheduling preference.
+
+Do not make context grouping a hard constraint unless the user explicitly configures it as one.
+
+3.10 Recurrence Editing and Historical Integrity
+
+When a recurrence rule changes:
+
+Apply changes to future scheduling only.
+
+Preserve completed Tasks.
+
+Preserve past Tasks.
+
+Preserve Personal Execution History.
+
+Preserve historical schedule revisions.
+
+Recalculate affected future schedules.
+
+Explain significant changes.
+
+Require confirmation for destructive actions.
+
+Archiving a Subcategory must not delete associated Tasks or historical records.
+
+Support legacy records that do not have a Subcategory ID.
+
+3.11 Conflict Diagnostics
+
+Reuse the existing ConflictReasonCode infrastructure.
+
+Add recurrence-related codes where necessary:
+
+SUBCATEGORY_INACTIVE.
+
+RECURRENCE_DATE_MISMATCH.
+
+REQUIRED_RECURRENCE_CAPACITY_CONFLICT.
+
+INVALID_RECURRENCE_CONFIGURATION.
+
+SUBCATEGORY_END_DATE_REACHED.
+
+CATEGORY_OR_SUBCATEGORY_ARCHIVED.
+
+Provide:
+
+Conflict explanation.
+
+Affected date.
+
+Affected Subcategory.
+
+Reason.
+
+Alternative dates where possible.
+
+Suggested resolution.
+
+Do not silently skip required recurrence.
+
+PART 4: PERSONAL EXECUTION HISTORY & ADAPTIVE LEARNING
+
+Preserve and integrate the existing Personal Execution History and Adaptive Learning architecture.
+
+Capture actual execution data:
+
+Task scheduled time.
+
+Actual start time.
+
+Actual completion time.
+
+Actual duration.
+
+Completion status.
+
+Postponements.
+
+Missed tasks.
+
+Rescheduling history.
+
+Category.
+
+Subcategory.
+
+Recurrence type.
+
+Preferred time window.
+
+Actual execution time window.
+
+Use this information to improve future scheduling.
+
+Learn:
+
+Which time windows produce better completion rates.
+
+Which Subcategories are frequently postponed.
+
+Which recurrence patterns are sustainable.
+
+Which tasks consistently take longer.
+
+Which days have better execution performance.
+
+Which session durations work best.
+
+Do not invent execution history.
+
+Do not treat one or two observations as reliable long-term behavior.
+
+Maintain confidence levels and sufficient historical samples.
+
+Explicit user preferences must always take precedence over learned behavior.
+
+AI may recommend a change but must not silently modify explicit preferences.
+
+PART 5: GLOBAL WORKLOAD DISTRIBUTION ENGINE
+
+Preserve the existing workload distribution decisions:
+
+Balancing: Capacity-first.
+
+Task arrangement: Hybrid.
+
+Daily workload: Dynamic.
+
+Routine valid scheduling: Automatic.
+
+Critical changes: Require confirmation.
+
+5.1 Capacity Model
+
+Use:
+
+Usable Capacity = Raw Available Time - Fixed Commitments - Breaks - Recovery Buffer.
+
+Do not double-count fixed commitments.
+
+Keep these values separately identifiable:
+
+Raw availability.
+
+Fixed commitments.
+
+Breaks.
+
+Recovery buffer.
+
+Usable capacity.
+
+Assigned workload.
+
+Free capacity.
+
+Missing availability must not silently become zero.
+
+Distinguish:
+
+Missing availability data.
+
+Fully occupied day.
+
+Data retrieval failure.
+
+Calculation error.
+
+Insufficient capacity.
+
+5.2 Global Optimization
+
+Evaluate the complete requested date range before allocating tasks.
+
+Do not optimize one day independently and create conflicts on subsequent days.
+
+Respect:
+
+Recurrence.
+
+Category.
+
+Subcategory.
+
+Priority.
+
+Deadline.
+
+Dependencies.
+
+Preferred time.
+
+Fixed time.
+
+Task splitting.
+
+Session duration.
+
+Historical execution patterns.
+
+User availability.
+
+Class routine.
+
+Google Calendar commitments.
+
+5.3 Task Distribution Rules
+
+Understand the difference between:
+
+Must do today.
+
+Should do today.
+
+Can be delayed.
+
+Flexible whenever capacity is available.
+
+Do not allow low-priority flexible work to displace critical deadline-driven work.
+
+Do not fill every available minute.
+
+If capacity is insufficient, report overload and offer alternatives.
+
+5.4 Automatic Scheduling and Approval
+
+Routine valid scheduling can be activated automatically after deterministic validation.
+
+Require confirmation for:
+
+Deadline changes.
+
+Scope reductions.
+
+Task deletions.
+
+Overriding fixed commitments.
+
+Materially moving approved work.
+
+Resetting explicit preferences.
+
+Destructive Category or Subcategory operations.
+
+Maintain schedule revision history.
+
+PART 6: PERSONALIZED SCHEDULING EXPLAINABILITY
+
+Allow users to understand why a Task was scheduled at a particular time or date.
+
+Examples:
+
+"Tafseer Study was scheduled at 5:30 AM because it is a daily Subcategory and Early Morning is your preferred time."
+
+"Academic Revision was scheduled on 24 November because this Subcategory follows an even-date recurrence."
+
+"Fabricode Marketing was scheduled on 25 November because its recurrence is every other day, starting 23 November."
+
+"Academic Assignment was prioritized at 7:00 PM because its deadline is approaching."
+
+"Tara Design Review was placed at 9:00 PM because it is flexible and Evening/Night is preferred."
+
+Show explanations when useful without cluttering the Daily UI.
+
+PART 7: NOTION SYNC PRODUCTION VERIFICATION
+
+Preserve the existing one-way PaceFlow-to-Notion architecture.
+
+Verify:
+
+Goal synchronization.
+
+Task synchronization.
+
+Existing page updates.
+
+Duplicate prevention.
+
+Retry behavior.
+
+Outbox integrity.
+
+Sync History accuracy.
+
+User ownership.
+
+Actual Notion API confirmation.
+
+Ensure Category and Subcategory fields are synchronized only if the existing Notion schema supports them or a safe schema migration is implemented.
+
+Do not break existing Notion databases.
+
+Do not silently invent Milestone records from unrelated entities.
+
+Do not overwrite editable Notion Knowledge Base or Business Project content.
+
+PART 8: SMART PUSH NOTIFICATION PRODUCTION VERIFICATION
+
+Preserve the existing notification infrastructure.
+
+Verify:
+
+Device registration.
+
+Subscription persistence.
+
+Task start reminders.
+
+Upcoming reminders.
+
+Missed task reminders.
+
+Rescheduled task reminders.
+
+Notification cancellation.
+
+Duplicate prevention.
+
+Notification preferences.
+
+Quiet hours.
+
+Timezone handling.
+
+Notification click navigation.
+
+Use durable backend scheduling rather than relying on frontend timers.
+
+Do not claim guaranteed precise-second push delivery.
+
+Test actual notifications on supported devices.
+
+PART 9: ANALYTICS ENHANCEMENT
+
+Integrate Category and Subcategory information into Analytics.
+
+Allow users to inspect:
+
+Time spent per Category.
+
+Time spent per Subcategory.
+
+Completion rates.
+
+Missed recurring sessions.
+
+Postponement frequency.
+
+Recurrence adherence.
+
+Planned versus actual duration.
+
+Weekly and monthly workload.
+
+Category-wise progress.
+
+Subcategory-wise progress.
+
+Scheduling conflicts.
+
+Keep Fabricode and Tara business analytics separate.
+
+Do not invent historical records or estimated performance values.
+
+Use actual execution data.
+
+Distinguish planned duration from actual duration.
+
+PART 10: DATABASE DESIGN AND DATA INTEGRITY
+
+Inspect the existing Firestore schema before adding collections or fields.
+
+Implement a consistent data model for:
+
+Categories.
+
+Subcategories.
+
+Targets.
+
+Tasks.
+
+Scheduling Preferences.
+
+Recurrence Configuration.
+
+Schedule Revisions.
+
+Personal Execution History.
+
+Notification Records.
+
+Notion Sync Records.
+
+Use stable IDs and ownership validation.
+
+Suggested logical relationships:
+
+Category:
+
+categoryId.
+
+userId.
+
+name.
+
+description.
+
+icon.
+
+color.
+
+status.
+
+createdAt.
+
+updatedAt.
+
+Subcategory:
+
+subcategoryId.
+
+userId.
+
+categoryId.
+
+name.
+
+description.
+
+icon.
+
+color.
+
+recurrenceType.
+
+recurrenceConfig.
+
+startDate.
+
+endDate.
+
+schedulingPreferences.
+
+status.
+
+createdAt.
+
+updatedAt.
+
+Use the existing naming conventions and data structures where possible.
+
+Do not blindly copy this suggested schema if an equivalent structure already exists.
+
+Ensure:
+
+Firestore rules enforce user ownership.
+
+Cross-user access is impossible.
+
+Existing records remain compatible.
+
+Data migrations are safe.
+
+Destructive changes require confirmation.
+
+Historical records remain immutable where appropriate.
+
+PART 11: PERFORMANCE AND RELIABILITY
+
+Maintain application performance as the number of Categories, Subcategories, Targets and Tasks increases.
+
+Requirements:
+
+Avoid unnecessary Firestore reads.
+
+Avoid repeated full-history queries.
+
+Use appropriate indexes.
+
+Use pagination where needed.
+
+Avoid duplicate scheduling calculations.
+
+Use deterministic recurrence calculations.
+
+Use idempotent operations.
+
+Avoid race conditions.
+
+Prevent duplicate scheduled sessions.
+
+Keep frontend responsive.
+
+Use durable background jobs for long-running operations where necessary.
+
+Do not rely on in-memory timers for persistent background work.
+
+PART 12: REGRESSION TESTS
+
+12.1 Category and Subcategory Tests
+
+Test:
+
+Create Category.
+
+Edit Category.
+
+Create multiple Subcategories.
+
+Rename Subcategory.
+
+Reorder Subcategories.
+
+Archive Subcategory.
+
+Delete Category safely.
+
+Fabricode and Tara separation.
+
+Existing records without Subcategory IDs.
+
+12.2 Recurrence Tests
+
+Test:
+
+Daily recurrence.
+
+Odd calendar dates.
+
+Even calendar dates.
+
+Alternate days.
+
+Selected weekdays.
+
+Weekly frequency.
+
+Custom interval.
+
+Specific dates.
+
+Flexible recurrence.
+
+Start date boundary.
+
+End date boundary.
+
+Month transitions.
+
+Year transitions.
+
+February.
+
+Leap years.
+
+Timezone handling.
+
+12.3 Inheritance Tests
+
+Test:
+
+Category defaults.
+
+Subcategory defaults.
+
+Target inheritance.
+
+Explicit Target overrides.
+
+Task inheritance.
+
+Explicit Task overrides.
+
+Reset to inherited values.
+
+Changing a Target's Subcategory.
+
+Preserving historical preferences.
+
+12.4 Scheduling Tests
+
+Test:
+
+Daily Tafseer.
+
+Even-date Academic Study.
+
+Odd-date English Vocabulary.
+
+Alternate-day Fabricode Marketing.
+
+Selected-day Tara Design.
+
+Critical deadline-driven Task.
+
+Low-priority flexible Task.
+
+Fixed-time conflict with class.
+
+Insufficient daily capacity.
+
+Preferred time unavailable.
+
+Dependency conflicts.
+
+Task splitting.
+
+Future recurrence changes.
+
+Verify consistency across Daily, Weekly, Monthly and Custom views.
+
+12.5 Existing Integration Tests
+
+Retest:
+
+VAPID.
+
+Real Push Subscription.
+
+Actual Push Delivery.
+
+Notion Create.
+
+Notion Update.
+
+Duplicate Prevention.
+
+Sync History.
+
+Firestore ownership.
+
+Existing Google Calendar integration.
+
+Existing Google Tasks integration.
+
+Do not break previously working functionality.
+
+PART 13: UI AND USER EXPERIENCE REQUIREMENTS
+
+The application must remain clean, intuitive and mobile-friendly.
+
+Avoid overcrowded forms.
+
+Use progressive disclosure.
+
+Provide clear labels and understandable summaries.
+
+For Category and Subcategory management:
+
+Keep hierarchy visible.
+
+Make Subcategories easy to manage.
+
+Show recurrence summaries.
+
+Keep advanced rules expandable.
+
+For Scheduling Preferences:
+
+Keep basic settings visible.
+
+Keep advanced rules expandable.
+
+Show inherited versus explicit preferences.
+
+Explain conflicts clearly.
+
+For Notifications:
+
+Show actual device subscription state.
+
+Show server readiness separately.
+
+Provide meaningful error messages.
+
+For Notion:
+
+Show actual sync status.
+
+Show created, updated, skipped and failed counts.
+
+Do not display fake success states.
+
+PART 14: IMPLEMENTATION PRIORITY
+
+Follow this sequence.
+
+Phase 1: Current State Audit
+
+Inspect existing implementation and identify what is already working.
+
+Do not rebuild existing modules.
+
+Phase 2: Production Verification
+
+Complete actual VAPID, mobile push, Notion and scheduling UI verification.
+
+Identify remaining blockers.
+
+Phase 3: Category and Subcategory Data Model
+
+Implement the new hierarchy and recurrence configuration while preserving existing records.
+
+Phase 4: Category Management UI
+
+Implement Category and Subcategory creation, editing, archiving and recurrence controls.
+
+Phase 5: Target and Task Integration
+
+Integrate inheritance and override precedence.
+
+Phase 6: Global Scheduler Integration
+
+Integrate recurrence into the existing global optimizer.
+
+Phase 7: Conflict Diagnostics and Explainability
+
+Show recurrence conflicts, capacity conflicts and alternative dates.
+
+Phase 8: Analytics Integration
+
+Add Category and Subcategory reporting using actual execution data.
+
+Phase 9: Regression and Production Testing
+
+Run all relevant tests and verify existing integrations.
+
+Do not skip earlier phases if a critical blocker is discovered.
+
+PART 15: FINAL IMPLEMENTATION REPORT
+
+Provide a detailed report with:
+
+Existing architecture audit.
+
+Features already present and preserved.
+
+Production VAPID verification.
+
+Actual mobile push delivery results.
+
+Actual Notion synchronization results.
+
+Category and Subcategory implementation.
+
+Recurrence implementation.
+
+Target and Task inheritance implementation.
+
+Global scheduler integration.
+
+Conflict diagnostics.
+
+Analytics changes.
+
+Database changes.
+
+Firestore security changes.
+
+API routes added or modified.
+
+Frontend components modified.
+
+Backend services modified.
+
+Tests executed.
+
+Build and TypeScript results.
+
+External configuration required.
+
+Known limitations.
+
+For every test, report:
+
+PASS.
+
+FAIL.
+
+BLOCKED.
+
+NOT TESTED.
+
+Clearly distinguish:
+
+Unit tests.
+
+Mocked integration tests.
+
+Local integration tests.
+
+Published backend tests.
+
+Real browser tests.
+
+Real mobile device tests.
+
+Live external API tests.
+
+Never claim success without actual verification.
+
+Do not fabricate logs, test results or production behavior.
+
+FINAL OBJECTIVE
+
+PaceFlow must become a reliable personal execution system that understands:
+
+What the user wants to achieve.
+
+Which Category and Subcategory each activity belongs to.
+
+How frequently each Subcategory should occur.
+
+Whether it follows daily, odd-date, even-date, alternate-day, weekly or custom recurrence.
+
+Which Tasks must be prioritized.
+
+Which Tasks can be delayed.
+
+Which time windows are preferred or fixed.
+
+How much work the user can realistically complete.
+
+How execution history should improve future scheduling.
+
+All these capabilities must work together through one consistent scheduling engine.
+
+At the same time, existing VAPID, Web Push, Notion and Google integrations must remain secure and reliable.
+
+Prioritize correctness, user control, data integrity, explainability, performance and production reliability over superficial feature completion.

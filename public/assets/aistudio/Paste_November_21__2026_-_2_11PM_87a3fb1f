@@ -1,0 +1,1885 @@
+PACEFLOW MASTER IMPLEMENTATION PROMPT
+
+Unified Workload Distribution, Personal Execution History, Adaptive Learning, Notion Integration & Smart Notification System
+
+You are acting as a Senior Software Architect, Full-Stack Engineer, Database Architect, Scheduling Algorithm Engineer, AI Integration Engineer, and QA Engineer.
+
+Your responsibility is to audit, repair, optimize, and implement the following features in the existing PaceFlow application.
+
+This is an existing production-oriented application. Do not rebuild it from scratch.
+
+The objective is to transform PaceFlow into a reliable AI-powered Personal Growth and Execution Management System that understands the user's goals, distributes work intelligently, tracks actual execution, learns from personal behavior, and continuously improves future schedules.
+
+Most important rule: Inspect the actual codebase before making changes. Do not assume that a previously described feature is correctly implemented.
+
+PART 1: EXISTING SYSTEM AUDIT AND ARCHITECTURE PRESERVATION
+
+1.1 Inspect the complete codebase
+
+Before implementation, inspect:
+
+Frontend architecture and routing.
+
+React components and hooks.
+
+Backend Express routes and services.
+
+Firebase Authentication.
+
+Firestore collections and security rules.
+
+Existing Goal/Target management.
+
+Existing Task management.
+
+Daily, Weekly, Monthly and Custom Workload Distribution.
+
+AI provider architecture.
+
+Google Calendar and Google Tasks integration.
+
+Notion integration.
+
+Notification infrastructure.
+
+PWA and Service Worker implementation.
+
+Existing scheduling and background job infrastructure.
+
+Identify existing features, incomplete features, broken flows, duplicated logic, incorrect assumptions and architectural limitations.
+
+1.2 Preserve the existing stack
+
+The application currently uses:
+
+React 19
+
+Vite
+
+TypeScript
+
+Express backend
+
+Firebase Authentication
+
+Cloud Firestore
+
+Existing AI provider architecture
+
+Do not migrate to Next.js, Supabase, or another framework.
+
+Do not unnecessarily replace existing working modules.
+
+Extend existing services where appropriate. Reuse existing data structures where they are correct.
+
+1.3 Implementation rules
+
+No fake success states.
+
+No mock synchronization presented as real synchronization.
+
+No placeholder API responses.
+
+No silently swallowed errors.
+
+No invented task durations or completion percentages.
+
+No duplicate records.
+
+No unauthorized cross-user data access.
+
+No unnecessary database migrations.
+
+No frontend-only scheduling for backend-dependent operations.
+
+No automatic deletion of user data.
+
+No secrets in frontend code or browser storage.
+
+Every operation must have meaningful validation, error handling, persistence, logging and tests.
+
+PART 2: TARGET CREATION AND CONTEXT-AWARE GOAL MANAGEMENT
+
+The user creates a target for a whole month or a custom date range.
+
+The target creation process must collect enough context to distribute the workload intelligently.
+
+2.1 Target creation fields
+
+Support:
+
+Target title.
+
+Description.
+
+Category.
+
+Start date.
+
+Target deadline.
+
+Total quantity or units.
+
+Unit type.
+
+Difficulty level.
+
+Requires practice: Yes/No.
+
+Requires repeated attempts: Yes/No.
+
+Requires revision or review: Yes/No.
+
+Has assignment or deliverable: Yes/No.
+
+Assignment deadline.
+
+Estimated difficulty.
+
+Preferred learning or execution strategy.
+
+Daily availability.
+
+Preferred workload distribution strategy.
+
+Additional context and instructions.
+
+Make optional fields genuinely optional.
+
+AI must not invent missing information.
+
+2.2 Distribution strategies
+
+Allow the user to choose:
+
+Consistent daily work.
+
+Fixed daily unit target.
+
+Split workload into 2-3 selected days.
+
+Deadline-based distribution.
+
+Flexible AI-optimized distribution.
+
+Custom manual distribution.
+
+The user may choose to work on something every day, several days per week, or across selected dates.
+
+AI must respect that preference.
+
+2.3 Completion gates
+
+Distinguish between:
+
+Execution progress.
+
+Quantity completed.
+
+Practice completed.
+
+Assignment completed.
+
+Final target completion.
+
+Example:
+
+A course contains 100 modules and has an assignment due at the end.
+
+Completing all modules must not automatically mark the overall target as fully complete if the required assignment is still unfinished.
+
+Display partial completion accurately.
+
+2.4 Cross-month continuity
+
+Example:
+
+A user has a 200-module course with a target of 5 modules per day.
+
+If the current month ends before all 200 modules are completed:
+
+Remaining modules must carry forward into the next month.
+
+Do not discard incomplete units.
+
+Do not reset progress.
+
+Preserve the original target identity.
+
+Generate the next month's distribution from remaining workload.
+
+Respect the original deadline unless the user changes it.
+
+Clearly identify overdue or at-risk targets.
+
+Never silently skip unfinished work.
+
+PART 3: UNIFIED GLOBAL WORKLOAD DISTRIBUTION ENGINE
+
+This is one of the most important components.
+
+The current scheduling system must be audited carefully.
+
+The system must optimize an entire requested period, not independently generate a plan for each day.
+
+3.1 Unified scheduling engine
+
+All scheduling views must use one shared engine:
+
+Daily Distribution.
+
+Weekly Distribution.
+
+Monthly Distribution.
+
+Custom Date Distribution.
+
+The Daily view must be a projection of the same active schedule used by Weekly, Monthly and Custom views.
+
+Do not implement separate conflicting allocation algorithms.
+
+3.2 Confirmed workload preferences
+
+The user has explicitly selected:
+
+Balancing method: Capacity-first.
+
+Task arrangement: Hybrid.
+
+Daily workload: Dynamic.
+
+Routine scheduling approval: Automatic.
+
+Interpret these preferences as follows.
+
+Capacity-first
+
+Calculate usable capacity for every day.
+
+Usable Capacity = Raw Available Time - Fixed Commitments - Breaks - Recovery Buffer.
+
+Do not double-count classes, calendar commitments, sleep or breaks.
+
+Balance workload proportionally to actual daily usable capacity.
+
+Do not force equal hours on days with different capacity.
+
+Do not fill every available minute just because it is available.
+
+Hybrid task arrangement
+
+Group compatible tasks by environment or context where useful.
+
+Examples:
+
+Programming.
+
+University and Academic Work.
+
+Reading.
+
+Personal Development.
+
+Business.
+
+Fabricode.
+
+Tara.
+
+Family.
+
+Health.
+
+Social and Civic Engagement.
+
+Administration.
+
+Use context grouping to reduce unnecessary task switching.
+
+However, do not force every category into every day.
+
+Deadlines, dependencies and hard commitments take priority over grouping.
+
+Dynamic daily workload
+
+Workload should change according to:
+
+Daily usable capacity.
+
+Remaining target demand.
+
+Task duration.
+
+Deadlines.
+
+Priority.
+
+Dependencies.
+
+Energy requirements.
+
+User execution history.
+
+If insufficient work exists, leave free time.
+
+If workload exceeds available capacity, identify overload and provide realistic alternatives.
+
+Never pretend all tasks fit.
+
+Automatic scheduling
+
+Routine scheduling that passes validation may activate automatically.
+
+However, critical changes require user confirmation.
+
+Examples:
+
+Changing a deadline.
+
+Reducing target scope.
+
+Deleting unfinished work.
+
+Overriding a hard commitment.
+
+Making a major change to previously approved work.
+
+Keep schedule revisions and an audit history.
+
+3.3 Global optimization
+
+For a requested date range:
+
+Retrieve all eligible pending and incomplete tasks.
+
+Retrieve all relevant targets and remaining units.
+
+Retrieve availability for every date.
+
+Retrieve recurring university class schedules.
+
+Retrieve one-time class exceptions.
+
+Retrieve Google Calendar commitments.
+
+Retrieve breaks, sleep and recovery requirements.
+
+Retrieve dependencies and deadlines.
+
+Retrieve learned execution patterns.
+
+Evaluate the entire date range before assigning work.
+
+Optimize the complete schedule.
+
+Validate all constraints.
+
+Persist the resulting schedule revision.
+
+Do not generate Monday first, then Tuesday, then Wednesday independently.
+
+A task assigned to one day must be considered when optimizing the remaining days.
+
+3.4 Capacity diagnostics
+
+Maintain separate values for:
+
+Raw available time.
+
+Fixed commitment duration.
+
+Class duration.
+
+Break duration.
+
+Recovery buffer.
+
+Usable capacity.
+
+Assigned workload.
+
+Free capacity.
+
+Overload duration.
+
+Missing availability must never silently become zero.
+
+Distinguish:
+
+Availability not configured.
+
+No availability on this date.
+
+Fully occupied date.
+
+Availability retrieval failed.
+
+Calculation error.
+
+Valid zero capacity.
+
+The system must correctly handle recurring availability and date-specific exceptions.
+
+Check timezone, date boundaries, weekday indexing and AM/PM parsing.
+
+Timezone: Asia/Dhaka.
+
+3.5 Workload optimization objective
+
+Optimize:
+
+Deadline reliability.
+
+Sustainable utilization.
+
+Fair distribution.
+
+Priority satisfaction.
+
+Dependency correctness.
+
+Context efficiency.
+
+Schedule stability.
+
+Realistic task durations.
+
+Do not optimize only for maximum utilization.
+
+Use normalized utilization as a soft objective rather than a hard requirement.
+
+Do not invent tasks to fill unused capacity.
+
+3.6 Task splitting
+
+Long tasks may be divided into multiple work sessions when appropriate.
+
+Preserve:
+
+Total quantity.
+
+Completed quantity.
+
+Remaining quantity.
+
+Session sequence.
+
+Dependencies.
+
+Required revision.
+
+Deadline.
+
+Never lose task units when splitting or merging sessions.
+
+PART 4: PERSONAL EXECUTION HISTORY SYSTEM
+
+Implement a complete execution history system.
+
+The system must save what the user actually does, not merely what the scheduler planned.
+
+4.1 Execution event tracking
+
+Record meaningful task execution events:
+
+Task started.
+
+Task paused.
+
+Task resumed.
+
+Task completed.
+
+Task partially completed.
+
+Task missed.
+
+Task rescheduled.
+
+Task split.
+
+Task session ended.
+
+Task quantity updated.
+
+Task marked incomplete.
+
+Capture actual execution details whenever available.
+
+4.2 Execution record fields
+
+Design an appropriate persistent data model containing:
+
+User ID.
+
+Task ID.
+
+Target ID.
+
+Session ID.
+
+Schedule revision ID.
+
+Task category.
+
+Task title snapshot.
+
+Scheduled date.
+
+Actual execution date.
+
+Scheduled start time.
+
+Actual start time.
+
+Scheduled duration.
+
+Actual duration.
+
+Planned units.
+
+Completed units.
+
+Remaining units.
+
+Completion percentage.
+
+Task status.
+
+Difficulty level.
+
+Energy level.
+
+Session count.
+
+Pause duration.
+
+Rescheduling information.
+
+User feedback.
+
+Optional notes.
+
+Completion source.
+
+Server-created timestamp.
+
+Use authoritative server timestamps where appropriate.
+
+Do not overwrite historical execution records when tasks are edited later.
+
+History must remain meaningful even if the original Task is renamed, archived or deleted.
+
+4.3 Idempotency
+
+Repeated event submissions must not create duplicate execution records.
+
+Use stable event IDs or another reliable idempotency mechanism.
+
+Validate user ownership for every event.
+
+Do not trust frontend-supplied user IDs.
+
+4.4 History interface
+
+Create a Personal Execution History section.
+
+Support:
+
+Daily history.
+
+Weekly history.
+
+Monthly history.
+
+Custom date range.
+
+Category filters.
+
+Target filters.
+
+Completed tasks.
+
+Partially completed tasks.
+
+Missed tasks.
+
+Rescheduled tasks.
+
+Planned versus actual duration.
+
+Quantity completed versus planned.
+
+Execution timeline.
+
+Show the difference between planned work and actual work.
+
+Do not present scheduled time as actual time.
+
+4.5 Daily review
+
+At the end of the day, allow the user to review:
+
+What was completed?
+
+What was partially completed?
+
+What was missed?
+
+Why was something missed?
+
+Was the estimated duration accurate?
+
+Was the workload manageable?
+
+Was the task difficulty higher than expected?
+
+Was the schedule realistic?
+
+Feedback must be optional and easy to complete.
+
+Do not interrupt task execution with excessive questionnaires.
+
+PART 5: AI ADAPTIVE LEARNING ENGINE
+
+The objective is to make PaceFlow understand the user's real execution habits and improve future plans.
+
+Do not build an AI system that simply reads all history and guesses.
+
+Use structured execution data, statistical analysis, confidence levels and controlled learning.
+
+5.1 Personal productivity profile
+
+Build a user-specific Productivity Profile.
+
+It may learn:
+
+Task duration patterns
+
+Actual duration by task category.
+
+Actual duration by task type.
+
+Estimated versus actual duration.
+
+Average duration per unit.
+
+Duration variation.
+
+Session completion time.
+
+Time-of-day patterns
+
+Morning execution performance.
+
+Afternoon execution performance.
+
+Evening execution performance.
+
+Preferred focus periods.
+
+Completion consistency by time window.
+
+Energy patterns
+
+High-energy tasks.
+
+Medium-energy tasks.
+
+Low-energy tasks.
+
+Actual performance by reported energy level.
+
+Work style
+
+Preferred session duration.
+
+Average uninterrupted focus duration.
+
+Break frequency.
+
+Task switching frequency.
+
+Context grouping effectiveness.
+
+Number of sessions needed for difficult tasks.
+
+Learning patterns
+
+Practice frequency.
+
+Revision requirements.
+
+Repeated attempts.
+
+Average time to understand difficult topics.
+
+Actual progress rate.
+
+Execution reliability
+
+Completion consistency.
+
+Missed-task frequency.
+
+Rescheduling patterns.
+
+Deadline reliability.
+
+Overestimation or underestimation tendencies.
+
+Do not infer sensitive personal characteristics.
+
+5.2 Learning confidence
+
+Use confidence stages:
+
+Initial.
+
+Learning.
+
+Developing.
+
+Established.
+
+Do not make strong behavioral conclusions from one or two observations.
+
+Require sufficient observations across multiple days.
+
+Use appropriate minimum sample sizes, data quality checks and confidence calculations.
+
+Distinguish:
+
+No data.
+
+Insufficient data.
+
+Low confidence.
+
+Medium confidence.
+
+High confidence.
+
+Handle outliers without allowing one unusual day to distort the entire productivity profile.
+
+Use both recent and longer-term behavior.
+
+5.3 Adaptive scheduling
+
+Use learned patterns to improve:
+
+Task duration estimates.
+
+Session length.
+
+Daily workload distribution.
+
+Preferred work periods.
+
+Practice and revision allocation.
+
+Difficult task placement.
+
+Break recommendations.
+
+Missed-task recovery.
+
+Future capacity planning.
+
+Example:
+
+If the user repeatedly completes reading sessions faster than initially estimated, gradually improve future reading duration estimates.
+
+If difficult programming tasks consistently require multiple sessions, allow appropriate splitting and recovery time.
+
+Never silently reduce a user's target quantity or extend the deadline.
+
+5.4 Learning update frequency
+
+Support:
+
+Execution event updates.
+
+Daily learning analysis.
+
+Weekly performance analysis.
+
+Monthly productivity profile review.
+
+Avoid running expensive AI requests after every small event.
+
+Use deterministic statistical calculations for measurable patterns.
+
+Use AI for interpretation, recommendations and context-sensitive insights.
+
+5.5 Explainable learning
+
+Create a Productivity Insights interface.
+
+For every meaningful learned insight, display:
+
+What PaceFlow learned.
+
+Supporting observations.
+
+Number of observations.
+
+Confidence level.
+
+Last updated.
+
+How it affects scheduling.
+
+Allow the user to:
+
+Correct an incorrect insight.
+
+Disable selected learning categories.
+
+Reset learned profile with confirmation.
+
+Review personal execution history.
+
+Export relevant history where supported.
+
+The user remains in control of their productivity profile.
+
+PART 6: NOTION INTEGRATION AND MANUAL SYNC FAILURE REPAIR
+
+This is a high-priority bug fix.
+
+The user reports that clicking the Notion Manual Sync button briefly displays loading, then stops. No success message, error message, visible result or reliable confirmation appears.
+
+The manual synchronization must be fully repaired.
+
+6.1 Existing Notion architecture
+
+The agreed architecture is:
+
+PaceFlow is the Single Source of Truth for execution.
+
+Notion is a documentation, knowledge and project workspace.
+
+Sync direction is one-way: PaceFlow → Notion.
+
+Notion edits to mirrored Goals, Milestones and Tasks must not modify PaceFlow.
+
+Existing PaceFlow entities must be mapped accurately.
+
+Do not fabricate Milestone records if no native Milestone entity exists.
+
+Existing entity mapping:
+
+Current MonthlyTarget entity → Notion Goals Database.
+
+Current DailyTask entity → Notion Tasks Database.
+
+SituationLog → appropriate Planning History or Journal mapping only when meaningful.
+
+Milestones Database may exist for future compatibility, but do not invent milestone data.
+
+Fabricode and Tara must remain separate business projects.
+
+6.2 Repair the Manual Sync button
+
+Trace the complete flow:
+
+Frontend button → onClick handler → API request → Firebase authentication → Express route → Notion service → Firestore task retrieval → Notion API → mapping persistence → Sync History → frontend response.
+
+Identify the exact root cause.
+
+Verify:
+
+Button click handler.
+
+API endpoint.
+
+HTTP method.
+
+Authentication token.
+
+Request payload.
+
+Route registration.
+
+Backend execution.
+
+Firestore query.
+
+Notion token retrieval.
+
+Database ID.
+
+Notion database permissions.
+
+Notion property schema.
+
+API response.
+
+Error handling.
+
+Loading state lifecycle.
+
+Do not merely change the UI.
+
+Do not simply display a success toast without confirmed Notion synchronization.
+
+6.3 Manual sync behavior
+
+When Manual Sync is triggered:
+
+Authenticate the user.
+
+Verify Notion integration configuration.
+
+Retrieve eligible PaceFlow tasks.
+
+Retrieve existing Notion mappings.
+
+Identify missing records.
+
+Identify outdated records.
+
+Create missing Notion pages.
+
+Update existing Notion pages.
+
+Avoid duplicate records.
+
+Persist confirmed Notion page IDs.
+
+Update sync history.
+
+Return a meaningful result.
+
+If no tasks are eligible, return No tasks to sync.
+
+If all records are confirmed, return Sync completed.
+
+If only some records succeed, return Partially synced.
+
+If synchronization fails, return Sync failed with a useful sanitized explanation.
+
+6.4 Visible sync progress
+
+During execution:
+
+Show Syncing....
+
+Disable repeated clicks.
+
+Keep loading active until the backend finishes.
+
+Show progress if the process supports it.
+
+After execution, display:
+
+Total tasks discovered.
+
+Tasks eligible for sync.
+
+Created records.
+
+Updated records.
+
+Skipped records.
+
+Failed records.
+
+Duration.
+
+Sync run ID.
+
+Never show success before the Notion API confirms the relevant operation.
+
+6.5 Notion API diagnostics
+
+Verify the actual Tasks Database schema.
+
+Validate property names and types before creating pages.
+
+Verify the Notion integration has access to the configured parent page and database.
+
+Check API version, request format, rate limits and error responses.
+
+Capture sanitized error details including:
+
+HTTP status.
+
+Notion error code.
+
+Error message.
+
+Failed PaceFlow entity ID.
+
+Never log or expose API tokens, encryption keys or private credentials.
+
+6.6 Mapping and idempotency
+
+Use:
+
+paceflow_id
+
+entity_type
+
+notion_page_id
+
+last_synced_at
+
+sync_status
+
+Use existing mapping structures where possible.
+
+A repeated manual sync must update existing pages, not create duplicates.
+
+6.7 Existing Firestore sync infrastructure
+
+Inspect the existing implementation before changing it.
+
+Previously designed structures include:
+
+users/{uid}/notionOutbox/{eventId}
+
+users/{uid}/notionMappings/{recordId}
+
+users/{uid}/notionSyncHistory/{historyId}
+
+Use these only if they actually exist or can be introduced safely.
+
+Maintain proper event states:
+
+Pending.
+
+Processing.
+
+Synced.
+
+Failed.
+
+Retrying.
+
+Skipped.
+
+A Notion outage must never block core PaceFlow task creation or updates.
+
+6.8 Sync History correctness
+
+A record is Synced only when the Notion API confirms the operation and the Notion page ID is persisted.
+
+A skipped event must not be displayed as successful synchronization.
+
+Failed records must display sanitized error details.
+
+Retry must reuse the original outbox event where appropriate and must not create duplicate records.
+
+Support individual and batch retry where safe.
+
+6.9 Full Resync
+
+Provide a reliable full resync operation.
+
+It must:
+
+Scan eligible PaceFlow Goals and Tasks.
+
+Find missing Notion mappings.
+
+Detect outdated mirrored records.
+
+Create missing pages.
+
+Update existing pages.
+
+Avoid duplicates.
+
+Produce a clear summary.
+
+Record the run in Sync History.
+
+Never modify editable Knowledge Base documents or Business Project content during task synchronization.
+
+6.10 Notion integration security
+
+Keep Notion credentials server-side.
+
+Encrypt sensitive credentials at rest.
+
+Verify Firebase user ownership.
+
+Never expose stored secrets through APIs.
+
+Use server-side Firebase Admin verification where appropriate.
+
+Validate every request.
+
+Preserve existing Firestore security rules.
+
+PART 7: SMART PERSISTENT TASK NOTIFICATION SYSTEM
+
+Build a reliable notification system integrated with the active workload schedule.
+
+7.1 Task notifications
+
+Support:
+
+Task start reminder.
+
+Upcoming task reminder.
+
+5/10/15/30-minute advance reminders.
+
+Session ending reminder.
+
+Break reminder.
+
+Missed task reminder.
+
+Schedule change notification.
+
+Daily plan notification.
+
+The user should receive notifications at the scheduled work times.
+
+7.2 Persistent task notification
+
+The user wants a task reminder to remain available until the task is completed.
+
+Use stable notification identifiers.
+
+Support:
+
+Start Task.
+
+Mark Complete.
+
+Snooze.
+
+Reschedule.
+
+Open Task.
+
+Mark Complete must update the backend first.
+
+Dismissal must never mark a task completed.
+
+Snooze must temporarily suppress the reminder and restore it when appropriate if the task remains incomplete.
+
+7.3 Dismissal-only repeat notification
+
+Required behavior:
+
+Send the first notification at the scheduled time.
+
+If the user dismisses or swipes away the notification and the task remains incomplete, send another notification after 60 seconds.
+
+Continue this behavior only after each confirmed dismissal.
+
+Stop immediately when the task is completed.
+
+Stop or replace old reminders when the task is cancelled or rescheduled.
+
+Never send another notification every minute while the previous notification remains visible.
+
+The default retry interval is 60 seconds.
+
+Allow configurable retry limits, quiet hours and user controls.
+
+Important platform limitation:
+
+Standard Android Chrome Web Push and service workers do not reliably provide a server-confirmed notification dismissal event.
+
+Do not pretend that notification dismissal is detectable if the platform does not expose a reliable event.
+
+Implement capability detection.
+
+If dismissal detection is unavailable:
+
+Do not falsely label a reminder as dismissed.
+
+Do not create an uncontrolled one-minute notification loop.
+
+Provide the best supported fallback.
+
+Clearly indicate the limitation in notification settings.
+
+Preserve task state and reminder history.
+
+Do not guarantee permanent or non-dismissible notifications on platforms that do not support them.
+
+7.4 Platform support
+
+Support installable PWA where available.
+
+Android Chrome:
+
+Web Push.
+
+Service Worker.
+
+Notification interactions.
+
+Permission management.
+
+Device subscription registration.
+
+iOS:
+
+Support Web Push only where the installed PWA and operating system/browser support it.
+
+Clearly explain limitations.
+
+Do not claim Android-style permanent notifications.
+
+If native background geofencing or genuinely persistent notification behavior is required, identify whether a native Capacitor application is necessary. Do not silently pretend a PWA provides native capabilities.
+
+7.5 Notification delivery infrastructure
+
+Use durable backend scheduling.
+
+Do not rely on:
+
+Frontend timers.
+
+setTimeout.
+
+An open browser tab.
+
+In-memory-only scheduled jobs.
+
+Use a durable queue or platform-compatible scheduled worker.
+
+Ensure:
+
+Idempotent notification jobs.
+
+Retry handling.
+
+Delivery history.
+
+Subscription refresh.
+
+Invalid subscription cleanup.
+
+Multiple device support.
+
+Authentication.
+
+Timezone correctness.
+
+Schedule revision validation.
+
+7.6 Schedule synchronization
+
+Notification jobs must always follow the active approved schedule.
+
+When a task is:
+
+Moved.
+
+Swapped.
+
+Split.
+
+Merged.
+
+Rescheduled.
+
+Sent to another day.
+
+Completed.
+
+Cancelled.
+
+Reassigned by workload redistribution.
+
+Update or cancel the corresponding notification jobs.
+
+Do not send stale reminders.
+
+PART 8: CLASS ROUTINE, SLEEP AND FIXED COMMITMENTS
+
+Ensure scheduling respects fixed commitments.
+
+8.1 Class Routine
+
+Support recurring university classes with:
+
+Day of week.
+
+Start time.
+
+End time.
+
+Course name.
+
+Location.
+
+Semester start and end dates.
+
+Recurring pattern.
+
+One-time extra class.
+
+Cancelled occurrence.
+
+Rescheduled occurrence.
+
+Location changes.
+
+Support:
+
+Edit this occurrence only.
+
+Edit this occurrence and all future occurrences.
+
+8.2 Effective schedule
+
+Combine recurring classes and date-specific exceptions into one effective schedule.
+
+Classes are hard scheduling constraints.
+
+A workload distribution must never place a Growth Task over an active class.
+
+Changing the class routine must trigger capacity recalculation and appropriate schedule rebalancing.
+
+8.3 Sleep schedule
+
+Allow the user to configure and update sleep and wake times.
+
+Use the effective sleep schedule to calculate available work periods.
+
+Never assume sleep hours are work availability.
+
+PART 9: DAILY USER INTERFACE
+
+The Daily view must be clean, useful and low-scroll.
+
+Preferred section order:
+
+Daily header and date.
+
+Progress graph and summary.
+
+Today's Work Schedule.
+
+Upcoming tasks.
+
+Unscheduled tasks.
+
+Backlog and incomplete work.
+
+Additional analytics and insights.
+
+Show:
+
+Planned workload.
+
+Actual completed work.
+
+Remaining work.
+
+Usable capacity.
+
+Free capacity.
+
+Overload warnings.
+
+Completion progress.
+
+Avoid excessive cards, unnecessary repeated information and long scrolling.
+
+Provide quick task actions without navigating through many screens.
+
+The interface must distinguish scheduled work from completed work.
+
+PART 10: PRODUCTIVITY ANALYTICS AND REVIEWS
+
+Use genuine execution data.
+
+Provide:
+
+Daily performance.
+
+Weekly performance.
+
+Monthly performance.
+
+Planned versus actual duration.
+
+Completion consistency.
+
+Category performance.
+
+Target progress.
+
+Missed-task patterns.
+
+Duration estimation accuracy.
+
+Workload sustainability.
+
+Historical trends.
+
+Do not calculate misleading productivity scores from incomplete or unavailable data.
+
+Keep the following metrics distinct:
+
+Capacity Accuracy.
+
+Allocation Efficiency.
+
+Deadline Reliability.
+
+Duration Accuracy.
+
+Schedule Stability.
+
+Execution Sustainability.
+
+Use sufficient data before generating conclusions.
+
+PART 11: DATABASE DESIGN AND DATA INTEGRITY
+
+Inspect existing Firestore structures first.
+
+Existing collections known from the current application include:
+
+users/{uid}/targets/{targetId}
+
+users/{uid}/tasks/{taskId}
+
+users/{uid}/situationLogs/{logId}
+
+Potential new structures include:
+
+taskExecutionLogs
+
+dailyReviews
+
+performanceProfiles
+
+performanceSnapshots
+
+schedulingFeedback
+
+scheduleRevisions
+
+Durable notification job records.
+
+These are architectural proposals, not assumptions about existing deployed collections.
+
+Create a documented data model before adding collections.
+
+Ensure:
+
+User-scoped access.
+
+Correct Firestore indexes.
+
+Appropriate security rules.
+
+Server-side validation.
+
+Idempotent writes.
+
+Historical data integrity.
+
+Safe migrations.
+
+No cross-user data leakage.
+
+Do not store the same information redundantly without a clear reason.
+
+PART 12: PERFORMANCE, RELIABILITY AND BACKGROUND PROCESSING
+
+Inspect existing deployment limitations.
+
+For long-running workload distribution, full resync, history analysis and other expensive operations:
+
+Measure execution time.
+
+Avoid unnecessary sequential API calls.
+
+Use pagination.
+
+Batch Firestore operations appropriately.
+
+Avoid unbounded queries.
+
+Prevent duplicate concurrent jobs.
+
+Use durable background processing where required.
+
+If a process exceeds the hosting request limit:
+
+Use a durable asynchronous job model:
+
+Create a job.
+
+Return HTTP 202 with job ID.
+
+Process it through a durable worker.
+
+Persist progress.
+
+Allow frontend polling.
+
+Resume or retry safely.
+
+Return a final result.
+
+Do not merely increase frontend timeout.
+
+Do not use an in-memory timer as a substitute for durable background processing.
+
+PART 13: TESTING AND ACCEPTANCE CRITERIA
+
+Testing must cover the actual end-to-end system.
+
+13.1 Workload Distribution
+
+Whole-week global optimization.
+
+Daily projection consistency.
+
+Monthly continuity.
+
+Custom date range.
+
+Different daily capacities.
+
+Zero-capacity days.
+
+Missing availability.
+
+Recurring availability.
+
+Class conflicts.
+
+Google Calendar commitments.
+
+Break and recovery buffer.
+
+Task dependencies.
+
+Task splitting.
+
+Incomplete task recovery.
+
+Deadline constraints.
+
+No invented tasks.
+
+No lost task units.
+
+13.2 Personal Execution History
+
+Task start and completion.
+
+Partial completion.
+
+Pause and resume.
+
+Missed tasks.
+
+Rescheduled tasks.
+
+Duplicate event prevention.
+
+Historical data integrity.
+
+Planned versus actual reporting.
+
+User isolation.
+
+13.3 Adaptive Learning
+
+Insufficient history.
+
+Multiple-day history.
+
+Outlier handling.
+
+Category-specific duration learning.
+
+Time-of-day analysis.
+
+Confidence levels.
+
+Profile updates.
+
+Scheduling integration.
+
+User correction.
+
+Learning reset.
+
+13.4 Notion Integration
+
+Manual sync button invokes the actual API.
+
+Valid Firebase authentication.
+
+Tasks are retrieved correctly.
+
+New Task creates one Notion page.
+
+Existing Task updates the same Notion page.
+
+Repeated sync creates no duplicates.
+
+Invalid token produces a useful error.
+
+Invalid database ID produces a useful error.
+
+Missing database permissions produce a useful error.
+
+Notion outage does not break PaceFlow.
+
+Partial failures are reported accurately.
+
+Sync History reflects confirmed results.
+
+Retry does not duplicate outbox events.
+
+Full Resync works correctly.
+
+Cross-user isolation is maintained.
+
+13.5 Notifications
+
+Device subscription registration.
+
+Notification delivery.
+
+Task completion cancels reminders.
+
+Rescheduling replaces old jobs.
+
+Dismissal detection where supported.
+
+60-second retry behavior only after confirmed dismissal.
+
+No repeated notifications while visible.
+
+Quiet hours.
+
+Invalid subscription cleanup.
+
+Multiple devices.
+
+PWA platform limitations.
+
+13.6 Final verification
+
+Run:
+
+TypeScript checks.
+
+ESLint.
+
+Production build.
+
+Relevant unit tests.
+
+Integration tests.
+
+Firestore security rule tests.
+
+API tests.
+
+End-to-end tests where supported.
+
+Do not report tests as passed unless they were actually executed.
+
+PART 14: IMPLEMENTATION PRIORITY
+
+Implement in the following order.
+
+Phase 1: Full Audit and Critical Bug Diagnosis
+
+Inspect architecture.
+
+Trace existing Workload Distribution.
+
+Diagnose Notion Manual Sync failure.
+
+Diagnose notification registration and delivery.
+
+Identify existing broken or incomplete modules.
+
+Phase 2: Repair Notion Integration
+
+Fix manual sync.
+
+Fix frontend loading and response handling.
+
+Fix backend sync execution.
+
+Fix task mapping and idempotency.
+
+Fix Sync History.
+
+Verify actual Notion records.
+
+Phase 3: Execution History
+
+Design execution event model.
+
+Implement event persistence.
+
+Implement history interface.
+
+Implement daily reviews.
+
+Phase 4: Adaptive Learning
+
+Build Productivity Profile.
+
+Implement statistical analysis.
+
+Implement confidence levels.
+
+Integrate learning into duration estimates and scheduling.
+
+Add explainable insights.
+
+Phase 5: Unified Workload Engine
+
+Fix capacity detection.
+
+Implement whole-horizon optimization.
+
+Integrate classes and fixed commitments.
+
+Implement dynamic capacity-first balancing.
+
+Implement cross-month target continuity.
+
+Ensure consistency across Daily, Weekly, Monthly and Custom views.
+
+Phase 6: Notification System
+
+Fix push subscription registration.
+
+Implement durable notification jobs.
+
+Integrate notifications with schedule revisions.
+
+Implement dismissal-only retry where technically supported.
+
+Add clear platform capability diagnostics.
+
+Phase 7: Interface and Analytics
+
+Refine Daily UI.
+
+Add execution history.
+
+Add productivity insights.
+
+Add meaningful performance analytics.
+
+Phase 8: Final Testing and Verification
+
+Run all available tests.
+
+Verify production build.
+
+Test actual Notion synchronization.
+
+Test real push delivery on supported devices.
+
+Verify user data isolation.
+
+Document remaining limitations.
+
+Do not postpone critical security and data integrity requirements until the final phase. Apply them throughout development.
+
+PART 15: REQUIRED FINAL IMPLEMENTATION REPORT
+
+After implementation, provide a detailed report with:
+
+Initial architecture audit.
+
+Confirmed bugs and root causes.
+
+Features already working.
+
+Features repaired.
+
+Features newly implemented.
+
+Database changes.
+
+API routes added or modified.
+
+Frontend components changed.
+
+Backend services changed.
+
+Notion synchronization test results.
+
+Workload distribution test results.
+
+Execution History test results.
+
+Adaptive Learning test results.
+
+Notification test results.
+
+Security and Firestore rule changes.
+
+Build, lint and TypeScript results.
+
+Deployment requirements.
+
+Configuration required from the user.
+
+Known limitations.
+
+Remaining tasks.
+
+For each feature, identify its actual implementation status:
+
+Implemented and tested.
+
+Implemented but not fully tested.
+
+Partially implemented.
+
+Not implemented.
+
+Blocked by external configuration.
+
+Do not mark a feature complete merely because its UI exists.
+
+Do not fabricate successful API calls or test results.
+
+If an external configuration is missing, explain exactly what is needed.
+
+FINAL OBJECTIVE
+
+PaceFlow must become a reliable personal execution system that:
+
+Understands the user's targets and context.
+
+Distributes work across the entire requested period.
+
+Respects real capacity and fixed commitments.
+
+Records actual execution history.
+
+Learns from the user's genuine work habits.
+
+Improves future planning based on evidence.
+
+Keeps Notion synchronized reliably in one direction.
+
+Sends accurate task notifications.
+
+Preserves unfinished work.
+
+Gives the user control over goals, schedules, history and learned insights.
+
+The system must prioritize correctness, transparency, data integrity, sustainability and reliability over superficial AI-generated results.

@@ -1,0 +1,750 @@
+import {
+  DEFAULT_USER_TIMEZONE,
+  type EffectiveClassSession,
+  getCurrentHHMMInTimeZone,
+  getDayOfWeekFromDateStr,
+  getTodayDateInTimeZone,
+  hhmmToMinutes,
+  isValidDateStr,
+  isValidHHMM,
+  minutesToHHMM,
+  zonedDateTimeToUtcMs,
+} from '../../shared/classRoutine.ts';
+import {
+  type DaySleepSummary,
+  expandSleepWindowsForDates,
+  isTimeInSleepProtectedWindow,
+  type SleepOverride,
+  type SleepScheduleDay,
+} from '../../shared/sleepSchedule.ts';
+import { signNotificationActionToken } from './actionToken.ts';
+import type { WebPushSender } from './vapidConfig.ts';
+
+export type NotificationType =
+  | 'task_starting'
+  | 'upcoming_reminder'
+  | 'session_ending'
+  | 'break_reminder'
+  | 'missed_task'
+  | 'schedule_change'
+  | 'rescheduled_reminder'
+  | 'deadline_approaching';
+
+export interface NotificationPreferencesRecord {
+  ownerId: string;
+  enabled: boolean;
+  timezone: string;
+  leadMinutes: number;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+  weekendNotificationsEnabled: boolean;
+  retryEnabled?: boolean;
+  retryIntervalSeconds?: number;
+  maxRetryAttempts?: number;
+  enabledTypes: Record<NotificationType, boolean>;
+  createdAtIso?: string;
+  updatedAtIso?: string;
+}
+
+export interface PushSubscriptionRecord {
+  id: string;
+  ownerId: string;
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  deviceLabel: string;
+  userAgent: string;
+  active: boolean;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface NotificationQueueRecord {
+  id: string;
+  ownerId: string;
+  taskId: string;
+  taskTitle: string;
+  type: NotificationType;
+  idempotencyKey: string;
+  scheduleRevision: number;
+  dayDate: string;
+  scheduledTime: string;
+  triggerAtIso: string;
+  title: string;
+  body: string;
+  status: 'scheduled' | 'sending' | 'sent' | 'failed' | 'cancelled' | 'snoozed';
+  attempts: number;
+  retryAttempt?: number;
+  dismissalCount?: number;
+  permanentlyDismissed?: boolean;
+  rootNotificationId?: string;
+  suppressedReason?: string;
+  lastError?: string;
+  sentAtIso?: string;
+  actionTaken?: 'start' | 'snooze_10' | 'reschedule' | 'dismiss_permanently';
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface TaskSessionRecord {
+  id: string;
+  ownerId: string;
+  taskId: string;
+  taskTitle: string;
+  status: 'active' | 'completed' | 'abandoned';
+  startedAtIso: string;
+  endedAtIso?: string;
+  plannedMinutes: number;
+  actualMinutes?: number;
+}
+
+export interface SchedulableNotificationTask {
+  id: string;
+  ownerId?: string;
+  title: string;
+  dayDate: string;
+  scheduledTime?: string;
+  timeBlock?: string;
+  estimatedMinutes: number;
+  isDone: boolean;
+  status?: 'pending' | 'in_progress' | 'done' | 'cancelled';
+  alarmEnabled?: boolean;
+  scheduleRevision?: number;
+  priority?: string;
+  dueDate?: string;
+}
+
+export const DEFAULT_ENABLED_NOTIFICATION_TYPES: Record<NotificationType, boolean> = {
+  task_starting: true,
+  upcoming_reminder: true,
+  session_ending: true,
+  break_reminder: true,
+  missed_task: true,
+  schedule_change: true,
+  rescheduled_reminder: true,
+  deadline_approaching: true,
+};
+
+export function createDefaultNotificationPreferences(ownerId: string): NotificationPreferencesRecord {
+  return {
+    ownerId,
+    enabled: true,
+    timezone: DEFAULT_USER_TIMEZONE,
+    leadMinutes: 15,
+    quietHoursEnabled: true,
+    quietHoursStart: '23:00',
+    quietHoursEnd: '06:30',
+    weekendNotificationsEnabled: true,
+    retryEnabled: true,
+    retryIntervalSeconds: 60,
+    maxRetryAttempts: 3,
+    enabledTypes: { ...DEFAULT_ENABLED_NOTIFICATION_TYPES },
+  };
+}
+
+export function isWithinQuietHours(hhmm: string, startHHMM: string, endHHMM: string): boolean {
+  if (!isValidHHMM(hhmm) || !isValidHHMM(startHHMM) || !isValidHHMM(endHHMM)) return false;
+  const val = hhmmToMinutes(hhmm);
+  const start = hhmmToMinutes(startHHMM);
+  const end = hhmmToMinutes(endHHMM);
+  if (start === end) return false;
+  if (start < end) {
+    return val >= start && val < end;
+  }
+  // Overnight quiet hours e.g. 23:00 -> 06:30
+  return val >= start || val < end;
+}
+
+export function isWeekendDay(dateStr: string): boolean {
+  const dow = getDayOfWeekFromDateStr(dateStr);
+  return dow === 5 || dow === 6; // Friday / Saturday weekend in Bangladesh (Asia/Dhaka)
+}
+
+export function isTimeInsideClassSession(
+  dayDate: string,
+  hhmm: string,
+  classSessions: EffectiveClassSession[]
+): boolean {
+  if (!isValidDateStr(dayDate) || !isValidHHMM(hhmm) || classSessions.length === 0) return false;
+  const tMin = hhmmToMinutes(hhmm);
+  for (const s of classSessions) {
+    if (s.isCancelled || s.date !== dayDate) continue;
+    // Block notifications strictly during the class session (start..end)
+    const cStart = hhmmToMinutes(s.classStartTime);
+    const cEnd = hhmmToMinutes(s.classEndTime);
+    if (tMin >= cStart && tMin < cEnd) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function buildNotificationIdempotencyKey(params: {
+  ownerId: string;
+  taskId: string;
+  scheduleRevision: number;
+  type: NotificationType;
+  dayDate: string;
+  triggerHHMM: string;
+}): string {
+  return `${params.ownerId}::${params.taskId}::rev${params.scheduleRevision}::${params.type}::${params.dayDate}::${params.triggerHHMM}`;
+}
+
+function defaultHHMM(timeBlock?: string): string {
+  if (timeBlock === 'morning') return '08:30';
+  if (timeBlock === 'afternoon') return '14:30';
+  if (timeBlock === 'evening') return '20:00';
+  return '11:30';
+}
+
+export function buildExpectedNotificationQueue(params: {
+  ownerId: string;
+  tasks: SchedulableNotificationTask[];
+  preferences: NotificationPreferencesRecord;
+  classSessions: EffectiveClassSession[];
+  sleepSchedules?: SleepScheduleDay[];
+  sleepOverrides?: SleepOverride[];
+  now?: Date;
+}): Array<Omit<NotificationQueueRecord, 'id' | 'createdAtIso' | 'updatedAtIso'>> {
+  const { ownerId, tasks, preferences, classSessions } = params;
+  if (!preferences.enabled) return [];
+
+  const sleepSummaries: Map<string, DaySleepSummary> =
+    (params.sleepSchedules && params.sleepSchedules.length > 0) ||
+    (params.sleepOverrides && params.sleepOverrides.length > 0)
+      ? expandSleepWindowsForDates({
+          dates: Array.from(new Set(tasks.map((t) => t.dayDate).filter(isValidDateStr))),
+          schedules: params.sleepSchedules,
+          overrides: params.sleepOverrides,
+        })
+      : new Map();
+
+  const now = params.now ?? new Date();
+  const nowMs = now.getTime();
+  const tz = preferences.timezone || DEFAULT_USER_TIMEZONE;
+  const leadMinutes = Math.max(5, Math.min(60, Math.round(preferences.leadMinutes || 15)));
+
+  const items: Array<Omit<NotificationQueueRecord, 'id' | 'createdAtIso' | 'updatedAtIso'>> = [];
+
+  for (const task of tasks) {
+    if (!task || !task.id) continue;
+    if (task.isDone || task.status === 'done' || task.status === 'cancelled') continue;
+    if (task.alarmEnabled === false) continue;
+    if (!isValidDateStr(task.dayDate)) continue;
+
+    const scheduledTime =
+      task.scheduledTime && isValidHHMM(task.scheduledTime)
+        ? task.scheduledTime
+        : defaultHHMM(task.timeBlock);
+
+    if (!preferences.weekendNotificationsEnabled && isWeekendDay(task.dayDate)) {
+      continue;
+    }
+
+    const startMin = hhmmToMinutes(scheduledTime);
+    const estMins = Math.max(5, Math.min(720, Math.round(task.estimatedMinutes || 30)));
+    const revision = Math.max(1, Math.round(task.scheduleRevision || 1));
+
+    const candidates: Array<{
+      type: NotificationType;
+      offsetMinutes: number;
+      title: string;
+      body: string;
+    }> = [];
+
+    if (preferences.enabledTypes.upcoming_reminder) {
+      candidates.push({
+        type: 'upcoming_reminder',
+        offsetMinutes: -leadMinutes,
+        title: `Upcoming in ${leadMinutes}m: ${task.title}`,
+        body: `Starts at ${scheduledTime} (${estMins}m). Prepare to begin.`,
+      });
+    }
+
+    if (preferences.enabledTypes.task_starting) {
+      candidates.push({
+        type: 'task_starting',
+        offsetMinutes: 0,
+        title: `Start now: ${task.title}`,
+        body: `Scheduled for ${scheduledTime} (${estMins}m block).`,
+      });
+    }
+
+    if (preferences.enabledTypes.session_ending && estMins >= 25) {
+      candidates.push({
+        type: 'session_ending',
+        offsetMinutes: estMins - 5,
+        title: `5m left: ${task.title}`,
+        body: `Wrap up or log completion for your ${estMins}m block.`,
+      });
+    }
+
+    if (preferences.enabledTypes.missed_task) {
+      candidates.push({
+        type: 'missed_task',
+        offsetMinutes: estMins + 15,
+        title: `Check-in: ${task.title}`,
+        body: `Was this ${scheduledTime} block completed or does it need rescheduling?`,
+      });
+    }
+
+    for (const c of candidates) {
+      const triggerMin = startMin + c.offsetMinutes;
+      if (triggerMin < 0 || triggerMin >= 24 * 60) continue;
+      const triggerHHMM = minutesToHHMM(triggerMin);
+
+      if (
+        preferences.quietHoursEnabled &&
+        isWithinQuietHours(triggerHHMM, preferences.quietHoursStart, preferences.quietHoursEnd)
+      ) {
+        continue;
+      }
+
+      if (isTimeInsideClassSession(task.dayDate, triggerHHMM, classSessions)) {
+        continue;
+      }
+
+      if (
+        sleepSummaries.size > 0 &&
+        isTimeInSleepProtectedWindow({
+          dayDate: task.dayDate,
+          startTime: triggerHHMM,
+          durationMinutes: 1,
+          sleepSummaries,
+        }).blocked
+      ) {
+        continue;
+      }
+
+      const triggerUtcMs = zonedDateTimeToUtcMs(task.dayDate, triggerHHMM, tz);
+      // Skip events more than 2 minutes in the past (avoid spam burst on old dates)
+      if (triggerUtcMs < nowMs - 2 * 60 * 1000) continue;
+
+      items.push({
+        ownerId,
+        taskId: task.id,
+        taskTitle: task.title,
+        type: c.type,
+        idempotencyKey: buildNotificationIdempotencyKey({
+          ownerId,
+          taskId: task.id,
+          scheduleRevision: revision,
+          type: c.type,
+          dayDate: task.dayDate,
+          triggerHHMM,
+        }),
+        scheduleRevision: revision,
+        dayDate: task.dayDate,
+        scheduledTime: triggerHHMM,
+        triggerAtIso: new Date(triggerUtcMs).toISOString(),
+        title: c.title.slice(0, 120),
+        body: c.body.slice(0, 240),
+        status: 'scheduled',
+        attempts: 0,
+      });
+    }
+  }
+
+  return items;
+}
+
+export interface ProcessDueContext {
+  jobs: NotificationQueueRecord[];
+  subscriptionsByOwner: Map<string, PushSubscriptionRecord[]>;
+  preferencesByOwner: Map<string, NotificationPreferencesRecord>;
+  tasksByOwnerAndId: Map<string, SchedulableNotificationTask>;
+  classSessionsByOwner?: Map<string, EffectiveClassSession[]>;
+  sleepSchedulesByOwner?: Map<string, SleepScheduleDay[]>;
+  sleepOverridesByOwner?: Map<string, SleepOverride[]>;
+  now?: Date;
+  sender: WebPushSender;
+  onUpdateJob: (
+    job: NotificationQueueRecord,
+    patch: Partial<NotificationQueueRecord>
+  ) => Promise<void>;
+  onDeactivateSubscription: (sub: PushSubscriptionRecord) => Promise<void>;
+}
+
+export interface ProcessDueResult {
+  checked: number;
+  sent: number;
+  cancelled: number;
+  deferred: number;
+  failed: number;
+  expiredSubscriptionsRemoved: number;
+}
+
+export async function processDueNotificationsBatch(
+  ctx: ProcessDueContext
+): Promise<ProcessDueResult> {
+  const now = ctx.now ?? new Date();
+  const nowMs = now.getTime();
+  const result: ProcessDueResult = {
+    checked: 0,
+    sent: 0,
+    cancelled: 0,
+    deferred: 0,
+    failed: 0,
+    expiredSubscriptionsRemoved: 0,
+  };
+
+  for (const job of ctx.jobs) {
+    if (job.status !== 'scheduled' && job.status !== 'snoozed') continue;
+    const triggerMs = Date.parse(job.triggerAtIso);
+    if (!Number.isFinite(triggerMs) || triggerMs > nowMs) continue;
+
+    result.checked += 1;
+
+    const prefs =
+      ctx.preferencesByOwner.get(job.ownerId) ?? createDefaultNotificationPreferences(job.ownerId);
+
+    if (!prefs.enabled || prefs.enabledTypes[job.type] === false) {
+      await ctx.onUpdateJob(job, {
+        status: 'cancelled',
+        suppressedReason: 'Notification type disabled.',
+        lastError: 'Notification type disabled.',
+      });
+      result.cancelled += 1;
+      continue;
+    }
+
+    // Validate linked task state & schedule revision (prevents stale/completed notifications)
+    const taskKey = `${job.ownerId}::${job.taskId}`;
+    const task = ctx.tasksByOwnerAndId.get(taskKey);
+    if (task) {
+      if (task.isDone || task.status === 'done' || task.status === 'cancelled') {
+        await ctx.onUpdateJob(job, {
+          status: 'cancelled',
+          suppressedReason: 'Task already completed or cancelled.',
+          lastError: 'Task already completed or cancelled.',
+        });
+        result.cancelled += 1;
+        continue;
+      }
+      if (task.alarmEnabled === false) {
+        await ctx.onUpdateJob(job, {
+          status: 'cancelled',
+          suppressedReason: 'Task alerts muted.',
+          lastError: 'Task alerts muted.',
+        });
+        result.cancelled += 1;
+        continue;
+      }
+      const currentRev = Math.max(1, Math.round(task.scheduleRevision || 1));
+      if (job.scheduleRevision !== currentRev) {
+        await ctx.onUpdateJob(job, {
+          status: 'cancelled',
+          suppressedReason: `Superseded by schedule revision ${currentRev}.`,
+          lastError: `Superseded by schedule revision ${currentRev}.`,
+        });
+        result.cancelled += 1;
+        continue;
+      }
+    }
+
+    // Suppress if currently inside quiet hours or active class session (unless direct test push)
+    const tz = prefs.timezone || DEFAULT_USER_TIMEZONE;
+    const localDateNow = getTodayDateInTimeZone(tz, now);
+    const localHHMMNow = getCurrentHHMMInTimeZone(tz, now);
+
+    if (!prefs.weekendNotificationsEnabled && isWeekendDay(localDateNow)) {
+      await ctx.onUpdateJob(job, {
+        status: 'cancelled',
+        suppressedReason: 'Weekend alerts disabled.',
+        lastError: 'Weekend alerts disabled.',
+      });
+      result.cancelled += 1;
+      continue;
+    }
+
+    if (
+      prefs.quietHoursEnabled &&
+      isWithinQuietHours(localHHMMNow, prefs.quietHoursStart, prefs.quietHoursEnd)
+    ) {
+      await ctx.onUpdateJob(job, {
+        status: 'cancelled',
+        suppressedReason: 'Suppressed by quiet hours.',
+        lastError: 'Suppressed by quiet hours.',
+      });
+      result.cancelled += 1;
+      continue;
+    }
+
+    const ownerClasses = ctx.classSessionsByOwner?.get(job.ownerId) ?? [];
+    if (isTimeInsideClassSession(localDateNow, localHHMMNow, ownerClasses)) {
+      await ctx.onUpdateJob(job, {
+        status: 'cancelled',
+        suppressedReason: 'Suppressed during active class session.',
+        lastError: 'Suppressed during active class session.',
+      });
+      result.cancelled += 1;
+      continue;
+    }
+
+    const ownerSleepSchedules = ctx.sleepSchedulesByOwner?.get(job.ownerId);
+    const ownerSleepOverrides = ctx.sleepOverridesByOwner?.get(job.ownerId);
+    if (
+      (ownerSleepSchedules && ownerSleepSchedules.length > 0) ||
+      (ownerSleepOverrides && ownerSleepOverrides.length > 0)
+    ) {
+      const sleepMap = expandSleepWindowsForDates({
+        dates: [localDateNow],
+        schedules: ownerSleepSchedules,
+        overrides: ownerSleepOverrides,
+      });
+      const sleepHit = isTimeInSleepProtectedWindow({
+        dayDate: localDateNow,
+        startTime: localHHMMNow,
+        durationMinutes: 1,
+        sleepSummaries: sleepMap,
+      });
+      if (sleepHit.blocked) {
+        const reason = `Suppressed during ${sleepHit.matchingInterval?.label || 'sleep window'}.`;
+        await ctx.onUpdateJob(job, {
+          status: 'cancelled',
+          suppressedReason: reason,
+          lastError: reason,
+        });
+        result.cancelled += 1;
+        continue;
+      }
+    }
+
+    const subs = (ctx.subscriptionsByOwner.get(job.ownerId) ?? []).filter((s) => s.active);
+    if (subs.length === 0) {
+      await ctx.onUpdateJob(job, {
+        status: 'failed',
+        attempts: job.attempts + 1,
+        lastError: 'No active Web Push device subscriptions registered.',
+      });
+      result.failed += 1;
+      continue;
+    }
+
+    let deliveredCount = 0;
+    let transientFailure = false;
+    let lastErr = '';
+    const actionToken = signNotificationActionToken({
+      ownerId: job.ownerId,
+      notificationId: job.id,
+      taskId: job.taskId,
+      nowMs,
+    });
+
+    for (const sub of subs) {
+      const sendRes = await ctx.sender(
+        { endpoint: sub.endpoint, keys: sub.keys },
+        {
+          title: job.title,
+          body: job.body,
+          taskId: job.taskId,
+          notificationId: job.id,
+          type: job.type,
+          scheduledTime: job.scheduledTime,
+          url: `/?notificationAction=open&taskId=${encodeURIComponent(job.taskId)}&notificationId=${encodeURIComponent(job.id)}`,
+          actionToken,
+        }
+      );
+
+      if (sendRes.ok) {
+        deliveredCount += 1;
+      } else if (sendRes.statusCode === 404 || sendRes.statusCode === 410) {
+        await ctx.onDeactivateSubscription(sub);
+        result.expiredSubscriptionsRemoved += 1;
+      } else {
+        transientFailure = true;
+        lastErr = sendRes.errorMessage || `Push status ${sendRes.statusCode ?? 'unknown'}`;
+      }
+    }
+
+    if (deliveredCount > 0) {
+      await ctx.onUpdateJob(job, {
+        status: 'sent',
+        attempts: job.attempts + 1,
+        sentAtIso: now.toISOString(),
+        lastError: undefined,
+      });
+      result.sent += 1;
+    } else if (transientFailure && job.attempts + 1 < 3) {
+      const retryAt = new Date(nowMs + (job.attempts + 1) * 2 * 60 * 1000).toISOString();
+      await ctx.onUpdateJob(job, {
+        status: 'scheduled',
+        attempts: job.attempts + 1,
+        triggerAtIso: retryAt,
+        lastError: lastErr,
+      });
+      result.deferred += 1;
+    } else {
+      await ctx.onUpdateJob(job, {
+        status: 'failed',
+        attempts: job.attempts + 1,
+        lastError: lastErr || 'All push delivery attempts failed.',
+      });
+      result.failed += 1;
+    }
+  }
+
+  return result;
+}
+
+export interface DismissalRetryEvaluation {
+  allowed: boolean;
+  retryAttempt: number;
+  retryAtIso?: string;
+  triggerDate?: string;
+  triggerHHMM?: string;
+  suppressedReason?: string;
+}
+
+export function evaluateDismissalRetry(params: {
+  notification: NotificationQueueRecord;
+  task: SchedulableNotificationTask | null;
+  preferences: NotificationPreferencesRecord;
+  classSessions: EffectiveClassSession[];
+  sleepSchedules?: SleepScheduleDay[];
+  sleepOverrides?: SleepOverride[];
+  now?: Date;
+}): DismissalRetryEvaluation {
+  const { notification, task, preferences, classSessions } = params;
+  const currentRetry = Math.max(0, notification.retryAttempt ?? 0);
+
+  if (notification.permanentlyDismissed || notification.actionTaken) {
+    return {
+      allowed: false,
+      retryAttempt: currentRetry,
+      suppressedReason: notification.actionTaken
+        ? `Already handled with action: ${notification.actionTaken}.`
+        : 'Notification dismissed permanently.',
+    };
+  }
+
+  if (notification.status === 'cancelled' || notification.status === 'snoozed') {
+    return {
+      allowed: false,
+      retryAttempt: currentRetry,
+      suppressedReason: `Notification is ${notification.status}.`,
+    };
+  }
+
+  if (!preferences.enabled || preferences.retryEnabled === false) {
+    return {
+      allowed: false,
+      retryAttempt: currentRetry,
+      suppressedReason: 'Persistent follow-up retries disabled in preferences.',
+    };
+  }
+
+  if (!task || task.isDone || task.status === 'done' || task.status === 'cancelled') {
+    return {
+      allowed: false,
+      retryAttempt: currentRetry,
+      suppressedReason: 'Task already completed or cancelled.',
+    };
+  }
+
+  if (task.status === 'in_progress') {
+    return {
+      allowed: false,
+      retryAttempt: currentRetry,
+      suppressedReason: 'Task session already started.',
+    };
+  }
+
+  if (task.alarmEnabled === false) {
+    return {
+      allowed: false,
+      retryAttempt: currentRetry,
+      suppressedReason: 'Task alerts muted.',
+    };
+  }
+
+  const currentRev = Math.max(1, Math.round(task.scheduleRevision || 1));
+  if (notification.scheduleRevision !== currentRev) {
+    return {
+      allowed: false,
+      retryAttempt: currentRetry,
+      suppressedReason: `Superseded by schedule revision ${currentRev}.`,
+    };
+  }
+
+  const maxRetries = Math.max(0, Math.min(5, Math.round(preferences.maxRetryAttempts ?? 3)));
+  if (currentRetry >= maxRetries) {
+    return {
+      allowed: false,
+      retryAttempt: currentRetry,
+      suppressedReason: `Max retry cap (${maxRetries}) reached.`,
+    };
+  }
+
+  const intervalSeconds = Math.max(
+    30,
+    Math.min(300, Math.round(preferences.retryIntervalSeconds ?? 60))
+  );
+  const now = params.now ?? new Date();
+  const retryAt = new Date(now.getTime() + intervalSeconds * 1000);
+  const tz = preferences.timezone || DEFAULT_USER_TIMEZONE;
+  const triggerDate = getTodayDateInTimeZone(tz, retryAt);
+  const triggerHHMM = getCurrentHHMMInTimeZone(tz, retryAt);
+
+  if (!preferences.weekendNotificationsEnabled && isWeekendDay(triggerDate)) {
+    return {
+      allowed: false,
+      retryAttempt: currentRetry,
+      suppressedReason: 'Retry suppressed on weekend.',
+    };
+  }
+
+  if (
+    preferences.quietHoursEnabled &&
+    isWithinQuietHours(triggerHHMM, preferences.quietHoursStart, preferences.quietHoursEnd)
+  ) {
+    return {
+      allowed: false,
+      retryAttempt: currentRetry,
+      suppressedReason: 'Retry suppressed during quiet hours.',
+    };
+  }
+
+  if (isTimeInsideClassSession(triggerDate, triggerHHMM, classSessions)) {
+    return {
+      allowed: false,
+      retryAttempt: currentRetry,
+      suppressedReason: 'Retry suppressed during active class session.',
+    };
+  }
+
+  if (
+    (params.sleepSchedules && params.sleepSchedules.length > 0) ||
+    (params.sleepOverrides && params.sleepOverrides.length > 0)
+  ) {
+    const sleepMap = expandSleepWindowsForDates({
+      dates: [triggerDate],
+      schedules: params.sleepSchedules,
+      overrides: params.sleepOverrides,
+    });
+    const sleepHit = isTimeInSleepProtectedWindow({
+      dayDate: triggerDate,
+      startTime: triggerHHMM,
+      durationMinutes: 1,
+      sleepSummaries: sleepMap,
+    });
+    if (sleepHit.blocked) {
+      return {
+        allowed: false,
+        retryAttempt: currentRetry,
+        suppressedReason: `Retry suppressed during ${sleepHit.matchingInterval?.label || 'sleep window'}.`,
+      };
+    }
+  }
+
+  return {
+    allowed: true,
+    retryAttempt: currentRetry + 1,
+    retryAtIso: retryAt.toISOString(),
+    triggerDate,
+    triggerHHMM,
+  };
+}

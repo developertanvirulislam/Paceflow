@@ -1,0 +1,1203 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { FieldValue, type Firestore, getFirestore } from 'firebase-admin/firestore';
+import type { EffectiveClassSession } from '../../shared/classRoutine.ts';
+import type { SleepOverride, SleepScheduleDay } from '../../shared/sleepSchedule.ts';
+import {
+  getFirebaseAdminApp,
+  getFirebaseAppletConfig,
+  hasFirebaseServiceAccount,
+} from '../integrations/notion/notionAuth.ts';
+import type { AuthenticatedFirebaseUser } from '../integrations/notion/notionTypes.ts';
+import { sanitizeFirestoreId } from '../integrations/notion/notionValidation.ts';
+import {
+  createDefaultNotificationPreferences,
+  type NotificationPreferencesRecord,
+  type NotificationQueueRecord,
+  type PushSubscriptionRecord,
+  type SchedulableNotificationTask,
+  type TaskSessionRecord,
+} from './notificationScheduler.ts';
+
+export interface NotificationStore {
+  getPreferences(authUser: AuthenticatedFirebaseUser): Promise<NotificationPreferencesRecord>;
+  savePreferences(
+    authUser: AuthenticatedFirebaseUser,
+    prefs: NotificationPreferencesRecord
+  ): Promise<NotificationPreferencesRecord>;
+
+  listSubscriptions(authUser: AuthenticatedFirebaseUser): Promise<PushSubscriptionRecord[]>;
+  upsertSubscription(
+    authUser: AuthenticatedFirebaseUser,
+    input: {
+      endpoint: string;
+      keys: { p256dh: string; auth: string };
+      deviceLabel: string;
+      userAgent: string;
+    }
+  ): Promise<PushSubscriptionRecord>;
+  deleteSubscription(authUser: AuthenticatedFirebaseUser, subscriptionId: string): Promise<boolean>;
+
+  listQueue(authUser: AuthenticatedFirebaseUser): Promise<NotificationQueueRecord[]>;
+  syncQueueForUser(
+    authUser: AuthenticatedFirebaseUser,
+    expectedItems: Array<Omit<NotificationQueueRecord, 'id' | 'createdAtIso' | 'updatedAtIso'>>,
+    activeClassSessions: EffectiveClassSession[],
+    tasksSnapshot: SchedulableNotificationTask[],
+    sleepContext?: {
+      sleepSchedules?: SleepScheduleDay[];
+      sleepOverrides?: SleepOverride[];
+    }
+  ): Promise<{ scheduledCount: number; cancelledCount: number }>;
+  getNotificationById(
+    authUser: AuthenticatedFirebaseUser,
+    notificationId: string
+  ): Promise<NotificationQueueRecord | null>;
+  createOrUpdateQueueItem(
+    authUser: AuthenticatedFirebaseUser,
+    item: Omit<NotificationQueueRecord, 'createdAtIso' | 'updatedAtIso'>
+  ): Promise<NotificationQueueRecord>;
+  cancelTaskNotifications(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string,
+    reason: string
+  ): Promise<number>;
+
+  getTask(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string
+  ): Promise<SchedulableNotificationTask | null>;
+  listTasks(authUser: AuthenticatedFirebaseUser): Promise<SchedulableNotificationTask[]>;
+  updateTaskFields(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string,
+    patch: Partial<{
+      status: 'pending' | 'in_progress' | 'done' | 'cancelled';
+      actualStartTime: string;
+      dayDate: string;
+      monthKey: string;
+      scheduledTime: string;
+      timeBlock: string;
+      estimatedMinutes: number;
+      scheduleRevision: number;
+    }>
+  ): Promise<void>;
+
+  getActiveSessionForTask(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string
+  ): Promise<TaskSessionRecord | null>;
+  createTaskSession(
+    authUser: AuthenticatedFirebaseUser,
+    session: Omit<TaskSessionRecord, 'id'>
+  ): Promise<TaskSessionRecord>;
+
+  getSuppressionContext(ownerId: string): {
+    classSessions: EffectiveClassSession[];
+    sleepSchedules: SleepScheduleDay[];
+    sleepOverrides: SleepOverride[];
+  };
+
+  // Background server dispatch helpers (across users with registered runtime queue)
+  listDueDispatchSnapshot(): {
+    jobs: NotificationQueueRecord[];
+    subscriptionsByOwner: Map<string, PushSubscriptionRecord[]>;
+    preferencesByOwner: Map<string, NotificationPreferencesRecord>;
+    tasksByOwnerAndId: Map<string, SchedulableNotificationTask>;
+    classSessionsByOwner: Map<string, EffectiveClassSession[]>;
+    sleepSchedulesByOwner: Map<string, SleepScheduleDay[]>;
+    sleepOverridesByOwner: Map<string, SleepOverride[]>;
+  };
+  applyBackgroundJobUpdate(
+    job: NotificationQueueRecord,
+    patch: Partial<NotificationQueueRecord>
+  ): Promise<void>;
+  deactivateBackgroundSubscription(sub: PushSubscriptionRecord): Promise<void>;
+}
+
+export function makeSubscriptionId(endpoint: string): string {
+  const hash = crypto.createHash('sha256').update(endpoint).digest('hex').slice(0, 24);
+  return `sub_${hash}`;
+}
+
+export function makeQueueDocId(idempotencyKey: string): string {
+  const hash = crypto.createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 24);
+  return `ntf_${hash}`;
+}
+
+interface RuntimeCacheFileData {
+  preferences: Record<string, NotificationPreferencesRecord>;
+  subscriptions: Record<string, PushSubscriptionRecord[]>;
+  queue: Record<string, NotificationQueueRecord[]>;
+  tasks: Record<string, SchedulableNotificationTask[]>;
+  classSessions: Record<string, EffectiveClassSession[]>;
+  sleepSchedules: Record<string, SleepScheduleDay[]>;
+  sleepOverrides: Record<string, SleepOverride[]>;
+  sessions: Record<string, TaskSessionRecord[]>;
+}
+
+function emptyRuntimeData(): RuntimeCacheFileData {
+  return {
+    preferences: {},
+    subscriptions: {},
+    queue: {},
+    tasks: {},
+    classSessions: {},
+    sleepSchedules: {},
+    sleepOverrides: {},
+    sessions: {},
+  };
+}
+
+export class InMemoryNotificationStore implements NotificationStore {
+  private data: RuntimeCacheFileData = emptyRuntimeData();
+  private readonly persistPath?: string;
+
+  constructor(persistPath?: string) {
+    this.persistPath = persistPath;
+    if (persistPath) {
+      this.loadFromDisk();
+    }
+  }
+
+  private loadFromDisk() {
+    if (!this.persistPath) return;
+    try {
+      if (fs.existsSync(this.persistPath)) {
+        const raw = fs.readFileSync(this.persistPath, 'utf8');
+        const parsed = JSON.parse(raw) as Partial<RuntimeCacheFileData>;
+        this.data = {
+          preferences: parsed.preferences ?? {},
+          subscriptions: parsed.subscriptions ?? {},
+          queue: parsed.queue ?? {},
+          tasks: parsed.tasks ?? {},
+          classSessions: parsed.classSessions ?? {},
+          sleepSchedules: parsed.sleepSchedules ?? {},
+          sleepOverrides: parsed.sleepOverrides ?? {},
+          sessions: parsed.sessions ?? {},
+        };
+      }
+    } catch {
+      // Ignore corrupt cache file
+    }
+  }
+
+  private saveToDisk() {
+    if (!this.persistPath) return;
+    try {
+      const dir = path.dirname(this.persistPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(this.persistPath, JSON.stringify(this.data), { mode: 0o600 });
+    } catch {
+      // Non-fatal in read-only environments
+    }
+  }
+
+  // Allow tests to seed tasks cleanly
+  seedTask(ownerId: string, task: SchedulableNotificationTask) {
+    const list = this.data.tasks[ownerId] ?? [];
+    const idx = list.findIndex((t) => t.id === task.id);
+    if (idx >= 0) list[idx] = { ...task, ownerId };
+    else list.push({ ...task, ownerId });
+    this.data.tasks[ownerId] = list;
+    this.saveToDisk();
+  }
+
+  async getPreferences(authUser: AuthenticatedFirebaseUser): Promise<NotificationPreferencesRecord> {
+    return (
+      this.data.preferences[authUser.uid] ?? createDefaultNotificationPreferences(authUser.uid)
+    );
+  }
+
+  async savePreferences(
+    authUser: AuthenticatedFirebaseUser,
+    prefs: NotificationPreferencesRecord
+  ): Promise<NotificationPreferencesRecord> {
+    const next: NotificationPreferencesRecord = {
+      ...prefs,
+      ownerId: authUser.uid,
+      updatedAtIso: new Date().toISOString(),
+    };
+    this.data.preferences[authUser.uid] = next;
+    this.saveToDisk();
+    return next;
+  }
+
+  async listSubscriptions(authUser: AuthenticatedFirebaseUser): Promise<PushSubscriptionRecord[]> {
+    return [...(this.data.subscriptions[authUser.uid] ?? [])];
+  }
+
+  async upsertSubscription(
+    authUser: AuthenticatedFirebaseUser,
+    input: {
+      endpoint: string;
+      keys: { p256dh: string; auth: string };
+      deviceLabel: string;
+      userAgent: string;
+    }
+  ): Promise<PushSubscriptionRecord> {
+    const now = new Date().toISOString();
+    const id = makeSubscriptionId(input.endpoint);
+    const list = this.data.subscriptions[authUser.uid] ?? [];
+    const existingIdx = list.findIndex((s) => s.id === id || s.endpoint === input.endpoint);
+    const record: PushSubscriptionRecord = {
+      id,
+      ownerId: authUser.uid,
+      endpoint: input.endpoint,
+      keys: { p256dh: input.keys.p256dh, auth: input.keys.auth },
+      deviceLabel: input.deviceLabel,
+      userAgent: input.userAgent,
+      active: true,
+      createdAtIso: existingIdx >= 0 ? list[existingIdx].createdAtIso : now,
+      updatedAtIso: now,
+    };
+    if (existingIdx >= 0) list[existingIdx] = record;
+    else list.push(record);
+    this.data.subscriptions[authUser.uid] = list;
+    this.saveToDisk();
+    return record;
+  }
+
+  async deleteSubscription(
+    authUser: AuthenticatedFirebaseUser,
+    subscriptionId: string
+  ): Promise<boolean> {
+    const list = this.data.subscriptions[authUser.uid] ?? [];
+    const next = list.filter((s) => s.id !== subscriptionId);
+    const removed = next.length !== list.length;
+    this.data.subscriptions[authUser.uid] = next;
+    this.saveToDisk();
+    return removed;
+  }
+
+  async listQueue(authUser: AuthenticatedFirebaseUser): Promise<NotificationQueueRecord[]> {
+    return [...(this.data.queue[authUser.uid] ?? [])].sort((a, b) =>
+      b.triggerAtIso.localeCompare(a.triggerAtIso)
+    );
+  }
+
+  async syncQueueForUser(
+    authUser: AuthenticatedFirebaseUser,
+    expectedItems: Array<Omit<NotificationQueueRecord, 'id' | 'createdAtIso' | 'updatedAtIso'>>,
+    activeClassSessions: EffectiveClassSession[],
+    tasksSnapshot: SchedulableNotificationTask[],
+    sleepContext?: {
+      sleepSchedules?: SleepScheduleDay[];
+      sleepOverrides?: SleepOverride[];
+    }
+  ): Promise<{ scheduledCount: number; cancelledCount: number }> {
+    const now = new Date().toISOString();
+    this.data.classSessions[authUser.uid] = activeClassSessions;
+    if (sleepContext?.sleepSchedules) {
+      this.data.sleepSchedules[authUser.uid] = sleepContext.sleepSchedules;
+    }
+    if (sleepContext?.sleepOverrides) {
+      this.data.sleepOverrides[authUser.uid] = sleepContext.sleepOverrides;
+    }
+    this.data.tasks[authUser.uid] = tasksSnapshot.map((t) => ({ ...t, ownerId: authUser.uid }));
+
+    const list = this.data.queue[authUser.uid] ?? [];
+    const expectedKeys = new Set(expectedItems.map((e) => e.idempotencyKey));
+    let cancelledCount = 0;
+
+    for (const item of list) {
+      if (
+        (item.status === 'scheduled' || item.status === 'snoozed') &&
+        item.type !== 'rescheduled_reminder' &&
+        !expectedKeys.has(item.idempotencyKey)
+      ) {
+        // Keep active snoozed items only if task is still pending & revision matches
+        const task = tasksSnapshot.find((t) => t.id === item.taskId);
+        const taskInvalid =
+          !task ||
+          task.isDone ||
+          task.status === 'done' ||
+          task.status === 'cancelled' ||
+          task.alarmEnabled === false ||
+          (task.scheduleRevision || 1) !== item.scheduleRevision;
+
+        if (item.status === 'snoozed' && !taskInvalid) {
+          continue;
+        }
+
+        item.status = 'cancelled';
+        item.lastError = 'Schedule updated or task completed.';
+        item.updatedAtIso = now;
+        cancelledCount += 1;
+      }
+    }
+
+    let scheduledCount = 0;
+    for (const exp of expectedItems) {
+      const existing = list.find((q) => q.idempotencyKey === exp.idempotencyKey);
+      if (existing) {
+        if (existing.status === 'scheduled') {
+          existing.triggerAtIso = exp.triggerAtIso;
+          existing.title = exp.title;
+          existing.body = exp.body;
+          existing.updatedAtIso = now;
+        }
+        continue;
+      }
+      const id = makeQueueDocId(exp.idempotencyKey);
+      list.push({
+        ...exp,
+        id,
+        createdAtIso: now,
+        updatedAtIso: now,
+      });
+      scheduledCount += 1;
+    }
+
+    this.data.queue[authUser.uid] = list;
+    this.saveToDisk();
+    return { scheduledCount, cancelledCount };
+  }
+
+  async getNotificationById(
+    authUser: AuthenticatedFirebaseUser,
+    notificationId: string
+  ): Promise<NotificationQueueRecord | null> {
+    const list = this.data.queue[authUser.uid] ?? [];
+    return list.find((q) => q.id === notificationId) ?? null;
+  }
+
+  async createOrUpdateQueueItem(
+    authUser: AuthenticatedFirebaseUser,
+    item: Omit<NotificationQueueRecord, 'createdAtIso' | 'updatedAtIso'>
+  ): Promise<NotificationQueueRecord> {
+    const now = new Date().toISOString();
+    const list = this.data.queue[authUser.uid] ?? [];
+    const idx = list.findIndex(
+      (q) => q.id === item.id || q.idempotencyKey === item.idempotencyKey
+    );
+    const full: NotificationQueueRecord = {
+      ...item,
+      ownerId: authUser.uid,
+      createdAtIso: idx >= 0 ? list[idx].createdAtIso : now,
+      updatedAtIso: now,
+    };
+    if (idx >= 0) list[idx] = full;
+    else list.push(full);
+    this.data.queue[authUser.uid] = list;
+    this.saveToDisk();
+    return full;
+  }
+
+  async cancelTaskNotifications(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string,
+    reason: string
+  ): Promise<number> {
+    const now = new Date().toISOString();
+    const list = this.data.queue[authUser.uid] ?? [];
+    let count = 0;
+    for (const q of list) {
+      if (q.taskId === taskId && (q.status === 'scheduled' || q.status === 'snoozed')) {
+        q.status = 'cancelled';
+        q.lastError = reason;
+        q.updatedAtIso = now;
+        count += 1;
+      }
+    }
+    this.saveToDisk();
+    return count;
+  }
+
+  async getTask(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string
+  ): Promise<SchedulableNotificationTask | null> {
+    const list = this.data.tasks[authUser.uid] ?? [];
+    return list.find((t) => t.id === taskId) ?? null;
+  }
+
+  async listTasks(authUser: AuthenticatedFirebaseUser): Promise<SchedulableNotificationTask[]> {
+    return [...(this.data.tasks[authUser.uid] ?? [])];
+  }
+
+  async updateTaskFields(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string,
+    patch: Partial<{
+      status: 'pending' | 'in_progress' | 'done' | 'cancelled';
+      actualStartTime: string;
+      dayDate: string;
+      monthKey: string;
+      scheduledTime: string;
+      timeBlock: string;
+      estimatedMinutes: number;
+      scheduleRevision: number;
+    }>
+  ): Promise<void> {
+    const list = this.data.tasks[authUser.uid] ?? [];
+    const idx = list.findIndex((t) => t.id === taskId);
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...patch };
+      this.data.tasks[authUser.uid] = list;
+      this.saveToDisk();
+    }
+  }
+
+  async getActiveSessionForTask(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string
+  ): Promise<TaskSessionRecord | null> {
+    const list = this.data.sessions[authUser.uid] ?? [];
+    return list.find((s) => s.taskId === taskId && s.status === 'active') ?? null;
+  }
+
+  async createTaskSession(
+    authUser: AuthenticatedFirebaseUser,
+    session: Omit<TaskSessionRecord, 'id'>
+  ): Promise<TaskSessionRecord> {
+    const list = this.data.sessions[authUser.uid] ?? [];
+    const existing = list.find((s) => s.taskId === session.taskId && s.status === 'active');
+    if (existing) return existing;
+    const created: TaskSessionRecord = {
+      ...session,
+      id: `ses_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      ownerId: authUser.uid,
+    };
+    list.push(created);
+    this.data.sessions[authUser.uid] = list;
+    this.saveToDisk();
+    return created;
+  }
+
+  getSuppressionContext(ownerId: string) {
+    return {
+      classSessions: [...(this.data.classSessions[ownerId] ?? [])],
+      sleepSchedules: [...(this.data.sleepSchedules[ownerId] ?? [])],
+      sleepOverrides: [...(this.data.sleepOverrides[ownerId] ?? [])],
+    };
+  }
+
+  listDueDispatchSnapshot() {
+    const jobs: NotificationQueueRecord[] = [];
+    const subscriptionsByOwner = new Map<string, PushSubscriptionRecord[]>();
+    const preferencesByOwner = new Map<string, NotificationPreferencesRecord>();
+    const tasksByOwnerAndId = new Map<string, SchedulableNotificationTask>();
+    const classSessionsByOwner = new Map<string, EffectiveClassSession[]>();
+    const sleepSchedulesByOwner = new Map<string, SleepScheduleDay[]>();
+    const sleepOverridesByOwner = new Map<string, SleepOverride[]>();
+
+    for (const [ownerId, ownerJobs] of Object.entries(this.data.queue)) {
+      for (const j of ownerJobs) {
+        if (j.status === 'scheduled' || j.status === 'snoozed') jobs.push(j);
+      }
+      preferencesByOwner.set(
+        ownerId,
+        this.data.preferences[ownerId] ?? createDefaultNotificationPreferences(ownerId)
+      );
+      subscriptionsByOwner.set(ownerId, [...(this.data.subscriptions[ownerId] ?? [])]);
+      classSessionsByOwner.set(ownerId, [...(this.data.classSessions[ownerId] ?? [])]);
+      sleepSchedulesByOwner.set(ownerId, [...(this.data.sleepSchedules[ownerId] ?? [])]);
+      sleepOverridesByOwner.set(ownerId, [...(this.data.sleepOverrides[ownerId] ?? [])]);
+      for (const t of this.data.tasks[ownerId] ?? []) {
+        tasksByOwnerAndId.set(`${ownerId}::${t.id}`, t);
+      }
+    }
+
+    return {
+      jobs,
+      subscriptionsByOwner,
+      preferencesByOwner,
+      tasksByOwnerAndId,
+      classSessionsByOwner,
+      sleepSchedulesByOwner,
+      sleepOverridesByOwner,
+    };
+  }
+
+  async applyBackgroundJobUpdate(
+    job: NotificationQueueRecord,
+    patch: Partial<NotificationQueueRecord>
+  ): Promise<void> {
+    const list = this.data.queue[job.ownerId] ?? [];
+    const idx = list.findIndex((q) => q.id === job.id);
+    if (idx >= 0) {
+      list[idx] = {
+        ...list[idx],
+        ...patch,
+        updatedAtIso: new Date().toISOString(),
+      };
+      this.data.queue[job.ownerId] = list;
+      this.saveToDisk();
+    }
+  }
+
+  async deactivateBackgroundSubscription(sub: PushSubscriptionRecord): Promise<void> {
+    const list = this.data.subscriptions[sub.ownerId] ?? [];
+    const idx = list.findIndex((s) => s.id === sub.id);
+    if (idx >= 0) {
+      list[idx] = {
+        ...list[idx],
+        active: false,
+        updatedAtIso: new Date().toISOString(),
+      };
+      this.data.subscriptions[sub.ownerId] = list;
+      this.saveToDisk();
+    }
+  }
+}
+
+// Firestore REST Value Encoding helpers
+type FirestoreVal =
+  | { nullValue: null }
+  | { booleanValue: boolean }
+  | { integerValue: string }
+  | { doubleValue: number }
+  | { timestampValue: string }
+  | { stringValue: string }
+  | { arrayValue: { values?: FirestoreVal[] } }
+  | { mapValue: { fields?: Record<string, FirestoreVal> } };
+
+function encodeVal(val: unknown): FirestoreVal {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+  }
+  if (typeof val === 'string') return { stringValue: val };
+  if (val instanceof Date) return { timestampValue: val.toISOString() };
+  if (Array.isArray(val)) return { arrayValue: { values: val.map((v) => encodeVal(v)) } };
+  if (typeof val === 'object') {
+    const fields: Record<string, FirestoreVal> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) fields[k] = encodeVal(v);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+function encodeFields(obj: Record<string, unknown>): Record<string, FirestoreVal> {
+  const fields: Record<string, FirestoreVal> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) fields[k] = encodeVal(v);
+  }
+  return fields;
+}
+
+function decodeVal(val: FirestoreVal | undefined): unknown {
+  if (!val) return undefined;
+  if ('nullValue' in val) return null;
+  if ('booleanValue' in val) return val.booleanValue;
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('stringValue' in val) return val.stringValue;
+  if ('arrayValue' in val) return (val.arrayValue.values ?? []).map(decodeVal);
+  if ('mapValue' in val) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val.mapValue.fields ?? {})) {
+      out[k] = decodeVal(v);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function decodeDoc(doc: { name: string; fields?: Record<string, FirestoreVal> }) {
+  const id = doc.name.split('/').pop() || '';
+  const out: Record<string, unknown> & { id: string } = { id };
+  for (const [k, v] of Object.entries(doc.fields ?? {})) {
+    out[k] = decodeVal(v);
+  }
+  return out;
+}
+
+const DEFAULT_RUNTIME_CACHE_PATH = path.join(os.tmpdir(), 'paceflow-notification-runtime-v1.json');
+
+/**
+ * Dual Firestore store (Admin SDK when configured, else Firestore REST API with user's Bearer token)
+ * paired with a durable local runtime mirror so server-side interval push delivery works cleanly even on
+ * Google-hosted Starter Tier projects without Service Account IAM.
+ */
+export class FirestoreNotificationStore implements NotificationStore {
+  private readonly projectId: string;
+  private readonly databaseId: string;
+  private readonly baseDocPath: string;
+  private readonly baseRestUrl: string;
+  private readonly useAdminSdk: boolean;
+  private adminDb: Firestore | null = null;
+  private readonly runtimeMirror: InMemoryNotificationStore;
+
+  constructor(cachePath = DEFAULT_RUNTIME_CACHE_PATH) {
+    const cfg = getFirebaseAppletConfig();
+    this.projectId = cfg.projectId;
+    this.databaseId = cfg.firestoreDatabaseId;
+    this.baseDocPath = `projects/${this.projectId}/databases/${this.databaseId}/documents`;
+    this.baseRestUrl = `https://firestore.googleapis.com/v1/${this.baseDocPath}`;
+    this.useAdminSdk = hasFirebaseServiceAccount();
+    if (this.useAdminSdk) {
+      this.adminDb = getFirestore(getFirebaseAdminApp(), this.databaseId);
+    }
+    this.runtimeMirror = new InMemoryNotificationStore(cachePath);
+  }
+
+  private async restGetDoc(authUser: AuthenticatedFirebaseUser, relPath: string) {
+    if (!authUser.idToken) return null;
+    const res = await fetch(`${this.baseRestUrl}/${relPath}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${authUser.idToken}` },
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Firestore read failed (${res.status})`);
+    const json = (await res.json()) as { name: string; fields?: Record<string, FirestoreVal> };
+    return decodeDoc(json);
+  }
+
+  private async restQuerySubcollection(
+    authUser: AuthenticatedFirebaseUser,
+    collectionId: string,
+    limit = 200
+  ) {
+    const res = await fetch(`${this.baseRestUrl}/users/${authUser.uid}:runQuery`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authUser.idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'ownerId' },
+              op: 'EQUAL',
+              value: { stringValue: authUser.uid },
+            },
+          },
+          limit,
+        },
+      }),
+    });
+    if (!res.ok) throw new Error(`Firestore query failed (${res.status})`);
+    const rows = (await res.json()) as Array<{
+      document?: { name: string; fields?: Record<string, FirestoreVal> };
+    }>;
+    return rows.filter((r) => Boolean(r.document)).map((r) => decodeDoc(r.document!));
+  }
+
+  private async restUpsertDoc(
+    authUser: AuthenticatedFirebaseUser,
+    relPath: string,
+    fieldsObj: Record<string, unknown>,
+    isCreate: boolean,
+    withCreatedAt: boolean
+  ) {
+    if (!authUser.idToken) return;
+    const write: Record<string, unknown> = {
+      update: {
+        name: `${this.baseDocPath}/${relPath}`,
+        fields: encodeFields(fieldsObj),
+      },
+      updateTransforms: [
+        ...(withCreatedAt && isCreate
+          ? [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }]
+          : []),
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      ],
+    };
+    if (isCreate) {
+      write.currentDocument = { exists: false };
+    } else {
+      write.currentDocument = { exists: true };
+      write.updateMask = {
+        fieldPaths: Object.keys(fieldsObj).filter((k) => fieldsObj[k] !== undefined),
+      };
+    }
+
+    const res = await fetch(`${this.baseRestUrl}:commit`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authUser.idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ writes: [write] }),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`Firestore write failed (${res.status}): ${txt.slice(0, 180)}`);
+    }
+  }
+
+  private async restDeleteDoc(authUser: AuthenticatedFirebaseUser, relPath: string) {
+    const res = await fetch(`${this.baseRestUrl}/${relPath}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${authUser.idToken}` },
+    });
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`Firestore delete failed (${res.status})`);
+    }
+  }
+
+  async getPreferences(authUser: AuthenticatedFirebaseUser): Promise<NotificationPreferencesRecord> {
+    try {
+      if (this.adminDb) {
+        const snap = await this.adminDb
+          .doc(`users/${authUser.uid}/notificationPreferences/default`)
+          .get();
+        if (snap.exists) {
+          const d = snap.data()!;
+          const rec: NotificationPreferencesRecord = {
+            ...createDefaultNotificationPreferences(authUser.uid),
+            ...(d as Partial<NotificationPreferencesRecord>),
+            ownerId: authUser.uid,
+          };
+          await this.runtimeMirror.savePreferences(authUser, rec);
+          return rec;
+        }
+      } else {
+        const d = await this.restGetDoc(
+          authUser,
+          `users/${authUser.uid}/notificationPreferences/default`
+        );
+        if (d) {
+          const rec: NotificationPreferencesRecord = {
+            ...createDefaultNotificationPreferences(authUser.uid),
+            ...(d as Partial<NotificationPreferencesRecord>),
+            ownerId: authUser.uid,
+          };
+          await this.runtimeMirror.savePreferences(authUser, rec);
+          return rec;
+        }
+      }
+    } catch {
+      // Fallback to runtime mirror if user profile doc doesn't exist yet in Firestore
+    }
+    return this.runtimeMirror.getPreferences(authUser);
+  }
+
+  async savePreferences(
+    authUser: AuthenticatedFirebaseUser,
+    prefs: NotificationPreferencesRecord
+  ): Promise<NotificationPreferencesRecord> {
+    const saved = await this.runtimeMirror.savePreferences(authUser, prefs);
+    const payload = {
+      ownerId: authUser.uid,
+      enabled: Boolean(saved.enabled),
+      timezone: saved.timezone,
+      leadMinutes: saved.leadMinutes,
+      quietHoursEnabled: Boolean(saved.quietHoursEnabled),
+      quietHoursStart: saved.quietHoursStart,
+      quietHoursEnd: saved.quietHoursEnd,
+      weekendNotificationsEnabled: Boolean(saved.weekendNotificationsEnabled),
+      retryEnabled: saved.retryEnabled !== false,
+      retryIntervalSeconds: saved.retryIntervalSeconds ?? 60,
+      maxRetryAttempts: saved.maxRetryAttempts ?? 3,
+      enabledTypes: saved.enabledTypes,
+    };
+    try {
+      if (this.adminDb) {
+        await this.adminDb.doc(`users/${authUser.uid}/notificationPreferences/default`).set(
+          {
+            ...payload,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } else {
+        const existing = await this.restGetDoc(
+          authUser,
+          `users/${authUser.uid}/notificationPreferences/default`
+        );
+        await this.restUpsertDoc(
+          authUser,
+          `users/${authUser.uid}/notificationPreferences/default`,
+          payload,
+          !existing,
+          false
+        );
+      }
+    } catch (err) {
+      console.warn('[Notifications] Firestore preferences sync skipped:', String(err));
+    }
+    return saved;
+  }
+
+  async listSubscriptions(authUser: AuthenticatedFirebaseUser): Promise<PushSubscriptionRecord[]> {
+    try {
+      const docs = this.adminDb
+        ? (
+            await this.adminDb
+              .collection(`users/${authUser.uid}/pushSubscriptions`)
+              .where('ownerId', '==', authUser.uid)
+              .get()
+          ).docs.map((d) => ({ id: d.id, ...d.data() }))
+        : await this.restQuerySubcollection(authUser, 'pushSubscriptions', 50);
+
+      if (docs.length > 0) {
+        for (const d of docs) {
+          const rec = d as unknown as PushSubscriptionRecord;
+          if (rec.endpoint && rec.keys?.p256dh && rec.keys?.auth && rec.active !== false) {
+            await this.runtimeMirror.upsertSubscription(authUser, {
+              endpoint: rec.endpoint,
+              keys: rec.keys,
+              deviceLabel: rec.deviceLabel || 'Device',
+              userAgent: rec.userAgent || '',
+            });
+          }
+        }
+      }
+    } catch {
+      // Fallback to mirror
+    }
+    return this.runtimeMirror.listSubscriptions(authUser);
+  }
+
+  async upsertSubscription(
+    authUser: AuthenticatedFirebaseUser,
+    input: {
+      endpoint: string;
+      keys: { p256dh: string; auth: string };
+      deviceLabel: string;
+      userAgent: string;
+    }
+  ): Promise<PushSubscriptionRecord> {
+    const rec = await this.runtimeMirror.upsertSubscription(authUser, input);
+    const id = sanitizeFirestoreId(rec.id);
+    const payload = {
+      ownerId: authUser.uid,
+      endpoint: rec.endpoint,
+      keys: rec.keys,
+      deviceLabel: rec.deviceLabel,
+      userAgent: rec.userAgent,
+      active: true,
+    };
+    try {
+      if (this.adminDb) {
+        await this.adminDb.doc(`users/${authUser.uid}/pushSubscriptions/${id}`).set(
+          {
+            ...payload,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } else {
+        const existing = await this.restGetDoc(
+          authUser,
+          `users/${authUser.uid}/pushSubscriptions/${id}`
+        );
+        await this.restUpsertDoc(
+          authUser,
+          `users/${authUser.uid}/pushSubscriptions/${id}`,
+          payload,
+          !existing,
+          true
+        );
+      }
+    } catch (err) {
+      console.warn('[Notifications] Firestore subscription sync skipped:', String(err));
+    }
+    return rec;
+  }
+
+  async deleteSubscription(
+    authUser: AuthenticatedFirebaseUser,
+    subscriptionId: string
+  ): Promise<boolean> {
+    const safeId = sanitizeFirestoreId(subscriptionId);
+    const removed = await this.runtimeMirror.deleteSubscription(authUser, safeId);
+    try {
+      if (this.adminDb) {
+        await this.adminDb.doc(`users/${authUser.uid}/pushSubscriptions/${safeId}`).delete();
+      } else {
+        await this.restDeleteDoc(authUser, `users/${authUser.uid}/pushSubscriptions/${safeId}`);
+      }
+    } catch {
+      // Non-fatal
+    }
+    return removed;
+  }
+
+  async listQueue(authUser: AuthenticatedFirebaseUser): Promise<NotificationQueueRecord[]> {
+    return this.runtimeMirror.listQueue(authUser);
+  }
+
+  async syncQueueForUser(
+    authUser: AuthenticatedFirebaseUser,
+    expectedItems: Array<Omit<NotificationQueueRecord, 'id' | 'createdAtIso' | 'updatedAtIso'>>,
+    activeClassSessions: EffectiveClassSession[],
+    tasksSnapshot: SchedulableNotificationTask[],
+    sleepContext?: {
+      sleepSchedules?: SleepScheduleDay[];
+      sleepOverrides?: SleepOverride[];
+    }
+  ): Promise<{ scheduledCount: number; cancelledCount: number }> {
+    const res = await this.runtimeMirror.syncQueueForUser(
+      authUser,
+      expectedItems,
+      activeClassSessions,
+      tasksSnapshot,
+      sleepContext
+    );
+    // Persist newly scheduled records to Firestore best-effort
+    try {
+      const mirrorQueue = await this.runtimeMirror.listQueue(authUser);
+      const pendingSlice = mirrorQueue
+        .filter((q) => q.status === 'scheduled' || q.status === 'snoozed')
+        .slice(0, 20);
+      for (const item of pendingSlice) {
+        const payload = {
+          ownerId: authUser.uid,
+          taskId: item.taskId,
+          taskTitle: item.taskTitle,
+          type: item.type,
+          idempotencyKey: item.idempotencyKey,
+          scheduleRevision: item.scheduleRevision,
+          dayDate: item.dayDate,
+          scheduledTime: item.scheduledTime,
+          triggerAtIso: item.triggerAtIso,
+          title: item.title,
+          body: item.body,
+          status: item.status,
+          attempts: item.attempts,
+        };
+        if (this.adminDb) {
+          await this.adminDb.doc(`users/${authUser.uid}/notificationQueue/${item.id}`).set(
+            {
+              ...payload,
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          );
+        } else {
+          const existing = await this.restGetDoc(
+            authUser,
+            `users/${authUser.uid}/notificationQueue/${item.id}`
+          );
+          await this.restUpsertDoc(
+            authUser,
+            `users/${authUser.uid}/notificationQueue/${item.id}`,
+            payload,
+            !existing,
+            true
+          );
+        }
+      }
+    } catch {
+      // Non-fatal: runtime mirror handles server delivery cleanly
+    }
+    return res;
+  }
+
+  async getNotificationById(
+    authUser: AuthenticatedFirebaseUser,
+    notificationId: string
+  ): Promise<NotificationQueueRecord | null> {
+    return this.runtimeMirror.getNotificationById(authUser, notificationId);
+  }
+
+  async createOrUpdateQueueItem(
+    authUser: AuthenticatedFirebaseUser,
+    item: Omit<NotificationQueueRecord, 'createdAtIso' | 'updatedAtIso'>
+  ): Promise<NotificationQueueRecord> {
+    const saved = await this.runtimeMirror.createOrUpdateQueueItem(authUser, item);
+    try {
+      const payload = {
+        ownerId: authUser.uid,
+        taskId: saved.taskId,
+        taskTitle: saved.taskTitle,
+        type: saved.type,
+        idempotencyKey: saved.idempotencyKey,
+        scheduleRevision: saved.scheduleRevision,
+        dayDate: saved.dayDate,
+        scheduledTime: saved.scheduledTime,
+        triggerAtIso: saved.triggerAtIso,
+        title: saved.title,
+        body: saved.body,
+        status: saved.status,
+        attempts: saved.attempts,
+        ...(saved.retryAttempt !== undefined ? { retryAttempt: saved.retryAttempt } : {}),
+        ...(saved.dismissalCount !== undefined ? { dismissalCount: saved.dismissalCount } : {}),
+        ...(saved.permanentlyDismissed !== undefined
+          ? { permanentlyDismissed: saved.permanentlyDismissed }
+          : {}),
+        ...(saved.rootNotificationId ? { rootNotificationId: saved.rootNotificationId } : {}),
+        ...(saved.suppressedReason ? { suppressedReason: saved.suppressedReason } : {}),
+        ...(saved.lastError ? { lastError: saved.lastError } : {}),
+        ...(saved.sentAtIso ? { sentAtIso: saved.sentAtIso } : {}),
+        ...(saved.actionTaken ? { actionTaken: saved.actionTaken } : {}),
+      };
+      if (this.adminDb) {
+        await this.adminDb.doc(`users/${authUser.uid}/notificationQueue/${saved.id}`).set(
+          {
+            ...payload,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } else {
+        const existing = await this.restGetDoc(
+          authUser,
+          `users/${authUser.uid}/notificationQueue/${saved.id}`
+        );
+        await this.restUpsertDoc(
+          authUser,
+          `users/${authUser.uid}/notificationQueue/${saved.id}`,
+          payload,
+          !existing,
+          true
+        );
+      }
+    } catch {
+      // Non-fatal
+    }
+    return saved;
+  }
+
+  async cancelTaskNotifications(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string,
+    reason: string
+  ): Promise<number> {
+    return this.runtimeMirror.cancelTaskNotifications(authUser, taskId, reason);
+  }
+
+  async getTask(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string
+  ): Promise<SchedulableNotificationTask | null> {
+    try {
+      const d = this.adminDb
+        ? await this.adminDb
+            .doc(`users/${authUser.uid}/tasks/${sanitizeFirestoreId(taskId)}`)
+            .get()
+            .then((s) => (s.exists ? { id: s.id, ...s.data() } : null))
+        : await this.restGetDoc(
+            authUser,
+            `users/${authUser.uid}/tasks/${sanitizeFirestoreId(taskId)}`
+          );
+      if (d) {
+        return d as unknown as SchedulableNotificationTask;
+      }
+    } catch {
+      // Fallback to mirror
+    }
+    return this.runtimeMirror.getTask(authUser, taskId);
+  }
+
+  async listTasks(authUser: AuthenticatedFirebaseUser): Promise<SchedulableNotificationTask[]> {
+    try {
+      const docs = this.adminDb
+        ? (
+            await this.adminDb
+              .collection(`users/${authUser.uid}/tasks`)
+              .where('ownerId', '==', authUser.uid)
+              .get()
+          ).docs.map((d) => ({ id: d.id, ...d.data() }))
+        : await this.restQuerySubcollection(authUser, 'tasks', 250);
+      if (docs.length > 0) {
+        return docs as unknown as SchedulableNotificationTask[];
+      }
+    } catch {
+      // Fallback
+    }
+    return this.runtimeMirror.listTasks(authUser);
+  }
+
+  async updateTaskFields(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string,
+    patch: Partial<{
+      status: 'pending' | 'in_progress' | 'done' | 'cancelled';
+      actualStartTime: string;
+      dayDate: string;
+      monthKey: string;
+      scheduledTime: string;
+      timeBlock: string;
+      estimatedMinutes: number;
+      scheduleRevision: number;
+    }>
+  ): Promise<void> {
+    await this.runtimeMirror.updateTaskFields(authUser, taskId, patch);
+    const safeId = sanitizeFirestoreId(taskId);
+    try {
+      if (this.adminDb) {
+        await this.adminDb.doc(`users/${authUser.uid}/tasks/${safeId}`).update({
+          ...patch,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      } else {
+        await this.restUpsertDoc(
+          authUser,
+          `users/${authUser.uid}/tasks/${safeId}`,
+          patch,
+          false,
+          false
+        );
+      }
+    } catch (err) {
+      console.warn('[Notifications] Firestore task patch skipped:', String(err));
+    }
+  }
+
+  async getActiveSessionForTask(
+    authUser: AuthenticatedFirebaseUser,
+    taskId: string
+  ): Promise<TaskSessionRecord | null> {
+    return this.runtimeMirror.getActiveSessionForTask(authUser, taskId);
+  }
+
+  async createTaskSession(
+    authUser: AuthenticatedFirebaseUser,
+    session: Omit<TaskSessionRecord, 'id'>
+  ): Promise<TaskSessionRecord> {
+    const created = await this.runtimeMirror.createTaskSession(authUser, session);
+    try {
+      const payload = {
+        ownerId: authUser.uid,
+        taskId: created.taskId,
+        taskTitle: created.taskTitle,
+        status: created.status,
+        startedAtIso: created.startedAtIso,
+        plannedMinutes: created.plannedMinutes,
+      };
+      if (this.adminDb) {
+        await this.adminDb.doc(`users/${authUser.uid}/taskSessions/${created.id}`).set({
+          ...payload,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      } else {
+        await this.restUpsertDoc(
+          authUser,
+          `users/${authUser.uid}/taskSessions/${created.id}`,
+          payload,
+          true,
+          true
+        );
+      }
+    } catch {
+      // Non-fatal
+    }
+    return created;
+  }
+
+  getSuppressionContext(ownerId: string) {
+    return this.runtimeMirror.getSuppressionContext(ownerId);
+  }
+
+  listDueDispatchSnapshot() {
+    return this.runtimeMirror.listDueDispatchSnapshot();
+  }
+
+  async applyBackgroundJobUpdate(
+    job: NotificationQueueRecord,
+    patch: Partial<NotificationQueueRecord>
+  ): Promise<void> {
+    await this.runtimeMirror.applyBackgroundJobUpdate(job, patch);
+  }
+
+  async deactivateBackgroundSubscription(sub: PushSubscriptionRecord): Promise<void> {
+    await this.runtimeMirror.deactivateBackgroundSubscription(sub);
+  }
+}

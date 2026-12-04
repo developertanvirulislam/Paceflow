@@ -1,0 +1,1195 @@
+# PACEFLOW MASTER UPGRADE
+## Integration Reliability, Intelligent Weekly Scheduling, Sleep & Class-Aware Workload Balancing, and Environment-Based Context Scheduling
+
+You are the lead software architect and senior full-stack engineer responsible for upgrading PaceFlow, an AI-powered Personal Growth and Execution Management System.
+
+This is an existing live application, not a new project.
+
+Your job is to inspect, diagnose, fix, optimize, and implement the requirements below while preserving all existing working features.
+
+# PART 0: EXISTING ARCHITECTURE AND DEVELOPMENT RULES
+
+The existing application architecture is:
+
+- React 19
+- Vite
+- TypeScript
+- Express backend
+- Firebase Authentication
+- Cloud Firestore
+- Google Calendar integration
+- Google Tasks integration
+- Notion integration
+- Multiple AI provider architecture
+- Existing Goals, Tasks, Situation Logs, and scheduling features
+
+Existing Firestore paths include:
+
+- users/{uid}
+- users/{uid}/targets/{targetId}
+- users/{uid}/tasks/{taskId}
+- users/{uid}/situationLogs/{logId}
+
+IMPORTANT:
+
+1. Inspect the actual codebase before modifying anything.
+2. Preserve the existing React, Vite, Express, and Firebase architecture.
+3. Do not introduce Supabase, Next.js, or another database.
+4. Reuse existing services, hooks, components, schemas, and integrations.
+5. Do not create duplicate scheduling engines or duplicate integrations.
+6. Do not remove existing features to make implementation easier.
+7. Do not silently modify user data or approved schedules.
+8. Maintain backward compatibility with existing Firestore documents.
+9. Use Asia/Dhaka as the default timezone.
+10. Keep all credentials and secrets server-side.
+
+First create an implementation plan based on the actual codebase. Then implement the changes in logical stages and test them.
+
+---
+
+# PART 1: FIX NOTION INTEGRATION
+
+## 1.1 Current Error
+
+The application currently shows:
+
+"Missing required Notion field(s): notionToken. notionToken is required (expected Notion integration secret string, received undefined)."
+
+This error occurs when attempting to connect Notion.
+
+## 1.2 Trace the Complete Notion Connection Flow
+
+Inspect:
+
+- Notion connection UI.
+- Notion integration hook.
+- Frontend request payload.
+- Express Notion routes.
+- Zod validation schemas.
+- notionService.ts.
+- notionAuth.ts.
+- Environment variable configuration.
+- Credential encryption and storage.
+- Notion API connection test.
+
+Trace:
+
+Frontend
+→ Request payload
+→ Express route
+→ Authentication
+→ Validation
+→ Credential retrieval
+→ Secure storage
+→ Notion API verification
+→ Connection status.
+
+Identify exactly why notionToken becomes undefined.
+
+Determine whether the application expects a user-provided integration token, an environment variable, or an already stored encrypted credential.
+
+Fix the actual data flow.
+
+Do not:
+- Convert undefined to the string "undefined".
+- Use empty strings to bypass validation.
+- Hardcode credentials.
+- Expose tokens to the frontend.
+- Log raw credentials.
+
+## 1.3 Secure Notion Credential Management
+
+Implement or repair:
+
+- Secure server-side token storage.
+- Encryption at rest.
+- Credential verification.
+- Connection status retrieval.
+- Safe credential updates.
+- Disconnect functionality.
+- Clear error messages.
+- Reconnection without creating duplicate connections.
+
+Use the existing encryption architecture.
+
+If required configuration is missing, identify the exact environment variable and provide setup instructions.
+
+## 1.4 Preserve Existing Notion Sync Architecture
+
+PaceFlow remains the Single Source of Truth for execution.
+
+Sync direction:
+
+PaceFlow → Notion only.
+
+Notion is used for:
+- Documentation.
+- Knowledge Base.
+- Business Projects.
+- Research.
+- Goals, Milestones, and Tasks as mirrored records.
+- Weekly and Monthly Reviews.
+
+Notion edits to mirrored execution records must not overwrite PaceFlow data.
+
+Preserve:
+- Existing Notion mappings.
+- Sync History.
+- Outbox.
+- Retry functionality.
+- Idempotency.
+- Duplicate prevention.
+- Cross-user isolation.
+
+Do not create fake Milestones if the existing application does not have a native Milestone entity.
+
+---
+
+# PART 2: FIX GOOGLE CALENDAR AND GOOGLE TASKS AUTHENTICATION PERSISTENCE
+
+## 2.1 Current Problem
+
+The user signs in to Google Calendar and Google Tasks.
+
+The integrations initially load, but after a page refresh, navigation, or some time, they disconnect and request Google Sign In again.
+
+This must be fixed at the authentication and token lifecycle level.
+
+## 2.2 Inspect the Complete OAuth Lifecycle
+
+Trace:
+
+OAuth initiation
+→ Google authorization
+→ OAuth callback
+→ Authorization code exchange
+→ Access token
+→ Refresh token
+→ Secure token storage
+→ Automatic refresh
+→ Google API request
+→ Connection status.
+
+Inspect:
+
+- OAuth configuration.
+- Redirect URIs.
+- Access type.
+- Consent prompt behavior.
+- OAuth callback routes.
+- Token exchange logic.
+- Refresh token persistence.
+- Google API client initialization.
+- Firestore credential storage.
+- Calendar service.
+- Tasks service.
+- Connection status hooks.
+- Firebase authentication persistence.
+
+## 2.3 Required Token Behavior
+
+After initial successful authorization:
+
+1. Securely store the credentials.
+2. Persist refresh tokens server-side.
+3. Automatically refresh expired access tokens.
+4. Persist refreshed access tokens and expiration times.
+5. Continue working after page reload.
+6. Continue working after backend restart.
+7. Maintain connection state across navigation.
+8. Request user authorization again only when genuinely necessary.
+
+Important:
+
+Google may not return a refresh token on every authorization response.
+
+If a new response does not contain a refresh token, never overwrite an existing valid refresh token with null or undefined.
+
+Use the existing secure encryption architecture.
+
+Never store Google refresh tokens in:
+- localStorage.
+- sessionStorage.
+- Frontend React state.
+- Browser-visible Firestore documents.
+
+Never expose OAuth client secrets or refresh tokens to the frontend.
+
+## 2.4 Firebase Authentication Is Separate
+
+Inspect Firebase Auth persistence independently.
+
+Verify:
+
+- Firebase Auth persistence configuration.
+- onAuthStateChanged initialization.
+- Auth loading state.
+- Protected routes.
+- API authorization headers.
+- Backend Firebase ID token verification.
+- Race conditions during initial loading.
+
+Do not confuse Firebase login persistence with Google OAuth connection persistence.
+
+## 2.5 Integration Connection Status
+
+Implement reliable states:
+
+- Connected
+- Connecting
+- Refreshing Token
+- Temporarily Unavailable
+- Reauthorization Required
+- Disconnected
+- Error
+
+A temporary API failure or expired access token that can be refreshed must not automatically mark an integration as disconnected.
+
+The backend should remain the authoritative source of connection status.
+
+Calendar and Tasks should share the same Google authorization when they use the same OAuth configuration and granted scopes.
+
+Avoid unnecessary repeated sign-in requests.
+
+---
+
+# PART 3: FIX WEEKLY WORK DISTRIBUTION TIMEOUT
+
+## 3.1 Current Error
+
+Weekly Work Distribution displays:
+
+"Request timed out while waiting for the PaceFlow server. Please try again."
+
+Investigate the actual root cause.
+
+Trace:
+
+Frontend request
+→ Express route
+→ Authentication
+→ Firestore reads
+→ AI provider calls
+→ Scheduling engine
+→ Validation
+→ Response.
+
+Inspect:
+
+- Request timeout configuration.
+- Backend execution limits.
+- Hosting platform limits.
+- Firestore query performance.
+- Repeated database reads.
+- AI provider latency.
+- Sequential versus parallel processing.
+- Scheduler complexity.
+- Infinite loops.
+- Retry mechanisms.
+- Response serialization.
+
+Do not simply increase the frontend timeout.
+
+## 3.2 Add Performance Instrumentation
+
+Add structured timing logs for:
+
+- Request received.
+- Authentication completed.
+- User availability retrieved.
+- Sleep schedule retrieved.
+- Class routine retrieved.
+- Google Calendar commitments retrieved.
+- Tasks retrieved.
+- AI analysis started and completed.
+- Workload optimization started and completed.
+- Validation completed.
+- Response returned.
+
+Include:
+- Request ID.
+- Execution stage.
+- Duration.
+- Task count.
+- Scheduling block count.
+- AI provider and model.
+- Error stage.
+
+Never log secrets or sensitive user content.
+
+## 3.3 Asynchronous Weekly Planning
+
+If weekly planning exceeds the hosting platform's HTTP execution limit, implement durable asynchronous processing.
+
+Workflow:
+
+1. User requests weekly workload distribution.
+2. Backend creates a unique planning job.
+3. Backend returns HTTP 202 and jobId.
+4. A durable worker processes the planning job.
+5. Frontend polls job status.
+6. Progress is displayed.
+7. Completed schedule is validated.
+8. User receives a complete seven-day schedule preview.
+9. User approves or rejects the proposal.
+10. Approved schedule is saved.
+
+Statuses:
+
+- Queued
+- Processing
+- Analyzing
+- Optimizing
+- Validating
+- Completed
+- Failed
+- Cancelled
+
+Requirements:
+
+- Durable job storage.
+- Server restart recovery.
+- Idempotent job creation.
+- Duplicate submission prevention.
+- Safe retries.
+- Job ownership validation.
+- Job expiration and cleanup.
+- Resume polling after page refresh.
+
+Do not use in-memory background timers as a substitute for durable job processing.
+
+Use a deployment-compatible scheduled worker or job processor.
+
+---
+
+# PART 4: DAILY SLEEP SCHEDULE MANAGEMENT
+
+This is a new core requirement.
+
+The user must be able to configure a different sleep schedule for every day of the week.
+
+Do not assume the user sleeps at the same time every day.
+
+## 4.1 Sleep Schedule Interface
+
+Create a dedicated Sleep Schedule section.
+
+For each day, allow the user to configure:
+
+- Sleep start time.
+- Wake-up time.
+- Optional sleep duration target.
+- Optional pre-sleep wind-down time.
+- Optional post-wake preparation time.
+
+Example:
+
+| Day | Sleep Start | Wake Up |
+| Monday | 11:30 PM | 7:00 AM |
+| Tuesday | 12:00 AM | 7:30 AM |
+| Wednesday | 11:00 PM | 6:30 AM |
+| Thursday | 12:30 AM | 8:00 AM |
+| Friday | 1:00 AM | 8:30 AM |
+| Saturday | 12:00 AM | 8:00 AM |
+| Sunday | 11:30 PM | 7:00 AM |
+
+These are illustrative examples only.
+
+Never assume these are the user's actual sleep hours.
+
+## 4.2 Sleep Schedule Editing
+
+Support:
+
+- Different sleep times for every weekday.
+- Editing one particular day's sleep schedule.
+- Reusing a previous day's schedule.
+- Changing future weekly schedules.
+- Temporary date-specific sleep changes.
+- Overnight sleep periods crossing midnight.
+- Timezone-aware calculations.
+
+Clearly distinguish the sleep period that starts on one calendar day and ends the following morning.
+
+Do not incorrectly treat midnight-crossing sleep periods.
+
+## 4.3 Sleep as a Hard Scheduling Constraint
+
+Growth Tasks must never be scheduled during:
+
+- Sleep periods.
+- Wind-down blocks, if enabled.
+- Post-wake preparation blocks, if enabled.
+
+The weekly scheduling engine must calculate actual available working time only after accounting for sleep.
+
+Do not place reminders for scheduled work sessions during sleep periods.
+
+If a task deadline falls during sleep, schedule the task before the deadline where possible and warn the user when impossible.
+
+---
+
+# PART 5: EDITABLE CLASS ROUTINE AND FIXED COMMITMENTS
+
+Create or improve the existing Class Routine management feature.
+
+Users must be able to change university class schedules at any time.
+
+Support:
+
+- Recurring weekly classes.
+- Course name and code.
+- Start and end time.
+- Day of week.
+- Classroom/location.
+- Teacher (optional).
+- Semester dates.
+- Preparation buffer.
+- Travel buffer.
+
+Support date-specific exceptions:
+
+- Cancel one class occurrence.
+- Reschedule one occurrence.
+- Add an extra class.
+- Change location.
+- Change all future recurring classes.
+
+Provide two editing choices:
+
+1. Only this occurrence.
+2. This occurrence and all future occurrences.
+
+Never permanently assume that a class routine is fixed.
+
+The effective class schedule must combine recurring patterns and date-specific exceptions without duplicate occurrences.
+
+Also consider:
+- Google Calendar events.
+- Other fixed commitments.
+- Personal blocked time.
+- Meetings.
+- Appointments.
+
+These commitments must be protected from Growth Task scheduling.
+
+---
+
+# PART 6: ENVIRONMENT-BASED CONTEXT BLOCK SCHEDULING
+
+This is one of the most important new scheduling requirements.
+
+The user does not want unrelated task categories placed one after another throughout the day.
+
+The user wants related activities grouped into focused environment blocks.
+
+The scheduling engine must minimize unnecessary context switching.
+
+## 6.1 Define Environment Categories
+
+Support configurable environment categories.
+
+Initial categories should include:
+
+1. Technology & Development
+2. Education & University
+3. Business & Entrepreneurship
+4. Reading & Research
+5. Personal Development
+6. Family & Relationships
+7. Social & Civic Engagement
+8. Health & Lifestyle
+9. Administration & Personal Tasks
+
+Technology & Development may contain:
+- Coding.
+- Debugging.
+- Software development.
+- Technical research.
+- Programming courses.
+- Technical projects.
+
+Education & University may contain:
+- University assignments.
+- Academic reading.
+- Exam preparation.
+- Course modules.
+- Lecture revision.
+
+Business & Entrepreneurship may contain:
+- Fabricode.
+- Tara.
+- Product research.
+- Production management.
+- Marketing.
+- Finance and operations.
+- Customer communication.
+
+Family & Relationships may contain:
+- Family responsibilities.
+- Relationship activities.
+- Family communication.
+- Shared activities.
+
+The user must be able to create, rename, edit, merge, and reorganize categories.
+
+## 6.2 Category Assignment
+
+Every task should have:
+
+- Environment category.
+- Optional subcategory.
+- Priority.
+- Deadline.
+- Estimated duration.
+- Energy requirement.
+- Cognitive intensity.
+- Task dependencies.
+- Preferred time of day, if applicable.
+- Flexibility.
+- Whether it can be split into multiple sessions.
+
+Use existing task fields where possible.
+
+Add fields only when necessary.
+
+For existing tasks without categories, provide a safe category assignment process.
+
+AI may suggest categories, but must not silently change user-approved categories.
+
+## 6.3 Context Block Generation
+
+The scheduler must group related tasks into meaningful blocks.
+
+Example:
+
+<TECH BLOCK>
+- Coding.
+- Debugging.
+- Technical learning.
+- Development research.
+
+<EDUCATION BLOCK>
+- University assignment.
+- Course module.
+- Academic revision.
+
+<BUSINESS BLOCK>
+- Fabricode product research.
+- Tara marketing.
+- Production follow-up.
+
+<PERSONAL BLOCK>
+- Reading.
+- Personal development.
+
+<FAMILY BLOCK>
+- Family responsibilities.
+- Relationships.
+
+These blocks are logical work environments, not mandatory all-day category separation.
+
+The user should not need to switch between unrelated environments after every task.
+
+## 6.4 Context Switching Optimization
+
+Create a scheduling objective that reduces unnecessary category transitions.
+
+For example:
+
+Technology task A
+→ Technology task B
+→ Technology task C
+
+is preferable to:
+
+Technology task A
+→ Family task
+→ University task
+→ Technology task B
+→ Business task
+→ Technology task C
+
+when deadlines, priorities, available time, and task dependencies allow the first arrangement.
+
+However, never blindly group tasks if doing so would violate an urgent deadline or a hard scheduling constraint.
+
+## 6.5 Context Block Boundaries
+
+Each environment block should support:
+
+- Start time.
+- End time.
+- Total duration.
+- Included tasks.
+- Short transition break.
+- Optional recovery break.
+
+Avoid excessively long uninterrupted blocks.
+
+Allow long work to be divided into manageable sessions.
+
+Use reasonable defaults based on task intensity and user preferences, but let the user customize them.
+
+Do not assume every user performs best with the same session length.
+
+---
+
+# PART 7: INTELLIGENT PRIORITY-BASED DAILY AND WEEKLY WORKLOAD BALANCING
+
+The user wants work distributed evenly and intelligently across every day.
+
+The objective is not simply to fill available hours.
+
+The objective is sustainable execution, consistent progress, and reduced mental fatigue.
+
+## 7.1 Calculate Effective Daily Capacity
+
+For each day:
+
+Effective Daily Capacity =
+
+Total Available Working Time
+- Sleep
+- Wind-down Time
+- Wake-up Preparation
+- University Classes
+- Class Preparation
+- Travel Buffers
+- Fixed Calendar Commitments
+- Personal Blocked Time
+- Planned Breaks
+- Recovery Time
+
+Only the remaining usable time can be allocated to Growth Tasks.
+
+Never schedule work during protected periods.
+
+## 7.2 Calculate Weekly Capacity and Demand
+
+Calculate:
+
+- Total effective capacity across seven days.
+- Total estimated pending task demand.
+- Priority-weighted demand.
+- Category-wise demand.
+- Deadline pressure.
+- Remaining task backlog.
+- Daily utilization.
+
+Example:
+
+| Day | Effective Capacity |
+| Monday | 6 hours |
+| Tuesday | 4 hours |
+| Wednesday | 7 hours |
+| Thursday | 3 hours |
+| Friday | 5 hours |
+| Saturday | 6 hours |
+| Sunday | 4 hours |
+
+If task demand is 25 hours, distribute it across the available capacity without unnecessarily overloading particular days.
+
+These numbers are illustrative only.
+
+## 7.3 Daily Workload Fairness
+
+The scheduler must optimize normalized daily utilization:
+
+Daily Utilization = Scheduled Work Hours / Effective Daily Capacity
+
+Aim for a reasonably balanced utilization across days, considering:
+
+- Task urgency.
+- Priority.
+- Deadline.
+- Energy requirement.
+- Task complexity.
+- Category.
+- Dependencies.
+- User availability.
+- Historical completion patterns, if reliable.
+
+Do not force identical working hours on days with different available capacity.
+
+Do not schedule one day with excessive workload while leaving another day unnecessarily empty.
+
+Do not overfill every day merely because time is available.
+
+If the user has more available time than task demand, preserve free time.
+
+If task demand exceeds weekly capacity, show the overload honestly.
+
+## 7.4 Priority-Aware Scheduling
+
+Support configurable priority levels:
+
+- Critical
+- High
+- Medium
+- Low
+
+Priority should be combined with deadline urgency, task dependencies, and available capacity.
+
+A high-priority task with an approaching deadline should not be postponed simply because another task belongs to the same category.
+
+## 7.5 Energy-Aware Scheduling
+
+Classify tasks by energy requirement:
+
+- Deep Focus
+- Moderate Focus
+- Light Work
+- Low Energy / Routine
+
+Allow users to define preferred high-energy working periods.
+
+Schedule demanding tasks during suitable available periods where possible.
+
+Avoid placing several highly demanding tasks back-to-back without recovery.
+
+Distribute demanding work across the week.
+
+Place lighter tasks into suitable lower-energy periods.
+
+Do not assume that the user's energy level is identical every day.
+
+## 7.6 Sustainable Workload
+
+The objective is to maintain consistency and motivation, even during busy weeks.
+
+Implement:
+
+- Workload intensity limits.
+- Recovery breaks.
+- Context transition breaks.
+- Deep work blocks.
+- Lighter work blocks.
+- Flexible time.
+- Buffer time.
+- Deadline risk warnings.
+
+Do not equate maximum utilization with optimal productivity.
+
+A schedule with slightly less work and better sustainability may be better than a fully packed schedule.
+
+Never invent tasks to fill time.
+
+Never inflate task durations to make workload appear balanced.
+
+---
+
+# PART 8: GLOBAL SEVEN-DAY SCHEDULING ALGORITHM
+
+When the user requests Weekly Work Distribution, process the entire seven-day period globally.
+
+Do not generate seven independent daily plans.
+
+## 8.1 Retrieve All Relevant Data
+
+Retrieve:
+
+- Pending tasks.
+- Incomplete tasks.
+- Task priorities.
+- Deadlines.
+- Durations.
+- Dependencies.
+- Environment categories.
+- Energy requirements.
+- Sleep schedules for all seven days.
+- Class routines.
+- Date-specific class exceptions.
+- Google Calendar commitments.
+- Personal blocked time.
+- Available working hours.
+- Existing approved schedule.
+- Relevant historical scheduling information.
+
+Retrieve independent data concurrently where safe.
+
+Avoid unnecessary repeated Firestore queries.
+
+## 8.2 Global Optimization Sequence
+
+Use the following order:
+
+1. Establish the seven-day time horizon.
+2. Apply timezone and date boundaries.
+3. Block sleep periods.
+4. Block university classes.
+5. Block preparation and travel buffers.
+6. Block Google Calendar commitments.
+7. Block personal unavailable time.
+8. Calculate effective daily capacity.
+9. Evaluate task deadlines and dependencies.
+10. Calculate category-wise task demand.
+11. Evaluate priority and energy requirements.
+12. Group tasks into environment blocks.
+13. Minimize unnecessary context switching.
+14. Balance normalized daily utilization.
+15. Insert breaks and recovery time.
+16. Validate all time conflicts.
+17. Validate weekly workload feasibility.
+18. Generate a complete seven-day preview.
+
+## 8.3 Shared Scheduling Engine
+
+Daily Work Distribution and Weekly Work Distribution must use the same scheduling engine.
+
+Daily Work Distribution should be a projection of the approved weekly plan.
+
+It must not independently regenerate a conflicting daily plan.
+
+If the user explicitly requests a new daily plan, evaluate its impact on the remaining weekly schedule.
+
+## 8.4 Existing Schedule Protection
+
+Never silently overwrite an approved schedule.
+
+Generate a new revision and show:
+
+- Previous schedule.
+- Proposed schedule.
+- Tasks moved.
+- Tasks split.
+- Tasks postponed.
+- Capacity changes.
+- Conflicts.
+- Reasons for each important change.
+
+Ask for approval before activating the revision.
+
+Preserve schedule history.
+
+---
+
+# PART 9: DAILY AND WEEKLY SCHEDULE UI
+
+Improve the existing UI while preserving PaceFlow's design system.
+
+## 9.1 Weekly Overview
+
+Show seven days with:
+
+- Sleep period.
+- Class blocks.
+- Fixed commitments.
+- Environment blocks.
+- Scheduled tasks.
+- Breaks.
+- Available time.
+- Scheduled workload.
+- Free time.
+- Daily utilization percentage.
+
+## 9.2 Environment Block Visualization
+
+Use visually distinguishable categories.
+
+Example:
+
+Monday:
+
+08:00 - 09:00: Morning preparation
+09:00 - 11:00: Technology & Development
+11:00 - 11:15: Break
+11:15 - 12:30: Technology & Development
+12:30 - 14:00: University Class
+14:00 - 15:00: Recovery / Lunch
+15:00 - 17:00: Education & University
+17:00 - 18:00: Business & Entrepreneurship
+18:00 - 19:00: Family / Personal Time
+
+This is an illustrative layout, not a fixed user schedule.
+
+The actual schedule must come from the user's saved sleep routine, class routine, availability, tasks, and commitments.
+
+## 9.3 Daily Overview
+
+Show:
+
+- Today's capacity.
+- Today's scheduled work.
+- Environment blocks.
+- Upcoming tasks.
+- Remaining workload.
+- Next break.
+- Schedule conflicts.
+- Progress.
+
+## 9.4 Schedule Editing
+
+Allow users to:
+
+- Move a task.
+- Resize a work block.
+- Split a task.
+- Merge compatible blocks.
+- Change a task category.
+- Lock a preferred time block.
+- Mark unavailable periods.
+- Request AI rebalancing.
+
+After manual changes, validate all constraints.
+
+Warn users about resulting workload and deadline risks.
+
+---
+
+# PART 10: AI AND DETERMINISTIC SCHEDULING ARCHITECTURE
+
+Use a hybrid architecture.
+
+AI should handle:
+
+- Natural language understanding.
+- Goal decomposition.
+- Task decomposition.
+- Category suggestions.
+- Duration estimation.
+- Priority recommendations.
+- Energy classification suggestions.
+- Planning explanations.
+- Adaptive recommendations.
+
+Deterministic scheduling should handle:
+
+- Sleep constraints.
+- Class constraints.
+- Fixed calendar commitments.
+- Time allocation.
+- Dependencies.
+- Capacity.
+- Environment block generation.
+- Context switching optimization.
+- Workload fairness.
+- Conflict validation.
+- Schedule integrity.
+
+Do not let an LLM independently guarantee time-slot correctness.
+
+The scheduler must validate every proposed schedule before returning it.
+
+Use bounded optimization with clear stopping conditions.
+
+Do not use unbounded loops.
+
+---
+
+# PART 11: ADAPTIVE RESCHEDULING
+
+When a task is missed, completed, rescheduled, or changed:
+
+1. Recalculate affected daily capacity.
+2. Recalculate the remaining weekly capacity.
+3. Re-evaluate deadlines.
+4. Re-evaluate category blocks.
+5. Re-evaluate task dependencies.
+6. Rebalance affected days.
+7. Preserve sleep and class constraints.
+8. Preserve environment grouping where possible.
+9. Generate a proposed revision.
+10. Explain the changes.
+11. Request user approval.
+
+When a sleep schedule or class routine changes, perform the same process for affected days and the remaining weekly horizon.
+
+Do not silently move approved tasks.
+
+Do not delete missed tasks.
+
+Do not overload future days to compensate for missed work.
+
+---
+
+# PART 12: INTEGRATION SETTINGS AND RELIABILITY
+
+Create or improve the Integrations settings UI.
+
+For Notion, Google Calendar, and Google Tasks, show:
+
+- Connection status.
+- Last successful connection.
+- Last synchronization.
+- Required permissions.
+- Error details.
+- Reconnect action.
+- Disconnect action.
+- Test connection action.
+
+The UI must distinguish a temporary network problem from genuine authorization loss.
+
+Never display Connected when the backend has not verified the connection.
+
+Never display Disconnected simply because a temporary request failed.
+
+---
+
+# PART 13: SECURITY AND DATA INTEGRITY
+
+- Firebase Authentication on all protected endpoints.
+- Verify Firebase identity on the backend.
+- Never trust client-provided user IDs.
+- Encrypt credentials at rest.
+- Keep all secrets server-side.
+- Never expose refresh tokens.
+- Validate API payloads.
+- Use structured JSON errors.
+- Maintain cross-user isolation.
+- Use idempotency for synchronization and scheduling jobs.
+- Preserve audit and revision history.
+- Prevent duplicate tasks and scheduling blocks.
+- Do not delete historical data during rescheduling.
+
+---
+
+# PART 14: REQUIRED TESTING
+
+## A. Notion
+
+- Valid token connection.
+- Missing token.
+- Invalid token.
+- Credential persistence.
+- Page refresh.
+- Connection test.
+- Sync history.
+- Retry.
+- No duplicate records.
+- Cross-user isolation.
+
+## B. Google Calendar and Tasks
+
+- Initial OAuth authorization.
+- Refresh token received.
+- Refresh token retained when omitted in a later response.
+- Access token expiration.
+- Automatic token refresh.
+- Page refresh.
+- Navigation between sections.
+- Backend restart.
+- Revoked authorization.
+- Missing scopes.
+- Network failure.
+- Calendar and Tasks connection persistence.
+
+## C. Weekly Scheduling
+
+Test with:
+- 10 tasks.
+- 30 tasks.
+- 50 tasks.
+- 100 tasks.
+- Different priorities.
+- Different durations.
+- Multiple dependencies.
+- Multiple environment categories.
+- Different daily available hours.
+- Different sleep schedules.
+- Recurring university classes.
+- Date-specific class changes.
+- Google Calendar commitments.
+
+## D. Sleep Constraints
+
+- Different sleep schedule each day.
+- Overnight sleep crossing midnight.
+- Changed sleep schedule.
+- Temporary sleep change.
+- Work blocks overlapping sleep.
+- Notification overlapping sleep.
+- Deadline during sleep.
+
+Verify no task or reminder is placed in a protected sleep period.
+
+## E. Environment-Based Scheduling
+
+- Multiple Technology tasks.
+- Multiple Education tasks.
+- Multiple Business tasks.
+- Family tasks.
+- Mixed categories.
+- Urgent tasks from different categories.
+- Category transitions.
+- Long tasks requiring multiple blocks.
+- High-energy and low-energy tasks.
+
+Verify that related tasks are grouped when possible without violating deadlines or dependencies.
+
+## F. Workload Balance
+
+Test:
+- Equal capacity across all days.
+- Different capacity across all days.
+- Insufficient task demand.
+- Excessive task demand.
+- One overloaded day.
+- Multiple urgent deadlines.
+- Different daily sleep periods.
+- Class-heavy days.
+- Weekend availability.
+- Recovery after missed tasks.
+
+Verify normalized utilization, workload fairness, and schedule sustainability.
+
+## G. Reliability
+
+- Duplicate weekly planning request.
+- Server timeout.
+- AI provider timeout.
+- Firestore failure.
+- Worker restart.
+- Job recovery.
+- Page refresh during planning.
+- User cancels planning.
+- Network interruption.
+- Approval of a schedule revision.
+- Rejection of a schedule revision.
+
+---
+
+# PART 15: FINAL IMPLEMENTATION REPORT
+
+After completing implementation, provide a detailed report containing:
+
+1. Architecture inspected.
+2. Root cause of Notion connection error.
+3. Root cause of Google Calendar disconnection.
+4. Root cause of Google Tasks disconnection.
+5. Root cause of Weekly Work Distribution timeout.
+6. Sleep Schedule implementation.
+7. Class Routine implementation.
+8. Environment-based scheduling implementation.
+9. Global weekly optimization implementation.
+10. Workload balancing logic.
+11. Files created.
+12. Files modified.
+13. Firestore schema changes.
+14. API routes added or modified.
+15. Environment variables required.
+16. Deployment changes required.
+17. Automated test results.
+18. Build and lint results.
+19. Remaining limitations.
+20. Manual setup instructions.
+
+Clearly separate:
+- Implemented and tested.
+- Implemented but not fully tested.
+- Requires deployment configuration.
+- Requires manual user action.
+
+Do not claim that an integration works without a real connection test.
+
+Do not claim that a weekly schedule is correct without validating the full seven-day output.
+
+Do not claim that background jobs are durable unless the actual deployment supports them.
+
+Do not hide errors.
+
+Do not simply increase timeout values.
+
+Do not create a separate scheduling engine for each feature.
+
+The final goal is to make PaceFlow a reliable, intelligent, sustainable Personal Growth Operating System that organizes the user's entire week around sleep, classes, priorities, energy, available time, and meaningful environment-based work blocks.

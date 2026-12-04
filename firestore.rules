@@ -1,0 +1,2740 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'dailyCapacityMinutes',
+          'weekendCapacityMinutes',
+          'activeMonth',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'dailyCapacityMinutes',
+          'weekendCapacityMinutes',
+          'availabilityMode',
+          'activeMonth',
+          'whatsappNumber',
+          'knockStyle',
+          'autoAlarmEnabled',
+          'preferredLanguage',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.dailyCapacityMinutes is number && data.dailyCapacityMinutes >= 15 && data.dailyCapacityMinutes <= 960 &&
+        data.weekendCapacityMinutes is number && data.weekendCapacityMinutes >= 15 && data.weekendCapacityMinutes <= 960 &&
+        (!('availabilityMode' in data) || data.availabilityMode in ['focus_budget', 'raw_window']) &&
+        data.activeMonth is string && data.activeMonth.size() == 7 && data.activeMonth.matches('^[0-9]{4}-[0-9]{2}$') &&
+        (!('whatsappNumber' in data) || (data.whatsappNumber is string && data.whatsappNumber.size() <= 24 && data.whatsappNumber.matches('^(\\+[0-9]{7,18})?$'))) &&
+        (!('knockStyle' in data) || data.knockStyle in ['banglish', 'english', 'coach']) &&
+        (!('autoAlarmEnabled' in data) || data.autoAlarmEnabled is bool) &&
+        (!('preferredLanguage' in data) || data.preferredLanguage in ['bn', 'en']) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSchedulingPreferences(sp) {
+      return sp is map &&
+        sp.keys().hasOnly([
+          'workFrequency',
+          'selectedDays',
+          'specificDates',
+          'completionUrgency',
+          'deadlineDate',
+          'mustHappenDaily',
+          'cannotSkipConsecutiveDays',
+          'preferredTimeWindows',
+          'customTimeRange',
+          'timeFlexibility',
+          'excludedDays',
+          'mustHappenBeforeTargetId',
+          'mustHappenAfterTargetId',
+          'minSessionMinutes',
+          'maxSessionMinutes',
+          'requiredBreakMinutes',
+          'maxSessionsPerDay',
+          'customInstructions',
+          'preferenceSource'
+        ]) &&
+        (!('workFrequency' in sp) || sp.workFrequency == null || sp.workFrequency == '' || sp.workFrequency in ['daily', 'selected_days', 'specific_dates', 'flexible', 'deadline_based']) &&
+        (!('selectedDays' in sp) || sp.selectedDays == null || (sp.selectedDays is list && sp.selectedDays.size() <= 7 && (sp.selectedDays.size() == 0 || (sp.selectedDays[0] is number && sp.selectedDays[0] >= 0 && sp.selectedDays[0] <= 6)))) &&
+        (!('specificDates' in sp) || sp.specificDates == null || (sp.specificDates is list && sp.specificDates.size() <= 31 && (sp.specificDates.size() == 0 || (sp.specificDates[0] is string && sp.specificDates[0].size() == 10 && sp.specificDates[0].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))) &&
+        (!('completionUrgency' in sp) || sp.completionUrgency == null || sp.completionUrgency == '' || sp.completionUrgency in ['must_finish_today', 'must_finish_this_week', 'must_finish_before_deadline', 'gradual', 'no_strict_deadline']) &&
+        (!('deadlineDate' in sp) || sp.deadlineDate == null || sp.deadlineDate == '' || (sp.deadlineDate is string && sp.deadlineDate.size() == 10 && sp.deadlineDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (!('mustHappenDaily' in sp) || sp.mustHappenDaily is bool) &&
+        (!('cannotSkipConsecutiveDays' in sp) || sp.cannotSkipConsecutiveDays is bool) &&
+        (!('preferredTimeWindows' in sp) || sp.preferredTimeWindows == null || (sp.preferredTimeWindows is list && sp.preferredTimeWindows.size() <= 7 && (sp.preferredTimeWindows.size() == 0 || sp.preferredTimeWindows[0] in ['early_morning', 'morning', 'afternoon', 'evening', 'night', 'custom_range', 'anytime']))) &&
+        (!('customTimeRange' in sp) || sp.customTimeRange == null || (
+          sp.customTimeRange is map &&
+          sp.customTimeRange.keys().hasAll(['startHHMM', 'endHHMM']) &&
+          sp.customTimeRange.keys().hasOnly(['startHHMM', 'endHHMM']) &&
+          sp.customTimeRange.startHHMM is string && sp.customTimeRange.startHHMM.size() == 5 && sp.customTimeRange.startHHMM.matches('^[0-9]{2}:[0-9]{2}$') &&
+          sp.customTimeRange.endHHMM is string && sp.customTimeRange.endHHMM.size() == 5 && sp.customTimeRange.endHHMM.matches('^[0-9]{2}:[0-9]{2}$')
+        )) &&
+        (!('timeFlexibility' in sp) || sp.timeFlexibility == null || sp.timeFlexibility == '' || sp.timeFlexibility in ['fixed_time', 'preferred_time', 'flexible']) &&
+        (!('excludedDays' in sp) || sp.excludedDays == null || (sp.excludedDays is list && sp.excludedDays.size() <= 7 && (sp.excludedDays.size() == 0 || (sp.excludedDays[0] is number && sp.excludedDays[0] >= 0 && sp.excludedDays[0] <= 6)))) &&
+        (!('mustHappenBeforeTargetId' in sp) || sp.mustHappenBeforeTargetId == null || sp.mustHappenBeforeTargetId == '' || isValidId(sp.mustHappenBeforeTargetId)) &&
+        (!('mustHappenAfterTargetId' in sp) || sp.mustHappenAfterTargetId == null || sp.mustHappenAfterTargetId == '' || isValidId(sp.mustHappenAfterTargetId)) &&
+        (!('minSessionMinutes' in sp) || sp.minSessionMinutes == null || (sp.minSessionMinutes is number && sp.minSessionMinutes >= 5 && sp.minSessionMinutes <= 360)) &&
+        (!('maxSessionMinutes' in sp) || sp.maxSessionMinutes == null || (sp.maxSessionMinutes is number && sp.maxSessionMinutes >= 5 && sp.maxSessionMinutes <= 720)) &&
+        (!('requiredBreakMinutes' in sp) || sp.requiredBreakMinutes == null || (sp.requiredBreakMinutes is number && sp.requiredBreakMinutes >= 0 && sp.requiredBreakMinutes <= 120)) &&
+        (!('maxSessionsPerDay' in sp) || sp.maxSessionsPerDay == null || (sp.maxSessionsPerDay is number && sp.maxSessionsPerDay >= 1 && sp.maxSessionsPerDay <= 12)) &&
+        (!('customInstructions' in sp) || sp.customInstructions == null || (sp.customInstructions is string && sp.customInstructions.size() <= 400)) &&
+        (!('preferenceSource' in sp) || sp.preferenceSource == null || sp.preferenceSource in ['category_default', 'subcategory_default', 'target_explicit', 'target_inherited', 'task_explicit', 'ai_recommended']);
+    }
+
+    function isValidScheduleExplanation(se) {
+      return se is map &&
+        se.keys().hasAll(['preferenceMatch', 'summary', 'appliedConstraints']) &&
+        se.keys().hasOnly(['preferenceMatch', 'summary', 'appliedConstraints', 'preferenceSource']) &&
+        se.preferenceMatch in ['exact_preferred', 'fallback_window', 'fixed_locked', 'flexible_fit', 'conflict_unscheduled'] &&
+        se.summary is string && se.summary.size() <= 400 &&
+        se.appliedConstraints is list && se.appliedConstraints.size() <= 12 &&
+        (se.appliedConstraints.size() == 0 || (se.appliedConstraints[0] is string && se.appliedConstraints[0].size() <= 160)) &&
+        (!('preferenceSource' in se) || se.preferenceSource in ['category_default', 'subcategory_default', 'target_explicit', 'target_inherited', 'task_explicit', 'ai_recommended']);
+    }
+
+    function isValidMonthlyTarget(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'monthKey',
+          'title',
+          'category',
+          'unitLabel',
+          'totalUnits',
+          'completedUnits',
+          'priority',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'monthKey',
+          'title',
+          'description',
+          'category',
+          'environmentCategoryId',
+          'subcategoryId',
+          'subcategory',
+          'unitLabel',
+          'totalUnits',
+          'completedUnits',
+          'priority',
+          'startDate',
+          'dueDate',
+          'energyRequirement',
+          'difficultyLevel',
+          'requiresPractice',
+          'practiceCompleted',
+          'requiresRepeatedAttempts',
+          'requiresRevision',
+          'hasAssignment',
+          'assignmentCompleted',
+          'assignmentDeadline',
+          'learningStrategy',
+          'selectedDays',
+          'additionalContext',
+          'schedulingPreferences',
+          'carriedOverFromMonth',
+          'carriedOverTargetId',
+          'remainingUnitsAtRollover',
+          'paused',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 600)) &&
+        data.category in ['reading', 'skills', 'business', 'civic', 'personal', 'health'] &&
+        (!('environmentCategoryId' in data) || data.environmentCategoryId == null || data.environmentCategoryId == '' || (data.environmentCategoryId is string && data.environmentCategoryId.size() >= 1 && data.environmentCategoryId.size() <= 64 && isValidId(data.environmentCategoryId))) &&
+        (!('subcategoryId' in data) || data.subcategoryId == null || data.subcategoryId == '' || (data.subcategoryId is string && data.subcategoryId.size() >= 1 && data.subcategoryId.size() <= 64 && isValidId(data.subcategoryId))) &&
+        (!('subcategory' in data) || data.subcategory == null || (data.subcategory is string && data.subcategory.size() <= 80)) &&
+        data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 40 &&
+        data.totalUnits is number && data.totalUnits >= 1 && data.totalUnits <= 100000 &&
+        data.completedUnits is number && data.completedUnits >= 0 && data.completedUnits <= 100000 &&
+        data.priority in ['critical', 'high', 'medium', 'low'] &&
+        (!('startDate' in data) || data.startDate == null || data.startDate == '' || (data.startDate is string && data.startDate.size() == 10 && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (!('dueDate' in data) || data.dueDate == null || data.dueDate == '' || (data.dueDate is string && data.dueDate.size() == 10 && data.dueDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (!('energyRequirement' in data) || data.energyRequirement == null || data.energyRequirement == '' || data.energyRequirement in ['deep_focus', 'moderate_focus', 'light', 'low_energy']) &&
+        (!('difficultyLevel' in data) || data.difficultyLevel == null || data.difficultyLevel == '' || data.difficultyLevel in ['easy', 'moderate', 'challenging', 'intensive']) &&
+        (!('requiresPractice' in data) || data.requiresPractice is bool) &&
+        (!('practiceCompleted' in data) || data.practiceCompleted is bool) &&
+        (!('requiresRepeatedAttempts' in data) || data.requiresRepeatedAttempts is bool) &&
+        (!('requiresRevision' in data) || data.requiresRevision is bool) &&
+        (!('hasAssignment' in data) || data.hasAssignment is bool) &&
+        (!('assignmentCompleted' in data) || data.assignmentCompleted is bool) &&
+        (!('assignmentDeadline' in data) || data.assignmentDeadline == null || data.assignmentDeadline == '' || (data.assignmentDeadline is string && data.assignmentDeadline.size() == 10 && data.assignmentDeadline.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (!('learningStrategy' in data) || data.learningStrategy == null || (data.learningStrategy is string && data.learningStrategy.size() <= 400)) &&
+        (!('selectedDays' in data) || data.selectedDays == null || (data.selectedDays is list && data.selectedDays.size() <= 7)) &&
+        (!('additionalContext' in data) || data.additionalContext == null || (data.additionalContext is string && data.additionalContext.size() <= 600)) &&
+        (!('schedulingPreferences' in data) || data.schedulingPreferences == null || isValidSchedulingPreferences(data.schedulingPreferences)) &&
+        (!('carriedOverFromMonth' in data) || data.carriedOverFromMonth == null || data.carriedOverFromMonth == '' || (data.carriedOverFromMonth is string && data.carriedOverFromMonth.size() == 7 && data.carriedOverFromMonth.matches('^[0-9]{4}-[0-9]{2}$'))) &&
+        (!('carriedOverTargetId' in data) || data.carriedOverTargetId == null || data.carriedOverTargetId == '' || isValidId(data.carriedOverTargetId)) &&
+        (!('remainingUnitsAtRollover' in data) || data.remainingUnitsAtRollover == null || (data.remainingUnitsAtRollover is number && data.remainingUnitsAtRollover >= 0 && data.remainingUnitsAtRollover <= 100000)) &&
+        (!('paused' in data) || data.paused is bool) &&
+        (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 1000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTaskRecurrence(r) {
+      return r is map &&
+        r.keys().hasAll(['frequency']) &&
+        r.keys().hasOnly(['frequency', 'interval', 'daysOfWeek', 'endDate']) &&
+        r.frequency in ['none', 'daily', 'weekdays', 'weekly', 'custom'] &&
+        (!('interval' in r) || (r.interval is number && r.interval >= 1 && r.interval <= 365)) &&
+        (!('daysOfWeek' in r) || (r.daysOfWeek is list && r.daysOfWeek.size() <= 7)) &&
+        (!('endDate' in r) || (r.endDate is string && r.endDate.size() == 10 && r.endDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')));
+    }
+
+    function isValidTaskModules(mods) {
+      return mods is list &&
+        mods.size() <= 25 &&
+        (
+          mods.size() == 0 ||
+          (
+            mods[0] is map &&
+            mods[0].keys().hasAll(['id', 'title', 'estimatedMinutes', 'status']) &&
+            mods[0].id is string && mods[0].id.size() >= 1 && mods[0].id.size() <= 128 &&
+            mods[0].title is string && mods[0].title.size() >= 1 && mods[0].title.size() <= 160 &&
+            mods[0].estimatedMinutes is number && mods[0].estimatedMinutes >= 1 && mods[0].estimatedMinutes <= 720 &&
+            mods[0].status in ['pending', 'in_progress', 'done']
+          )
+        );
+    }
+
+    function isValidDailyTask(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'targetId',
+          'monthKey',
+          'dayDate',
+          'title',
+          'category',
+          'plannedUnits',
+          'completedUnits',
+          'unitLabel',
+          'estimatedMinutes',
+          'timeBlock',
+          'isDone',
+          'aiRationale',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'targetId',
+          'monthKey',
+          'dayDate',
+          'title',
+          'category',
+          'environmentCategoryId',
+          'subcategoryId',
+          'subcategory',
+          'plannedUnits',
+          'completedUnits',
+          'unitLabel',
+          'estimatedMinutes',
+          'timeBlock',
+          'scheduledTime',
+          'alarmEnabled',
+          'priorityOrder',
+          'isDone',
+          'status',
+          'actualStartTime',
+          'scheduleRevision',
+          'dependsOnTaskIds',
+          'locked',
+          'priority',
+          'dueDate',
+          'energyRequirement',
+          'cognitiveIntensity',
+          'preferredTimeOfDay',
+          'flexibility',
+          'schedulingPreferences',
+          'scheduleExplanation',
+          'splittable',
+          'description',
+          'notes',
+          'measurementUnit',
+          'recurrence',
+          'modules',
+          'isCustom',
+          'splitGroupId',
+          'partIndex',
+          'partTotal',
+          'parentTaskId',
+          'aiRationale',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.targetId is string && isValidId(data.targetId) &&
+        data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+        data.dayDate is string && data.dayDate.size() == 10 && data.dayDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.category in ['reading', 'skills', 'business', 'civic', 'personal', 'health'] &&
+        (!('environmentCategoryId' in data) || (data.environmentCategoryId is string && data.environmentCategoryId.size() >= 1 && data.environmentCategoryId.size() <= 64 && isValidId(data.environmentCategoryId))) &&
+        (!('subcategoryId' in data) || (data.subcategoryId is string && data.subcategoryId.size() >= 1 && data.subcategoryId.size() <= 64 && isValidId(data.subcategoryId))) &&
+        (!('subcategory' in data) || (data.subcategory is string && data.subcategory.size() <= 80)) &&
+        data.plannedUnits is number && data.plannedUnits >= 0 && data.plannedUnits <= 10000 &&
+        data.completedUnits is number && data.completedUnits >= 0 && data.completedUnits <= 10000 &&
+        data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 40 &&
+        data.estimatedMinutes is number && data.estimatedMinutes >= 5 && data.estimatedMinutes <= 720 &&
+        data.timeBlock in ['morning', 'afternoon', 'evening', 'anytime'] &&
+        (!('scheduledTime' in data) || (data.scheduledTime is string && data.scheduledTime.size() == 5 && data.scheduledTime.matches('^[0-9]{2}:[0-9]{2}$'))) &&
+        (!('alarmEnabled' in data) || data.alarmEnabled is bool) &&
+        (!('priorityOrder' in data) || (data.priorityOrder is number && data.priorityOrder >= 0 && data.priorityOrder <= 10000)) &&
+        data.isDone is bool &&
+        (!('status' in data) || data.status in ['pending', 'in_progress', 'partially_complete', 'unscheduled', 'done', 'cancelled']) &&
+        (!('actualStartTime' in data) || (data.actualStartTime is string && data.actualStartTime.size() <= 64)) &&
+        (!('scheduleRevision' in data) || (data.scheduleRevision is number && data.scheduleRevision >= 1 && data.scheduleRevision <= 100000)) &&
+        (!('dependsOnTaskIds' in data) || (data.dependsOnTaskIds is list && data.dependsOnTaskIds.size() <= 10 && (data.dependsOnTaskIds.size() == 0 || (data.dependsOnTaskIds[0] is string && data.dependsOnTaskIds[0].size() >= 1 && data.dependsOnTaskIds[0].size() <= 128)))) &&
+        (!('locked' in data) || data.locked is bool) &&
+        (!('priority' in data) || data.priority in ['critical', 'high', 'medium', 'low']) &&
+        (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() == 10 && data.dueDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (!('energyRequirement' in data) || data.energyRequirement in ['deep_focus', 'moderate_focus', 'light', 'low_energy']) &&
+        (!('cognitiveIntensity' in data) || (data.cognitiveIntensity is number && data.cognitiveIntensity >= 1 && data.cognitiveIntensity <= 5)) &&
+        (!('preferredTimeOfDay' in data) || data.preferredTimeOfDay in ['morning', 'afternoon', 'evening', 'any']) &&
+        (!('flexibility' in data) || data.flexibility in ['fixed', 'flexible']) &&
+        (!('schedulingPreferences' in data) || isValidSchedulingPreferences(data.schedulingPreferences)) &&
+        (!('scheduleExplanation' in data) || isValidScheduleExplanation(data.scheduleExplanation)) &&
+        (!('splittable' in data) || data.splittable is bool) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 600)) &&
+        (!('measurementUnit' in data) || data.measurementUnit in ['minutes', 'hours', 'modules', 'units', 'chapters', 'pages', 'sessions', 'custom']) &&
+        (!('recurrence' in data) || isValidTaskRecurrence(data.recurrence)) &&
+        (!('modules' in data) || isValidTaskModules(data.modules)) &&
+        (!('isCustom' in data) || data.isCustom is bool) &&
+        (!('splitGroupId' in data) || isValidId(data.splitGroupId)) &&
+        (!('partIndex' in data) || (data.partIndex is number && data.partIndex >= 1 && data.partIndex <= 50)) &&
+        (!('partTotal' in data) || (data.partTotal is number && data.partTotal >= 1 && data.partTotal <= 50)) &&
+        (!('parentTaskId' in data) || isValidId(data.parentTaskId)) &&
+        data.aiRationale is string && data.aiRationale.size() <= 400 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSituationLog(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'dayDate',
+          'energyLevel',
+          'availableMinutes',
+          'situationNote',
+          'strategySummary',
+          'weeklyPacingNote',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'dayDate',
+          'energyLevel',
+          'availableMinutes',
+          'situationNote',
+          'strategySummary',
+          'weeklyPacingNote',
+          'entryType',
+          'journalNote',
+          'tags',
+          'distributionMode',
+          'generationMethod',
+          'modelId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.dayDate is string && data.dayDate.size() == 10 && data.dayDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.energyLevel in ['low', 'balanced', 'high'] &&
+        data.availableMinutes is number && data.availableMinutes >= 15 && data.availableMinutes <= 960 &&
+        data.situationNote is string && data.situationNote.size() <= 600 &&
+        data.strategySummary is string && data.strategySummary.size() >= 1 && data.strategySummary.size() <= 1200 &&
+        data.weeklyPacingNote is string && data.weeklyPacingNote.size() <= 1000 &&
+        (!('entryType' in data) || data.entryType in ['ai_plan', 'journal']) &&
+        (!('journalNote' in data) || (data.journalNote is string && data.journalNote.size() <= 2000)) &&
+        (!('tags' in data) || (data.tags is list && data.tags.size() <= 10 && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40)))) &&
+        (!('distributionMode' in data) || data.distributionMode in ['manual', 'ai']) &&
+        (!('generationMethod' in data) || data.generationMethod in ['deterministic', 'ai']) &&
+        (!('modelId' in data) || (data.modelId is string && data.modelId.size() <= 80)) &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidNotionConfig(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'connected',
+          'workspaceName',
+          'botId',
+          'parentPageId',
+          'parentPageTitle',
+          'databases',
+          'businessPages',
+          'syncGoals',
+          'syncTasks',
+          'syncPlanningHistory',
+          'lastSyncStatus',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'connected',
+          'workspaceName',
+          'workspaceIcon',
+          'botId',
+          'parentPageId',
+          'parentPageTitle',
+          'parentPageUrl',
+          'databases',
+          'businessPages',
+          'syncGoals',
+          'syncTasks',
+          'syncPlanningHistory',
+          'lastSuccessfulSyncAt',
+          'lastSyncStatus',
+          'lastSyncError',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.connected is bool &&
+        data.workspaceName is string && data.workspaceName.size() <= 120 &&
+        (!('workspaceIcon' in data) || (data.workspaceIcon is string && data.workspaceIcon.size() <= 200)) &&
+        data.botId is string && data.botId.size() <= 128 &&
+        data.parentPageId is string && data.parentPageId.size() <= 128 &&
+        data.parentPageTitle is string && data.parentPageTitle.size() <= 200 &&
+        (!('parentPageUrl' in data) || (data.parentPageUrl is string && data.parentPageUrl.size() <= 500)) &&
+        data.databases is map && data.databases.keys().size() <= 12 &&
+        data.businessPages is map && data.businessPages.keys().size() <= 4 &&
+        data.syncGoals is bool &&
+        data.syncTasks is bool &&
+        data.syncPlanningHistory is bool &&
+        (!('lastSuccessfulSyncAt' in data) || (data.lastSuccessfulSyncAt is string && data.lastSuccessfulSyncAt.size() <= 64)) &&
+        data.lastSyncStatus in ['idle', 'syncing', 'synced', 'partial', 'failed'] &&
+        (!('lastSyncError' in data) || (data.lastSyncError is string && data.lastSyncError.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotionSecret(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'encryptedToken',
+          'iv',
+          'authTag',
+          'keyVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'encryptedToken',
+          'iv',
+          'authTag',
+          'keyVersion',
+          'tokenHint',
+          'rotatedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.encryptedToken is string && data.encryptedToken.size() >= 1 && data.encryptedToken.size() <= 4096 &&
+        data.iv is string && data.iv.size() >= 1 && data.iv.size() <= 128 &&
+        data.authTag is string && data.authTag.size() >= 1 && data.authTag.size() <= 128 &&
+        data.keyVersion is string && data.keyVersion.size() >= 1 && data.keyVersion.size() <= 32 &&
+        (!('tokenHint' in data) || (data.tokenHint is string && data.tokenHint.size() <= 32)) &&
+        (!('rotatedAt' in data) || (data.rotatedAt is string && data.rotatedAt.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotionOutboxEvent(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'entityType',
+          'entityId',
+          'action',
+          'payloadVersion',
+          'idempotencyKey',
+          'status',
+          'attempts',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'entityType',
+          'entityId',
+          'action',
+          'payloadVersion',
+          'idempotencyKey',
+          'status',
+          'attempts',
+          'nextRetryAt',
+          'lastError',
+          'notionPageId',
+          'syncedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.entityType in ['goal', 'task', 'situationLog'] &&
+        data.entityId is string && isValidId(data.entityId) &&
+        data.action in ['upsert', 'archive'] &&
+        data.payloadVersion is number && data.payloadVersion >= 1 &&
+        data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 200 &&
+        data.status in ['pending', 'processing', 'synced', 'retrying', 'failed'] &&
+        data.attempts is number && data.attempts >= 0 && data.attempts <= 100 &&
+        (!('nextRetryAt' in data) || (data.nextRetryAt is string && data.nextRetryAt.size() <= 64)) &&
+        (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 500)) &&
+        (!('notionPageId' in data) || (data.notionPageId is string && data.notionPageId.size() <= 128)) &&
+        (!('syncedAt' in data) || (data.syncedAt is string && data.syncedAt.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotionMapping(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'entityType',
+          'paceflowId',
+          'notionPageId',
+          'lastSyncedVersion',
+          'lastSyncedAt',
+          'syncStatus',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'entityType',
+          'paceflowId',
+          'notionPageId',
+          'notionUrl',
+          'lastSyncedVersion',
+          'lastSyncedAt',
+          'syncStatus',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.entityType in ['goal', 'task', 'situationLog'] &&
+        data.paceflowId is string && isValidId(data.paceflowId) &&
+        data.notionPageId is string && data.notionPageId.size() >= 1 && data.notionPageId.size() <= 128 &&
+        (!('notionUrl' in data) || (data.notionUrl is string && data.notionUrl.size() <= 500)) &&
+        data.lastSyncedVersion is number && data.lastSyncedVersion >= 1 &&
+        data.lastSyncedAt is string && data.lastSyncedAt.size() >= 1 && data.lastSyncedAt.size() <= 64 &&
+        data.syncStatus in ['synced', 'archived', 'failed'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotionSyncHistory(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'trigger',
+          'status',
+          'processedCount',
+          'syncedCount',
+          'failedCount',
+          'skippedCount',
+          'startedAt',
+          'finishedAt',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'trigger',
+          'status',
+          'processedCount',
+          'syncedCount',
+          'failedCount',
+          'skippedCount',
+          'errorSummary',
+          'startedAt',
+          'finishedAt',
+          'createdAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.trigger in ['manual', 'auto', 'retry', 'connect'] &&
+        data.status in ['completed', 'partial', 'failed'] &&
+        data.processedCount is number && data.processedCount >= 0 &&
+        data.syncedCount is number && data.syncedCount >= 0 &&
+        data.failedCount is number && data.failedCount >= 0 &&
+        data.skippedCount is number && data.skippedCount >= 0 &&
+        (!('errorSummary' in data) || (data.errorSummary is string && data.errorSummary.size() <= 500)) &&
+        data.startedAt is string && data.startedAt.size() >= 1 && data.startedAt.size() <= 64 &&
+        data.finishedAt is string && data.finishedAt.size() >= 1 && data.finishedAt.size() <= 64 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidClassRoutine(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'courseName',
+          'courseCode',
+          'dayOfWeek',
+          'startTime',
+          'endTime',
+          'location',
+          'semesterStartDate',
+          'semesterEndDate',
+          'prepBufferMinutes',
+          'travelBufferMinutes',
+          'enabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'courseName',
+          'courseCode',
+          'dayOfWeek',
+          'startTime',
+          'endTime',
+          'location',
+          'teacherName',
+          'semesterStartDate',
+          'semesterEndDate',
+          'prepBufferMinutes',
+          'travelBufferMinutes',
+          'enabled',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.courseName is string && data.courseName.size() >= 1 && data.courseName.size() <= 120 &&
+        data.courseCode is string && data.courseCode.size() <= 32 &&
+        data.dayOfWeek is number && data.dayOfWeek >= 0 && data.dayOfWeek <= 6 &&
+        data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^[0-9]{2}:[0-9]{2}$') &&
+        data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^[0-9]{2}:[0-9]{2}$') &&
+        data.location is string && data.location.size() >= 1 && data.location.size() <= 120 &&
+        (!('teacherName' in data) || (data.teacherName is string && data.teacherName.size() <= 100)) &&
+        data.semesterStartDate is string && data.semesterStartDate.size() == 10 && data.semesterStartDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.semesterEndDate is string && data.semesterEndDate.size() == 10 && data.semesterEndDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.prepBufferMinutes is number && data.prepBufferMinutes >= 0 && data.prepBufferMinutes <= 180 &&
+        data.travelBufferMinutes is number && data.travelBufferMinutes >= 0 && data.travelBufferMinutes <= 180 &&
+        data.enabled is bool &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClassScheduleException(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'date',
+          'action',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'routineId',
+          'date',
+          'action',
+          'rescheduledToDate',
+          'overrideCourseName',
+          'overrideCourseCode',
+          'overrideStartTime',
+          'overrideEndTime',
+          'overrideLocation',
+          'overrideTeacherName',
+          'overridePrepBufferMinutes',
+          'overrideTravelBufferMinutes',
+          'reason',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        (!('routineId' in data) || (data.routineId is string && data.routineId.size() <= 128 && (data.routineId == '' || isValidId(data.routineId)))) &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.action in ['cancel', 'reschedule', 'modify', 'extra'] &&
+        (!('rescheduledToDate' in data) || (data.rescheduledToDate is string && data.rescheduledToDate.size() <= 10 && (data.rescheduledToDate == '' || data.rescheduledToDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))) &&
+        (!('overrideCourseName' in data) || (data.overrideCourseName is string && data.overrideCourseName.size() <= 120)) &&
+        (!('overrideCourseCode' in data) || (data.overrideCourseCode is string && data.overrideCourseCode.size() <= 32)) &&
+        (!('overrideStartTime' in data) || (data.overrideStartTime is string && data.overrideStartTime.size() <= 5 && (data.overrideStartTime == '' || data.overrideStartTime.matches('^[0-9]{2}:[0-9]{2}$')))) &&
+        (!('overrideEndTime' in data) || (data.overrideEndTime is string && data.overrideEndTime.size() <= 5 && (data.overrideEndTime == '' || data.overrideEndTime.matches('^[0-9]{2}:[0-9]{2}$')))) &&
+        (!('overrideLocation' in data) || (data.overrideLocation is string && data.overrideLocation.size() <= 120)) &&
+        (!('overrideTeacherName' in data) || (data.overrideTeacherName is string && data.overrideTeacherName.size() <= 100)) &&
+        (!('overridePrepBufferMinutes' in data) || (data.overridePrepBufferMinutes is number && data.overridePrepBufferMinutes >= 0 && data.overridePrepBufferMinutes <= 180)) &&
+        (!('overrideTravelBufferMinutes' in data) || (data.overrideTravelBufferMinutes is number && data.overrideTravelBufferMinutes >= 0 && data.overrideTravelBufferMinutes <= 180)) &&
+        (!('reason' in data) || (data.reason is string && data.reason.size() <= 240)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPushSubscription(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'endpoint',
+          'keys',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'endpoint',
+          'keys',
+          'deviceLabel',
+          'userAgent',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.endpoint is string && data.endpoint.size() >= 1 && data.endpoint.size() <= 2000 &&
+        data.keys is map &&
+        data.keys.keys().hasAll(['p256dh', 'auth']) &&
+        data.keys.keys().hasOnly(['p256dh', 'auth']) &&
+        data.keys.p256dh is string && data.keys.p256dh.size() >= 1 && data.keys.p256dh.size() <= 512 &&
+        data.keys.auth is string && data.keys.auth.size() >= 1 && data.keys.auth.size() <= 256 &&
+        (!('deviceLabel' in data) || (data.deviceLabel is string && data.deviceLabel.size() <= 80)) &&
+        (!('userAgent' in data) || (data.userAgent is string && data.userAgent.size() <= 300)) &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationPreferences(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'enabled',
+          'timezone',
+          'leadMinutes',
+          'quietHoursEnabled',
+          'quietHoursStart',
+          'quietHoursEnd',
+          'weekendNotificationsEnabled',
+          'enabledTypes',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'enabled',
+          'timezone',
+          'leadMinutes',
+          'quietHoursEnabled',
+          'quietHoursStart',
+          'quietHoursEnd',
+          'weekendNotificationsEnabled',
+          'retryEnabled',
+          'retryIntervalSeconds',
+          'maxRetryAttempts',
+          'enabledTypes',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.enabled is bool &&
+        data.timezone is string && data.timezone.size() >= 2 && data.timezone.size() <= 80 &&
+        data.leadMinutes is number && data.leadMinutes >= 5 && data.leadMinutes <= 60 &&
+        data.quietHoursEnabled is bool &&
+        data.quietHoursStart is string && data.quietHoursStart.size() == 5 && data.quietHoursStart.matches('^[0-9]{2}:[0-9]{2}$') &&
+        data.quietHoursEnd is string && data.quietHoursEnd.size() == 5 && data.quietHoursEnd.matches('^[0-9]{2}:[0-9]{2}$') &&
+        data.weekendNotificationsEnabled is bool &&
+        (!('retryEnabled' in data) || data.retryEnabled is bool) &&
+        (!('retryIntervalSeconds' in data) || (data.retryIntervalSeconds is number && data.retryIntervalSeconds >= 30 && data.retryIntervalSeconds <= 900)) &&
+        (!('maxRetryAttempts' in data) || (data.maxRetryAttempts is number && data.maxRetryAttempts >= 0 && data.maxRetryAttempts <= 5)) &&
+        data.enabledTypes is map &&
+        data.enabledTypes.keys().hasOnly([
+          'task_starting',
+          'upcoming_reminder',
+          'session_ending',
+          'break_reminder',
+          'missed_task',
+          'schedule_change',
+          'rescheduled_reminder',
+          'deadline_approaching'
+        ]) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationQueueItem(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'taskId',
+          'type',
+          'idempotencyKey',
+          'scheduleRevision',
+          'triggerAtIso',
+          'status',
+          'attempts',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'taskId',
+          'taskTitle',
+          'type',
+          'idempotencyKey',
+          'scheduleRevision',
+          'dayDate',
+          'scheduledTime',
+          'triggerAtIso',
+          'title',
+          'body',
+          'status',
+          'attempts',
+          'retryAttempt',
+          'dismissalCount',
+          'permanentlyDismissed',
+          'rootNotificationId',
+          'suppressedReason',
+          'lastError',
+          'sentAtIso',
+          'actionTaken',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 128 &&
+        (!('taskTitle' in data) || (data.taskTitle is string && data.taskTitle.size() <= 200)) &&
+        data.type in [
+          'task_starting',
+          'upcoming_reminder',
+          'session_ending',
+          'break_reminder',
+          'missed_task',
+          'schedule_change',
+          'rescheduled_reminder',
+          'deadline_approaching'
+        ] &&
+        data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 240 &&
+        data.scheduleRevision is number && data.scheduleRevision >= 1 && data.scheduleRevision <= 100000 &&
+        (!('dayDate' in data) || (data.dayDate is string && data.dayDate.size() <= 10)) &&
+        (!('scheduledTime' in data) || (data.scheduledTime is string && data.scheduledTime.size() <= 5)) &&
+        data.triggerAtIso is string && data.triggerAtIso.size() >= 1 && data.triggerAtIso.size() <= 64 &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 120)) &&
+        (!('body' in data) || (data.body is string && data.body.size() <= 240)) &&
+        data.status in ['scheduled', 'sending', 'sent', 'failed', 'cancelled', 'snoozed'] &&
+        data.attempts is number && data.attempts >= 0 && data.attempts <= 100 &&
+        (!('retryAttempt' in data) || (data.retryAttempt is number && data.retryAttempt >= 0 && data.retryAttempt <= 10)) &&
+        (!('dismissalCount' in data) || (data.dismissalCount is number && data.dismissalCount >= 0 && data.dismissalCount <= 20)) &&
+        (!('permanentlyDismissed' in data) || data.permanentlyDismissed is bool) &&
+        (!('rootNotificationId' in data) || (data.rootNotificationId is string && data.rootNotificationId.size() <= 128)) &&
+        (!('suppressedReason' in data) || (data.suppressedReason is string && data.suppressedReason.size() <= 200)) &&
+        (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 320)) &&
+        (!('sentAtIso' in data) || (data.sentAtIso is string && data.sentAtIso.size() <= 64)) &&
+        (!('actionTaken' in data) || data.actionTaken in ['start', 'snooze_10', 'reschedule', 'dismiss_permanently']) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTaskSession(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'taskId',
+          'taskTitle',
+          'status',
+          'startedAtIso',
+          'plannedMinutes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'taskId',
+          'taskTitle',
+          'status',
+          'startedAtIso',
+          'endedAtIso',
+          'plannedMinutes',
+          'actualMinutes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 128 &&
+        data.taskTitle is string && data.taskTitle.size() >= 1 && data.taskTitle.size() <= 200 &&
+        data.status in ['active', 'completed', 'abandoned'] &&
+        data.startedAtIso is string && data.startedAtIso.size() >= 1 && data.startedAtIso.size() <= 64 &&
+        (!('endedAtIso' in data) || (data.endedAtIso is string && data.endedAtIso.size() <= 64)) &&
+        data.plannedMinutes is number && data.plannedMinutes >= 1 && data.plannedMinutes <= 720 &&
+        (!('actualMinutes' in data) || (data.actualMinutes is number && data.actualMinutes >= 0 && data.actualMinutes <= 1440)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidScheduleRevision(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'triggerReason',
+          'affectedTaskCount',
+          'approved',
+          'summaryNote',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'triggerReason',
+          'affectedTaskCount',
+          'approved',
+          'summaryNote',
+          'distributionMode',
+          'generationMethod',
+          'modelId',
+          'revisionTag',
+          'createdAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.triggerReason is string && data.triggerReason.size() >= 1 && data.triggerReason.size() <= 240 &&
+        data.affectedTaskCount is number && data.affectedTaskCount >= 0 && data.affectedTaskCount <= 1000 &&
+        data.approved is bool &&
+        data.summaryNote is string && data.summaryNote.size() >= 1 && data.summaryNote.size() <= 600 &&
+        (!('distributionMode' in data) || data.distributionMode in ['manual', 'ai']) &&
+        (!('generationMethod' in data) || data.generationMethod in ['deterministic', 'ai']) &&
+        (!('modelId' in data) || (data.modelId is string && data.modelId.size() <= 80)) &&
+        (!('revisionTag' in data) || (data.revisionTag is string && data.revisionTag.size() <= 128)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSleepScheduleDay(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'dayOfWeek',
+          'sleepStartHHMM',
+          'wakeUpHHMM',
+          'windDownMinutes',
+          'wakePrepMinutes',
+          'enabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'dayOfWeek',
+          'sleepStartHHMM',
+          'wakeUpHHMM',
+          'targetSleepMinutes',
+          'windDownMinutes',
+          'wakePrepMinutes',
+          'enabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.dayOfWeek is number && data.dayOfWeek >= 0 && data.dayOfWeek <= 6 &&
+        data.sleepStartHHMM is string && data.sleepStartHHMM.size() == 5 && data.sleepStartHHMM.matches('^[0-9]{2}:[0-9]{2}$') &&
+        data.wakeUpHHMM is string && data.wakeUpHHMM.size() == 5 && data.wakeUpHHMM.matches('^[0-9]{2}:[0-9]{2}$') &&
+        (!('targetSleepMinutes' in data) || (data.targetSleepMinutes is number && data.targetSleepMinutes >= 60 && data.targetSleepMinutes <= 900)) &&
+        data.windDownMinutes is number && data.windDownMinutes >= 0 && data.windDownMinutes <= 180 &&
+        data.wakePrepMinutes is number && data.wakePrepMinutes >= 0 && data.wakePrepMinutes <= 180 &&
+        data.enabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSleepOverride(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'date',
+          'sleepStartHHMM',
+          'wakeUpHHMM',
+          'windDownMinutes',
+          'wakePrepMinutes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'date',
+          'sleepStartHHMM',
+          'wakeUpHHMM',
+          'windDownMinutes',
+          'wakePrepMinutes',
+          'isRestDay',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.sleepStartHHMM is string && data.sleepStartHHMM.size() == 5 && data.sleepStartHHMM.matches('^[0-9]{2}:[0-9]{2}$') &&
+        data.wakeUpHHMM is string && data.wakeUpHHMM.size() == 5 && data.wakeUpHHMM.matches('^[0-9]{2}:[0-9]{2}$') &&
+        data.windDownMinutes is number && data.windDownMinutes >= 0 && data.windDownMinutes <= 180 &&
+        data.wakePrepMinutes is number && data.wakePrepMinutes >= 0 && data.wakePrepMinutes <= 180 &&
+        (!('isRestDay' in data) || data.isRestDay is bool) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEnvironmentCategory(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'slug',
+          'description',
+          'subcategories',
+          'color',
+          'icon',
+          'defaultSessionMinutes',
+          'defaultEnergyTier',
+          'sortOrder',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'slug',
+          'description',
+          'subcategories',
+          'color',
+          'icon',
+          'defaultSessionMinutes',
+          'defaultEnergyTier',
+          'defaultSchedulingPreferences',
+          'sortOrder',
+          'isDefaultSeed',
+          'archived',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 &&
+        data.description is string && data.description.size() <= 300 &&
+        data.subcategories is list && data.subcategories.size() <= 20 &&
+        (data.subcategories.size() == 0 || (data.subcategories[0] is string && data.subcategories[0].size() <= 80)) &&
+        data.color in ['indigo', 'sky', 'amber', 'emerald', 'violet', 'rose', 'teal', 'lime', 'slate'] &&
+        data.icon is string && data.icon.size() <= 40 &&
+        data.defaultSessionMinutes is number && data.defaultSessionMinutes >= 10 && data.defaultSessionMinutes <= 240 &&
+        data.defaultEnergyTier in ['deep_focus', 'moderate_focus', 'light', 'low_energy'] &&
+        (!('defaultSchedulingPreferences' in data) || isValidSchedulingPreferences(data.defaultSchedulingPreferences)) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        (!('isDefaultSeed' in data) || data.isDefaultSeed is bool) &&
+        (!('archived' in data) || data.archived is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomRecurrenceRule(rule) {
+      return rule is map &&
+        rule.keys().hasOnly(['kind', 'daysOfMonth', 'weekday', 'nth', 'expression']) &&
+        (!('kind' in rule) || rule.kind in ['monthly_dates', 'nth_weekday_of_month', 'rrule_like']) &&
+        (!('daysOfMonth' in rule) || (rule.daysOfMonth is list && rule.daysOfMonth.size() <= 31)) &&
+        (!('weekday' in rule) || (rule.weekday is number && rule.weekday >= 0 && rule.weekday <= 6)) &&
+        (!('nth' in rule) || (rule.nth is number && rule.nth >= -1 && rule.nth <= 5)) &&
+        (!('expression' in rule) || (rule.expression is string && rule.expression.size() <= 200));
+    }
+
+    function isValidRecurrenceConfig(rc) {
+      return rc is map &&
+        rc.keys().hasOnly([
+          'intervalDays',
+          'weekdays',
+          'sessionsPerWeek',
+          'specificDates',
+          'startDate',
+          'endDate',
+          'customRule',
+          'excludedDates'
+        ]) &&
+        (!('intervalDays' in rc) || (rc.intervalDays is number && rc.intervalDays >= 1 && rc.intervalDays <= 365)) &&
+        (!('weekdays' in rc) || (rc.weekdays is list && rc.weekdays.size() <= 7)) &&
+        (!('sessionsPerWeek' in rc) || (rc.sessionsPerWeek is number && rc.sessionsPerWeek >= 1 && rc.sessionsPerWeek <= 7)) &&
+        (!('specificDates' in rc) || (rc.specificDates is list && rc.specificDates.size() <= 62)) &&
+        (!('startDate' in rc) || (rc.startDate is string && rc.startDate.size() == 10 && rc.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (!('endDate' in rc) || (rc.endDate is string && rc.endDate.size() == 10 && rc.endDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (!('customRule' in rc) || isValidCustomRecurrenceRule(rc.customRule)) &&
+        (!('excludedDates' in rc) || (rc.excludedDates is list && rc.excludedDates.size() <= 62));
+    }
+
+    function isValidSubcategory(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'categoryId',
+          'name',
+          'slug',
+          'sortOrder',
+          'recurrenceType',
+          'recurrenceConfig',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'categoryId',
+          'name',
+          'slug',
+          'description',
+          'icon',
+          'color',
+          'sortOrder',
+          'recurrenceType',
+          'recurrenceConfig',
+          'startDate',
+          'endDate',
+          'schedulingPreferences',
+          'priority',
+          'status',
+          'customInstructions',
+          'isDefaultSeed',
+          'legacySeedKey',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 64 && isValidId(data.categoryId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+        (!('icon' in data) || (data.icon is string && data.icon.size() <= 40)) &&
+        (!('color' in data) || data.color in ['indigo', 'sky', 'amber', 'emerald', 'violet', 'rose', 'teal', 'lime', 'slate']) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        data.recurrenceType in [
+          'daily',
+          'alternate_days',
+          'odd_dates',
+          'even_dates',
+          'selected_weekdays',
+          'weekly_frequency',
+          'custom_interval',
+          'specific_dates',
+          'flexible',
+          'custom_rule'
+        ] &&
+        isValidRecurrenceConfig(data.recurrenceConfig) &&
+        (!('startDate' in data) || (data.startDate is string && data.startDate.size() == 10 && data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (!('endDate' in data) || (data.endDate is string && data.endDate.size() == 10 && data.endDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (!('schedulingPreferences' in data) || isValidSchedulingPreferences(data.schedulingPreferences)) &&
+        (!('priority' in data) || data.priority in ['critical', 'high', 'medium', 'low']) &&
+        data.status in ['active', 'inactive', 'archived'] &&
+        (!('customInstructions' in data) || (data.customInstructions is string && data.customInstructions.size() <= 400)) &&
+        (!('isDefaultSeed' in data) || data.isDefaultSeed is bool) &&
+        (!('legacySeedKey' in data) || (data.legacySeedKey is string && data.legacySeedKey.size() <= 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGoogleConfig(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'connected',
+          'selectedCalendarId',
+          'selectedTaskListId',
+          'timeZone',
+          'scopes',
+          'hasRefreshToken',
+          'updatedAtIso'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'connected',
+          'email',
+          'selectedCalendarId',
+          'selectedTaskListId',
+          'timeZone',
+          'scopes',
+          'hasRefreshToken',
+          'connectedAtIso',
+          'lastSyncedAtIso',
+          'lastRefreshAtIso',
+          'lastError',
+          'lastErrorCode',
+          'updatedAtIso'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.connected is bool &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+        data.selectedCalendarId is string && data.selectedCalendarId.size() <= 200 &&
+        data.selectedTaskListId is string && data.selectedTaskListId.size() <= 200 &&
+        data.timeZone is string && data.timeZone.size() <= 80 &&
+        data.scopes is list && data.scopes.size() <= 20 &&
+        (data.scopes.size() == 0 || (data.scopes[0] is string && data.scopes[0].size() <= 200)) &&
+        data.hasRefreshToken is bool &&
+        (!('connectedAtIso' in data) || (data.connectedAtIso is string && data.connectedAtIso.size() <= 64)) &&
+        (!('lastSyncedAtIso' in data) || (data.lastSyncedAtIso is string && data.lastSyncedAtIso.size() <= 64)) &&
+        (!('lastRefreshAtIso' in data) || (data.lastRefreshAtIso is string && data.lastRefreshAtIso.size() <= 64)) &&
+        (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 500)) &&
+        (!('lastErrorCode' in data) || data.lastErrorCode in ['reauthorization_required', 'temporarily_unavailable', 'error']) &&
+        data.updatedAtIso is string && data.updatedAtIso.size() <= 64;
+    }
+
+    function isValidEncryptedSecretMap(m) {
+      return m is map &&
+        m.keys().hasAll(['encryptedToken', 'iv', 'authTag', 'keyVersion']) &&
+        m.keys().hasOnly(['encryptedToken', 'iv', 'authTag', 'keyVersion']) &&
+        m.encryptedToken is string && m.encryptedToken.size() >= 1 && m.encryptedToken.size() <= 4096 &&
+        m.iv is string && m.iv.size() >= 1 && m.iv.size() <= 128 &&
+        m.authTag is string && m.authTag.size() >= 1 && m.authTag.size() <= 128 &&
+        m.keyVersion is string && m.keyVersion.size() >= 1 && m.keyVersion.size() <= 32;
+    }
+
+    function isValidGoogleSecret(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'encryptedAccessToken',
+          'expiresAtIso',
+          'scopes',
+          'tokenType',
+          'connectedAtIso',
+          'updatedAtIso'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'encryptedAccessToken',
+          'encryptedRefreshToken',
+          'expiresAtIso',
+          'scopes',
+          'tokenType',
+          'email',
+          'connectedAtIso',
+          'updatedAtIso'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        isValidEncryptedSecretMap(data.encryptedAccessToken) &&
+        (!('encryptedRefreshToken' in data) || isValidEncryptedSecretMap(data.encryptedRefreshToken)) &&
+        data.expiresAtIso is string && data.expiresAtIso.size() <= 64 &&
+        data.scopes is list && data.scopes.size() <= 20 &&
+        (data.scopes.size() == 0 || (data.scopes[0] is string && data.scopes[0].size() <= 200)) &&
+        data.tokenType is string && data.tokenType.size() <= 40 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+        data.connectedAtIso is string && data.connectedAtIso.size() <= 64 &&
+        data.updatedAtIso is string && data.updatedAtIso.size() <= 64;
+    }
+
+    function isValidPlaceAlarm(data, userId, alarmId) {
+      return data.keys().hasAll([
+          'alarmId',
+          'userId',
+          'title',
+          'locationName',
+          'latitude',
+          'longitude',
+          'radiusMeters',
+          'triggerType',
+          'repeatMode',
+          'selectedDays',
+          'active',
+          'taskCompletionBehavior',
+          'notificationCooldown',
+          'timezone',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'alarmId',
+          'userId',
+          'linkedTaskId',
+          'title',
+          'description',
+          'locationName',
+          'formattedAddress',
+          'placeId',
+          'latitude',
+          'longitude',
+          'radiusMeters',
+          'triggerType',
+          'repeatMode',
+          'selectedDays',
+          'active',
+          'taskCompletionBehavior',
+          'notificationCooldown',
+          'timezone',
+          'lastTriggeredAtIso',
+          'lastTriggeredLocation',
+          'lastPresenceState',
+          'snoozedUntilIso',
+          'snoozeKey',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.alarmId is string && data.alarmId == alarmId && isValidId(data.alarmId) &&
+        data.userId is string && data.userId == userId && isValidId(data.userId) &&
+        (!('linkedTaskId' in data) || (data.linkedTaskId is string && isValidId(data.linkedTaskId))) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
+        data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 120 &&
+        (!('formattedAddress' in data) || (data.formattedAddress is string && data.formattedAddress.size() <= 260)) &&
+        (!('placeId' in data) || (data.placeId is string && data.placeId.size() <= 200)) &&
+        data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+        data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+        data.radiusMeters is number && data.radiusMeters >= 50 && data.radiusMeters <= 50000 &&
+        data.triggerType in ['ENTER', 'EXIT', 'ENTER_AND_EXIT'] &&
+        data.repeatMode in ['ONCE', 'EVERY_ENTRY', 'SELECTED_DAYS'] &&
+        data.selectedDays is list && data.selectedDays.size() <= 7 &&
+        data.active is bool &&
+        data.taskCompletionBehavior in ['disable_alarm', 'keep_active', 'delete_alarm'] &&
+        data.notificationCooldown is number && data.notificationCooldown >= 30 && data.notificationCooldown <= 86400 &&
+        data.timezone is string && data.timezone.size() >= 2 && data.timezone.size() <= 80 &&
+        (!('lastTriggeredAtIso' in data) || (data.lastTriggeredAtIso is string && data.lastTriggeredAtIso.size() <= 64)) &&
+        (!('lastPresenceState' in data) || data.lastPresenceState in ['inside', 'outside', 'unknown']) &&
+        (!('snoozedUntilIso' in data) || (data.snoozedUntilIso is string && data.snoozedUntilIso.size() <= 64)) &&
+        (!('snoozeKey' in data) || (data.snoozeKey is string && data.snoozeKey.size() <= 160)) &&
+        (!('lastTriggeredLocation' in data) || (
+          data.lastTriggeredLocation is map &&
+          data.lastTriggeredLocation.keys().hasAll(['locationName', 'distanceMeters', 'eventType']) &&
+          data.lastTriggeredLocation.keys().hasOnly(['locationName', 'distanceMeters', 'eventType']) &&
+          data.lastTriggeredLocation.locationName is string && data.lastTriggeredLocation.locationName.size() <= 120 &&
+          data.lastTriggeredLocation.distanceMeters is number && data.lastTriggeredLocation.distanceMeters >= 0 &&
+          data.lastTriggeredLocation.eventType in ['ENTER', 'EXIT']
+        )) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlaceAlarmEvent(data, userId) {
+      return data.keys().hasAll([
+          'alarmId',
+          'userId',
+          'alarmTitle',
+          'locationName',
+          'transition',
+          'distanceMeters',
+          'accuracyMeters',
+          'occurredAtIso',
+          'deliveredPush',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'alarmId',
+          'userId',
+          'linkedTaskId',
+          'alarmTitle',
+          'locationName',
+          'transition',
+          'distanceMeters',
+          'accuracyMeters',
+          'occurredAtIso',
+          'deliveredPush',
+          'groupKey',
+          'actionTaken',
+          'createdAt'
+        ]) &&
+        data.alarmId is string && isValidId(data.alarmId) &&
+        data.userId is string && data.userId == userId && isValidId(data.userId) &&
+        (!('linkedTaskId' in data) || (data.linkedTaskId is string && isValidId(data.linkedTaskId))) &&
+        data.alarmTitle is string && data.alarmTitle.size() >= 1 && data.alarmTitle.size() <= 160 &&
+        data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 120 &&
+        data.transition in ['ENTER', 'EXIT'] &&
+        data.distanceMeters is number && data.distanceMeters >= 0 && data.distanceMeters <= 25000000 &&
+        data.accuracyMeters is number && data.accuracyMeters >= 0 && data.accuracyMeters <= 100000 &&
+        data.occurredAtIso is string && data.occurredAtIso.size() >= 1 && data.occurredAtIso.size() <= 64 &&
+        data.deliveredPush is bool &&
+        (!('groupKey' in data) || (data.groupKey is string && data.groupKey.size() <= 128)) &&
+        (!('actionTaken' in data) || data.actionTaken in ['start', 'complete', 'snooze', 'dismiss']) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTaskExecutionLog(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'taskId',
+          'taskTitle',
+          'targetId',
+          'category',
+          'dayDate',
+          'plannedDurationMinutes',
+          'actualDurationMinutes',
+          'plannedUnits',
+          'completedUnits',
+          'unitLabel',
+          'outcome',
+          'scheduleRevision',
+          'eventId',
+          'createdAtIso',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'taskId',
+          'taskTitle',
+          'targetId',
+          'targetTitle',
+          'category',
+          'environmentCategoryId',
+          'subcategoryId',
+          'subcategoryName',
+          'recurrenceType',
+          'preferredTimeWindow',
+          'actualExecutionWindow',
+          'dayDate',
+          'plannedDurationMinutes',
+          'actualDurationMinutes',
+          'pausedDurationMinutes',
+          'plannedUnits',
+          'completedUnits',
+          'unitLabel',
+          'outcome',
+          'startedAtIso',
+          'completedAtIso',
+          'energyLevelSnapshot',
+          'scheduleRevision',
+          'eventId',
+          'note',
+          'createdAtIso',
+          'createdAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 128 &&
+        data.taskTitle is string && data.taskTitle.size() >= 1 && data.taskTitle.size() <= 200 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        (!('targetTitle' in data) || (data.targetTitle is string && data.targetTitle.size() <= 160)) &&
+        data.category in ['reading', 'skills', 'business', 'civic', 'personal', 'health'] &&
+        (!('environmentCategoryId' in data) || (data.environmentCategoryId is string && data.environmentCategoryId.size() <= 64)) &&
+        (!('subcategoryId' in data) || (data.subcategoryId is string && data.subcategoryId.size() <= 64)) &&
+        (!('subcategoryName' in data) || (data.subcategoryName is string && data.subcategoryName.size() <= 80)) &&
+        (!('recurrenceType' in data) || (data.recurrenceType is string && data.recurrenceType.size() <= 40)) &&
+        (!('preferredTimeWindow' in data) || (data.preferredTimeWindow is string && data.preferredTimeWindow.size() <= 80)) &&
+        (!('actualExecutionWindow' in data) || (data.actualExecutionWindow is string && data.actualExecutionWindow.size() <= 80)) &&
+        data.dayDate is string && data.dayDate.size() == 10 && data.dayDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.plannedDurationMinutes is number && data.plannedDurationMinutes >= 0 && data.plannedDurationMinutes <= 1440 &&
+        data.actualDurationMinutes is number && data.actualDurationMinutes >= 0 && data.actualDurationMinutes <= 2880 &&
+        (!('pausedDurationMinutes' in data) || (data.pausedDurationMinutes is number && data.pausedDurationMinutes >= 0 && data.pausedDurationMinutes <= 2880)) &&
+        data.plannedUnits is number && data.plannedUnits >= 0 && data.plannedUnits <= 100000 &&
+        data.completedUnits is number && data.completedUnits >= 0 && data.completedUnits <= 100000 &&
+        data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 40 &&
+        data.outcome in ['started', 'paused', 'resumed', 'completed', 'partial', 'missed', 'rescheduled', 'split', 'cancelled', 'uncompleted'] &&
+        (!('startedAtIso' in data) || (data.startedAtIso is string && data.startedAtIso.size() <= 64)) &&
+        (!('completedAtIso' in data) || (data.completedAtIso is string && data.completedAtIso.size() <= 64)) &&
+        (!('energyLevelSnapshot' in data) || data.energyLevelSnapshot in ['low', 'balanced', 'high']) &&
+        data.scheduleRevision is number && data.scheduleRevision >= 1 && data.scheduleRevision <= 100000 &&
+        data.eventId is string && data.eventId.size() >= 1 && data.eventId.size() <= 160 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 400)) &&
+        data.createdAtIso is string && data.createdAtIso.size() >= 1 && data.createdAtIso.size() <= 64 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDailyReview(data, userId, reviewId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'reviewDate',
+          'completionScore',
+          'energyEnd',
+          'focusRating',
+          'wins',
+          'blockers',
+          'notes',
+          'plannedMinutes',
+          'completedMinutes',
+          'plannedTasksCount',
+          'completedTasksCount',
+          'createdAtIso',
+          'updatedAtIso',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'reviewDate',
+          'completionScore',
+          'energyEnd',
+          'focusRating',
+          'wins',
+          'blockers',
+          'notes',
+          'plannedMinutes',
+          'completedMinutes',
+          'plannedTasksCount',
+          'completedTasksCount',
+          'createdAtIso',
+          'updatedAtIso',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.reviewDate is string && data.reviewDate == reviewId && data.reviewDate.size() == 10 && data.reviewDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.completionScore is number && data.completionScore >= 0 && data.completionScore <= 100 &&
+        data.energyEnd in ['low', 'balanced', 'high'] &&
+        data.focusRating is number && data.focusRating >= 1 && data.focusRating <= 5 &&
+        data.wins is string && data.wins.size() <= 800 &&
+        data.blockers is string && data.blockers.size() <= 800 &&
+        data.notes is string && data.notes.size() <= 1200 &&
+        data.plannedMinutes is number && data.plannedMinutes >= 0 && data.plannedMinutes <= 10000 &&
+        data.completedMinutes is number && data.completedMinutes >= 0 && data.completedMinutes <= 10000 &&
+        data.plannedTasksCount is number && data.plannedTasksCount >= 0 && data.plannedTasksCount <= 200 &&
+        data.completedTasksCount is number && data.completedTasksCount >= 0 && data.completedTasksCount <= 200 &&
+        data.createdAtIso is string && data.createdAtIso.size() <= 64 &&
+        data.updatedAtIso is string && data.updatedAtIso.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPerformanceProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'sampleSize',
+          'completedSampleSize',
+          'outlierExcludedCount',
+          'confidenceStage',
+          'overallDurationMultiplier',
+          'preferredSessionMinutes',
+          'breakCadenceMinutes',
+          'categoryMetrics',
+          'windowMetrics',
+          'disabledCategories',
+          'explanations',
+          'lastComputedAtIso',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'sampleSize',
+          'completedSampleSize',
+          'outlierExcludedCount',
+          'confidenceStage',
+          'overallDurationMultiplier',
+          'preferredSessionMinutes',
+          'breakCadenceMinutes',
+          'bestTimeWindow',
+          'categoryMetrics',
+          'windowMetrics',
+          'disabledCategories',
+          'explanations',
+          'lastComputedAtIso',
+          'resetAtIso',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.sampleSize is number && data.sampleSize >= 0 && data.sampleSize <= 100000 &&
+        data.completedSampleSize is number && data.completedSampleSize >= 0 && data.completedSampleSize <= 100000 &&
+        data.outlierExcludedCount is number && data.outlierExcludedCount >= 0 && data.outlierExcludedCount <= 100000 &&
+        data.confidenceStage in ['initial', 'learning', 'developing', 'established'] &&
+        data.overallDurationMultiplier is number && data.overallDurationMultiplier >= 0.5 && data.overallDurationMultiplier <= 2.0 &&
+        data.preferredSessionMinutes is number && data.preferredSessionMinutes >= 10 && data.preferredSessionMinutes <= 240 &&
+        data.breakCadenceMinutes is number && data.breakCadenceMinutes >= 0 && data.breakCadenceMinutes <= 60 &&
+        (!('bestTimeWindow' in data) || data.bestTimeWindow in ['morning', 'afternoon', 'evening']) &&
+        data.categoryMetrics is map &&
+        data.windowMetrics is list && data.windowMetrics.size() <= 6 &&
+        data.disabledCategories is list && data.disabledCategories.size() <= 6 &&
+        data.explanations is list && data.explanations.size() <= 20 &&
+        data.lastComputedAtIso is string && data.lastComputedAtIso.size() <= 64 &&
+        (!('resetAtIso' in data) || (data.resetAtIso is string && data.resetAtIso.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPerformanceSnapshot(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'periodKey',
+          'periodType',
+          'sampleSize',
+          'completionRate',
+          'overallDurationRatio',
+          'confidenceStage',
+          'summaryNote',
+          'createdAtIso',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'periodKey',
+          'periodType',
+          'sampleSize',
+          'completionRate',
+          'overallDurationRatio',
+          'confidenceStage',
+          'summaryNote',
+          'createdAtIso',
+          'createdAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.periodKey is string && data.periodKey.size() >= 4 && data.periodKey.size() <= 32 &&
+        data.periodType in ['weekly', 'monthly'] &&
+        data.sampleSize is number && data.sampleSize >= 0 && data.sampleSize <= 100000 &&
+        data.completionRate is number && data.completionRate >= 0 && data.completionRate <= 1 &&
+        data.overallDurationRatio is number && data.overallDurationRatio >= 0 && data.overallDurationRatio <= 5 &&
+        data.confidenceStage in ['initial', 'learning', 'developing', 'established'] &&
+        data.summaryNote is string && data.summaryNote.size() <= 400 &&
+        data.createdAtIso is string && data.createdAtIso.size() <= 64 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSchedulingFeedback(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'feedbackType',
+          'reason',
+          'createdAtIso',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'feedbackType',
+          'category',
+          'targetMultiplier',
+          'preferredWindow',
+          'reason',
+          'createdAtIso',
+          'createdAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.feedbackType in ['duration_override', 'window_preference', 'category_toggle', 'reset'] &&
+        (!('category' in data) || data.category in ['reading', 'skills', 'business', 'civic', 'personal', 'health']) &&
+        (!('targetMultiplier' in data) || (data.targetMultiplier is number && data.targetMultiplier >= 0.75 && data.targetMultiplier <= 1.35)) &&
+        (!('preferredWindow' in data) || data.preferredWindow in ['morning', 'afternoon', 'evening']) &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240 &&
+        data.createdAtIso is string && data.createdAtIso.size() <= 64 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAIProviderSettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'planningMode',
+          'selectedProvider',
+          'primaryModel',
+          'fallbackModels',
+          'connectionStatus',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'distributionMode',
+          'planningMode',
+          'selectedProvider',
+          'primaryModel',
+          'fallbackModels',
+          'connectionStatus',
+          'lastTestedAtIso',
+          'lastTestMessage',
+          'lastSuccessfulDistributionMode',
+          'lastDistributionStatus',
+          'lastDistributionAtIso',
+          'lastDistributionMessage',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        (!('distributionMode' in data) || data.distributionMode in ['manual', 'ai']) &&
+        data.planningMode in ['gemini', 'chatgpt', 'manual'] &&
+        data.selectedProvider in ['gemini', 'openai'] &&
+        data.primaryModel is string && data.primaryModel.size() >= 1 && data.primaryModel.size() <= 80 &&
+        data.fallbackModels is list && data.fallbackModels.size() <= 5 &&
+        (data.fallbackModels.size() == 0 || (data.fallbackModels[0] is string && data.fallbackModels[0].size() >= 1 && data.fallbackModels[0].size() <= 80)) &&
+        data.connectionStatus in ['untested', 'connected', 'unavailable', 'error'] &&
+        (!('lastTestedAtIso' in data) || (data.lastTestedAtIso is string && data.lastTestedAtIso.size() <= 64)) &&
+        (!('lastTestMessage' in data) || (data.lastTestMessage is string && data.lastTestMessage.size() <= 300)) &&
+        (!('lastSuccessfulDistributionMode' in data) || data.lastSuccessfulDistributionMode in ['manual', 'ai']) &&
+        (!('lastDistributionStatus' in data) || data.lastDistributionStatus in ['idle', 'succeeded', 'failed']) &&
+        (!('lastDistributionAtIso' in data) || (data.lastDistributionAtIso is string && data.lastDistributionAtIso.size() <= 64)) &&
+        (!('lastDistributionMessage' in data) || (data.lastDistributionMessage is string && data.lastDistributionMessage.size() <= 300)) &&
+        data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'dailyCapacityMinutes',
+          'weekendCapacityMinutes',
+          'availabilityMode',
+          'activeMonth',
+          'whatsappNumber',
+          'knockStyle',
+          'autoAlarmEnabled',
+          'preferredLanguage',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /targets/{targetId} {
+        allow get: if isOwner(userId) && isValidId(targetId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(targetId) &&
+          isValidMonthlyTarget(incoming(), userId) &&
+          incoming().paused is bool &&
+          incoming().notes is string && incoming().notes.size() <= 1000 &&
+          (!('environmentCategoryId' in incoming()) || (incoming().environmentCategoryId is string && incoming().environmentCategoryId.size() >= 1 && isValidId(incoming().environmentCategoryId))) &&
+          (!('subcategoryId' in incoming()) || (incoming().subcategoryId is string && incoming().subcategoryId.size() >= 1 && isValidId(incoming().subcategoryId))) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(targetId) &&
+          isValidMonthlyTarget(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (!('environmentCategoryId' in incoming().diff(existing()).affectedKeys()) || !('environmentCategoryId' in incoming()) || (incoming().environmentCategoryId is string && incoming().environmentCategoryId.size() >= 1 && isValidId(incoming().environmentCategoryId))) &&
+          (!('subcategoryId' in incoming().diff(existing()).affectedKeys()) || !('subcategoryId' in incoming()) || (incoming().subcategoryId is string && incoming().subcategoryId.size() >= 1 && isValidId(incoming().subcategoryId))) &&
+          (
+            // Action: Log progress units or completion gates
+            incoming().diff(existing()).affectedKeys().hasOnly(['completedUnits', 'practiceCompleted', 'assignmentCompleted', 'updatedAt']) ||
+            // Action: Edit target details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'description',
+              'category',
+              'environmentCategoryId',
+              'subcategoryId',
+              'subcategory',
+              'unitLabel',
+              'totalUnits',
+              'completedUnits',
+              'priority',
+              'startDate',
+              'dueDate',
+              'energyRequirement',
+              'difficultyLevel',
+              'requiresPractice',
+              'practiceCompleted',
+              'requiresRepeatedAttempts',
+              'requiresRevision',
+              'hasAssignment',
+              'assignmentCompleted',
+              'assignmentDeadline',
+              'learningStrategy',
+              'selectedDays',
+              'additionalContext',
+              'schedulingPreferences',
+              'paused',
+              'notes',
+              'updatedAt'
+            ])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(targetId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /tasks/{taskId} {
+        allow get: if isOwner(userId) && isValidId(taskId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(taskId) &&
+          isValidDailyTask(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          (
+            incoming().targetId == 'general' ||
+            exists(/databases/$(database)/documents/users/$(userId)/targets/$(incoming().targetId))
+          ) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(taskId) &&
+          isValidDailyTask(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Complete or update daily task progress
+            incoming().diff(existing()).affectedKeys().hasOnly(['isDone', 'completedUnits', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['isDone', 'completedUnits', 'status', 'updatedAt']) ||
+            // Action: Start active execution session
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'actualStartTime', 'updatedAt']) ||
+            // Action: Update alarm schedule
+            incoming().diff(existing()).affectedKeys().hasOnly(['scheduledTime', 'alarmEnabled', 'updatedAt']) ||
+            // Action: Manual priority sequence sorting in Today Focus
+            incoming().diff(existing()).affectedKeys().hasOnly(['priorityOrder', 'updatedAt']) ||
+            // Action: Quick day/timeBlock/environment move
+            incoming().diff(existing()).affectedKeys().hasOnly(['dayDate', 'monthKey', 'timeBlock', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['environmentCategoryId', 'subcategory', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['environmentCategoryId', 'subcategoryId', 'subcategory', 'updatedAt']) ||
+            // Action: Reschedule time slot with revision bump
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'dayDate',
+              'monthKey',
+              'scheduledTime',
+              'timeBlock',
+              'estimatedMinutes',
+              'scheduleRevision',
+              'updatedAt'
+            ]) ||
+            // Action: Send to backlog or pull from backlog
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'isDone', 'dayDate', 'monthKey', 'scheduledTime', 'timeBlock', 'priorityOrder', 'scheduleRevision', 'updatedAt']) ||
+            // Action: Update modules / partial progress
+            incoming().diff(existing()).affectedKeys().hasOnly(['modules', 'completedUnits', 'plannedUnits', 'estimatedMinutes', 'isDone', 'status', 'updatedAt']) ||
+            // Action: Reschedule or full edit task
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'dayDate',
+              'monthKey',
+              'targetId',
+              'category',
+              'title',
+              'description',
+              'notes',
+              'measurementUnit',
+              'unitLabel',
+              'recurrence',
+              'modules',
+              'isCustom',
+              'environmentCategoryId',
+              'subcategoryId',
+              'subcategory',
+              'plannedUnits',
+              'completedUnits',
+              'estimatedMinutes',
+              'timeBlock',
+              'scheduledTime',
+              'alarmEnabled',
+              'priorityOrder',
+              'isDone',
+              'status',
+              'actualStartTime',
+              'scheduleRevision',
+              'dependsOnTaskIds',
+              'locked',
+              'priority',
+              'dueDate',
+              'energyRequirement',
+              'cognitiveIntensity',
+              'preferredTimeOfDay',
+              'flexibility',
+              'schedulingPreferences',
+              'scheduleExplanation',
+              'splittable',
+              'splitGroupId',
+              'partIndex',
+              'partTotal',
+              'parentTaskId',
+              'aiRationale',
+              'updatedAt'
+            ])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(taskId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /situationLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(logId) &&
+          isValidSituationLog(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(logId) &&
+          isValidSituationLog(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['journalNote', 'energyLevel', 'tags', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(logId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /integrations/{integrationId} {
+        allow get: if isOwner(userId) && isValidId(integrationId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if false;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(integrationId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          (
+            (
+              integrationId == 'notion' &&
+              isValidNotionConfig(incoming(), userId) &&
+              incoming().createdAt == request.time &&
+              incoming().updatedAt == request.time
+            ) ||
+            (
+              integrationId == 'google' &&
+              isValidGoogleConfig(incoming(), userId)
+            )
+          );
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(integrationId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          (
+            (
+              integrationId == 'notion' &&
+              isValidNotionConfig(incoming(), userId) &&
+              incoming().createdAt == existing().createdAt &&
+              incoming().updatedAt == request.time &&
+              (
+                // Action: Update connection / workspace provisioning settings
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'connected',
+                  'workspaceName',
+                  'workspaceIcon',
+                  'botId',
+                  'parentPageId',
+                  'parentPageTitle',
+                  'parentPageUrl',
+                  'databases',
+                  'businessPages',
+                  'syncGoals',
+                  'syncTasks',
+                  'syncPlanningHistory',
+                  'lastSuccessfulSyncAt',
+                  'lastSyncStatus',
+                  'lastSyncError',
+                  'updatedAt'
+                ]) ||
+                // Action: Update sync toggles only
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'syncGoals',
+                  'syncTasks',
+                  'syncPlanningHistory',
+                  'parentPageId',
+                  'parentPageTitle',
+                  'parentPageUrl',
+                  'lastSuccessfulSyncAt',
+                  'updatedAt'
+                ]) ||
+                // Action: Record sync execution outcome
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'lastSuccessfulSyncAt',
+                  'lastSyncStatus',
+                  'lastSyncError',
+                  'updatedAt'
+                ])
+              )
+            ) ||
+            (
+              integrationId == 'google' &&
+              isValidGoogleConfig(incoming(), userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'connected',
+                'email',
+                'selectedCalendarId',
+                'selectedTaskListId',
+                'timeZone',
+                'scopes',
+                'hasRefreshToken',
+                'connectedAtIso',
+                'lastSyncedAtIso',
+                'lastRefreshAtIso',
+                'lastError',
+                'lastErrorCode',
+                'updatedAtIso'
+              ])
+            )
+          );
+        allow delete: if false;
+      }
+
+      match /notionSecrets/{secretId} {
+        allow get: if isOwner(userId) && isValidId(secretId) && secretId == 'default' &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if false;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(secretId) &&
+          secretId == 'default' &&
+          isValidNotionSecret(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(secretId) &&
+          secretId == 'default' &&
+          isValidNotionSecret(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'encryptedToken',
+            'iv',
+            'authTag',
+            'keyVersion',
+            'tokenHint',
+            'rotatedAt',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(secretId) && secretId == 'default' &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /googleSecrets/{secretId} {
+        allow get: if isOwner(userId) && isValidId(secretId) && secretId == 'default' &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if false;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(secretId) &&
+          secretId == 'default' &&
+          isValidGoogleSecret(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(secretId) &&
+          secretId == 'default' &&
+          isValidGoogleSecret(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'encryptedAccessToken',
+            'encryptedRefreshToken',
+            'expiresAtIso',
+            'scopes',
+            'tokenType',
+            'email',
+            'connectedAtIso',
+            'updatedAtIso'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(secretId) && secretId == 'default' &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /notionOutbox/{eventId} {
+        allow get: if isOwner(userId) && isValidId(eventId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(eventId) &&
+          isValidNotionOutboxEvent(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(eventId) &&
+          isValidNotionOutboxEvent(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'synced' &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'attempts',
+            'nextRetryAt',
+            'lastError',
+            'notionPageId',
+            'syncedAt',
+            'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /notionMappings/{mappingId} {
+        allow get: if isOwner(userId) && isValidId(mappingId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(mappingId) &&
+          isValidNotionMapping(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(mappingId) &&
+          isValidNotionMapping(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'notionPageId',
+            'notionUrl',
+            'lastSyncedVersion',
+            'lastSyncedAt',
+            'syncStatus',
+            'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /notionSyncHistory/{runId} {
+        allow get: if isOwner(userId) && isValidId(runId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(runId) &&
+          isValidNotionSyncHistory(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /classRoutines/{routineId} {
+        allow get: if isOwner(userId) && isValidId(routineId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(routineId) &&
+          isValidClassRoutine(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(routineId) &&
+          isValidClassRoutine(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Split routine for future edit (cap old end date)
+            incoming().diff(existing()).affectedKeys().hasOnly(['semesterEndDate', 'updatedAt']) ||
+            // Action: Toggle routine enabled state
+            incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt']) ||
+            // Action: Edit recurring class routine details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'courseName',
+              'courseCode',
+              'dayOfWeek',
+              'startTime',
+              'endTime',
+              'location',
+              'teacherName',
+              'semesterStartDate',
+              'semesterEndDate',
+              'prepBufferMinutes',
+              'travelBufferMinutes',
+              'enabled',
+              'notes',
+              'updatedAt'
+            ])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(routineId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /classScheduleExceptions/{exceptionId} {
+        allow get: if isOwner(userId) && isValidId(exceptionId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(exceptionId) &&
+          isValidClassScheduleException(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          (
+            !('routineId' in incoming()) ||
+            incoming().routineId == '' ||
+            exists(/databases/$(database)/documents/users/$(userId)/classRoutines/$(incoming().routineId))
+          ) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(exceptionId) &&
+          isValidClassScheduleException(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'routineId',
+            'date',
+            'action',
+            'rescheduledToDate',
+            'overrideCourseName',
+            'overrideCourseCode',
+            'overrideStartTime',
+            'overrideEndTime',
+            'overrideLocation',
+            'overrideTeacherName',
+            'overridePrepBufferMinutes',
+            'overrideTravelBufferMinutes',
+            'reason',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(exceptionId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /pushSubscriptions/{subscriptionId} {
+        allow get: if isOwner(userId) && isValidId(subscriptionId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(subscriptionId) &&
+          isValidPushSubscription(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(subscriptionId) &&
+          isValidPushSubscription(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Deactivate expired or muted push subscription
+            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) ||
+            // Action: Refresh subscription endpoint/keys/label
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'endpoint',
+              'keys',
+              'deviceLabel',
+              'userAgent',
+              'active',
+              'updatedAt'
+            ])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(subscriptionId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /notificationPreferences/{prefId} {
+        allow get: if isOwner(userId) && isValidId(prefId) && prefId == 'default' &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if false;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(prefId) &&
+          prefId == 'default' &&
+          isValidNotificationPreferences(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(prefId) &&
+          prefId == 'default' &&
+          isValidNotificationPreferences(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'enabled',
+            'timezone',
+            'leadMinutes',
+            'quietHoursEnabled',
+            'quietHoursStart',
+            'quietHoursEnd',
+            'weekendNotificationsEnabled',
+            'retryEnabled',
+            'retryIntervalSeconds',
+            'maxRetryAttempts',
+            'enabledTypes',
+            'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /notificationQueue/{notificationId} {
+        allow get: if isOwner(userId) && isValidId(notificationId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(notificationId) &&
+          isValidNotificationQueueItem(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(notificationId) &&
+          isValidNotificationQueueItem(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Record user interaction or dismissal on an alert
+            (
+              existing().status in ['scheduled', 'sending', 'sent', 'snoozed'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'actionTaken',
+                'permanentlyDismissed',
+                'dismissalCount',
+                'suppressedReason',
+                'status',
+                'updatedAt'
+              ])
+            ) ||
+            // Action: Update pending/snoozed notification schedule or delivery state
+            (
+              existing().status in ['scheduled', 'sending', 'snoozed'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'taskTitle',
+                'type',
+                'scheduleRevision',
+                'dayDate',
+                'scheduledTime',
+                'triggerAtIso',
+                'title',
+                'body',
+                'status',
+                'attempts',
+                'retryAttempt',
+                'dismissalCount',
+                'permanentlyDismissed',
+                'rootNotificationId',
+                'suppressedReason',
+                'lastError',
+                'sentAtIso',
+                'actionTaken',
+                'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(notificationId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /taskSessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(sessionId) &&
+          isValidTaskSession(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(sessionId) &&
+          isValidTaskSession(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status == 'active' &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'endedAtIso',
+            'actualMinutes',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(sessionId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /scheduleRevisions/{revisionId} {
+        allow get: if isOwner(userId) && isValidId(revisionId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(revisionId) &&
+          isValidScheduleRevision(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(revisionId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /sleepSchedules/{dayId} {
+        allow get: if isOwner(userId) && isValidId(dayId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(dayId) &&
+          isValidSleepScheduleDay(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(dayId) &&
+          isValidSleepScheduleDay(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'dayOfWeek',
+            'sleepStartHHMM',
+            'wakeUpHHMM',
+            'targetSleepMinutes',
+            'windDownMinutes',
+            'wakePrepMinutes',
+            'enabled',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(dayId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /sleepOverrides/{overrideId} {
+        allow get: if isOwner(userId) && isValidId(overrideId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(overrideId) &&
+          isValidSleepOverride(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(overrideId) &&
+          isValidSleepOverride(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'date',
+            'sleepStartHHMM',
+            'wakeUpHHMM',
+            'windDownMinutes',
+            'wakePrepMinutes',
+            'isRestDay',
+            'note',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(overrideId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /environmentCategories/{catId} {
+        allow get: if isOwner(userId) && isValidId(catId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(catId) &&
+          isValidEnvironmentCategory(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(catId) &&
+          isValidEnvironmentCategory(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'slug',
+            'description',
+            'subcategories',
+            'color',
+            'icon',
+            'defaultSessionMinutes',
+            'defaultEnergyTier',
+            'defaultSchedulingPreferences',
+            'sortOrder',
+            'isDefaultSeed',
+            'archived',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(catId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /subcategories/{subcategoryId} {
+        allow get: if isOwner(userId) && isValidId(subcategoryId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(subcategoryId) &&
+          isValidSubcategory(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(subcategoryId) &&
+          isValidSubcategory(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'categoryId',
+            'name',
+            'slug',
+            'description',
+            'icon',
+            'color',
+            'sortOrder',
+            'recurrenceType',
+            'recurrenceConfig',
+            'startDate',
+            'endDate',
+            'schedulingPreferences',
+            'priority',
+            'status',
+            'customInstructions',
+            'isDefaultSeed',
+            'legacySeedKey',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(subcategoryId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /planningJobs/{jobId} {
+        allow get: if isOwner(userId) && isValidId(jobId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if false;
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /placeAlarms/{alarmId} {
+        allow get: if isOwner(userId) && isValidId(alarmId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(alarmId) &&
+          isValidPlaceAlarm(incoming(), userId, alarmId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(alarmId) &&
+          isValidPlaceAlarm(incoming(), userId, alarmId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().userId == existing().userId &&
+          incoming().alarmId == existing().alarmId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Pause or resume Place Alarm
+            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) ||
+            // Action: Snooze Place Alarm without altering geofence coordinates
+            incoming().diff(existing()).affectedKeys().hasOnly(['snoozedUntilIso', 'snoozeKey', 'updatedAt']) ||
+            // Action: Record geofence presence / trigger state update
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'active',
+              'lastTriggeredAtIso',
+              'lastTriggeredLocation',
+              'lastPresenceState',
+              'snoozedUntilIso',
+              'snoozeKey',
+              'updatedAt'
+            ]) ||
+            // Action: Edit Place Alarm configuration or linked task
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'linkedTaskId',
+              'title',
+              'description',
+              'locationName',
+              'formattedAddress',
+              'placeId',
+              'latitude',
+              'longitude',
+              'radiusMeters',
+              'triggerType',
+              'repeatMode',
+              'selectedDays',
+              'active',
+              'taskCompletionBehavior',
+              'notificationCooldown',
+              'timezone',
+              'updatedAt'
+            ])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(alarmId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /placeAlarmEvents/{eventId} {
+        allow get: if isOwner(userId) && isValidId(eventId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(eventId) &&
+          isValidPlaceAlarmEvent(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(eventId) &&
+          isValidPlaceAlarmEvent(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().userId == existing().userId &&
+          incoming().alarmId == existing().alarmId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['actionTaken', 'deliveredPush']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(eventId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /taskExecutionLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(logId) &&
+          isValidTaskExecutionLog(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(logId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /dailyReviews/{reviewId} {
+        allow get: if isOwner(userId) && isValidId(reviewId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(reviewId) &&
+          isValidDailyReview(incoming(), userId, reviewId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(reviewId) &&
+          isValidDailyReview(incoming(), userId, reviewId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().reviewDate == existing().reviewDate &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'completionScore',
+            'energyEnd',
+            'focusRating',
+            'wins',
+            'blockers',
+            'notes',
+            'plannedMinutes',
+            'completedMinutes',
+            'plannedTasksCount',
+            'completedTasksCount',
+            'updatedAtIso',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(reviewId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /performanceProfiles/{profileId} {
+        allow get: if isOwner(userId) && isValidId(profileId) && profileId == 'default' &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(profileId) &&
+          profileId == 'default' &&
+          isValidPerformanceProfile(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(profileId) &&
+          profileId == 'default' &&
+          isValidPerformanceProfile(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'sampleSize',
+            'completedSampleSize',
+            'outlierExcludedCount',
+            'confidenceStage',
+            'overallDurationMultiplier',
+            'preferredSessionMinutes',
+            'breakCadenceMinutes',
+            'bestTimeWindow',
+            'categoryMetrics',
+            'windowMetrics',
+            'disabledCategories',
+            'explanations',
+            'lastComputedAtIso',
+            'resetAtIso',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(profileId) && profileId == 'default' &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /performanceSnapshots/{snapshotId} {
+        allow get: if isOwner(userId) && isValidId(snapshotId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(snapshotId) &&
+          isValidPerformanceSnapshot(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(snapshotId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /schedulingFeedback/{feedbackId} {
+        allow get: if isOwner(userId) && isValidId(feedbackId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(feedbackId) &&
+          isValidSchedulingFeedback(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(feedbackId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /aiSettings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(settingId) && settingId == 'default' &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(settingId) &&
+          settingId == 'default' &&
+          isValidAIProviderSettings(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(settingId) &&
+          settingId == 'default' &&
+          isValidAIProviderSettings(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'distributionMode',
+            'planningMode',
+            'selectedProvider',
+            'primaryModel',
+            'fallbackModels',
+            'connectionStatus',
+            'lastTestedAtIso',
+            'lastTestMessage',
+            'lastSuccessfulDistributionMode',
+            'lastDistributionStatus',
+            'lastDistributionAtIso',
+            'lastDistributionMessage',
+            'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(settingId) && settingId == 'default' &&
+          exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+  }
+}

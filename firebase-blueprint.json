@@ -1,0 +1,2130 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User workspace preferences and daily capacity settings.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name shown in workspace."
+        },
+        "dailyCapacityMinutes": {
+          "type": "number",
+          "description": "Default weekday focus budget in minutes."
+        },
+        "weekendCapacityMinutes": {
+          "type": "number",
+          "description": "Default weekend focus budget in minutes."
+        },
+        "availabilityMode": {
+          "type": "string",
+          "enum": ["focus_budget", "raw_window"],
+          "description": "Whether configured minutes represent daily focus budget or raw window."
+        },
+        "activeMonth": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "description": "Active month key in YYYY-MM format."
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^(\\+[0-9]{7,18})?$",
+          "description": "Optional WhatsApp E.164 phone number for agent knocks."
+        },
+        "knockStyle": {
+          "type": "string",
+          "enum": ["banglish", "english", "coach"],
+          "description": "Preferred tone for AI reminder messages."
+        },
+        "autoAlarmEnabled": {
+          "type": "boolean",
+          "description": "Whether scheduled task alarms are active."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["bn", "en"],
+          "description": "Preferred application UI language (Bangla or English)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "dailyCapacityMinutes",
+        "weekendCapacityMinutes",
+        "activeMonth",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MonthlyTarget": {
+      "title": "MonthlyTarget",
+      "description": "A monthly goal with measurable units and progress tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": ["reading", "skills", "business", "civic", "personal", "health"]
+        },
+        "environmentCategoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subcategoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subcategory": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "unitLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "totalUnits": {
+          "type": "number"
+        },
+        "completedUnits": {
+          "type": "number"
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low"]
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "energyRequirement": {
+          "type": "string",
+          "enum": ["deep_focus", "moderate_focus", "light", "low_energy"]
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "description": { "type": "string", "maxLength": 600 },
+        "startDate": { "type": "string", "maxLength": 10 },
+        "difficultyLevel": { "type": "string", "enum": ["easy", "moderate", "challenging", "intensive"] },
+        "requiresPractice": { "type": "boolean" },
+        "practiceCompleted": { "type": "boolean" },
+        "requiresRepeatedAttempts": { "type": "boolean" },
+        "requiresRevision": { "type": "boolean" },
+        "hasAssignment": { "type": "boolean" },
+        "assignmentCompleted": { "type": "boolean" },
+        "assignmentDeadline": { "type": "string", "maxLength": 10 },
+        "learningStrategy": { "type": "string", "maxLength": 400 },
+        "selectedDays": { "type": "array" },
+        "additionalContext": { "type": "string", "maxLength": 600 },
+        "schedulingPreferences": {
+          "type": "object",
+          "description": "Structured scheduling frequency, urgency, time windows, flexibility, session bounds, and target ordering rules."
+        },
+        "carriedOverFromMonth": { "type": "string", "maxLength": 7 },
+        "carriedOverTargetId": { "type": "string", "maxLength": 128 },
+        "remainingUnitsAtRollover": { "type": "number" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "monthKey",
+        "title",
+        "category",
+        "unitLabel",
+        "totalUnits",
+        "completedUnits",
+        "priority",
+        "paused",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyTask": {
+      "title": "DailyTask",
+      "description": "A concrete daily or weekly action item linked to a monthly target.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "dayDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "enum": ["reading", "skills", "business", "civic", "personal", "health"]
+        },
+        "environmentCategoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subcategoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subcategory": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "plannedUnits": {
+          "type": "number"
+        },
+        "completedUnits": {
+          "type": "number"
+        },
+        "unitLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "estimatedMinutes": {
+          "type": "number"
+        },
+        "timeBlock": {
+          "type": "string",
+          "enum": ["morning", "afternoon", "evening", "anytime"]
+        },
+        "scheduledTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$",
+          "description": "Scheduled alarm time in HH:MM 24-hour format."
+        },
+        "alarmEnabled": {
+          "type": "boolean",
+          "description": "Whether automated alarm/WhatsApp knock is enabled for this task."
+        },
+        "priorityOrder": {
+          "type": "number",
+          "description": "Optional manual priority sequence index within Today Focus (0..10000)."
+        },
+        "isDone": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "in_progress", "partially_complete", "unscheduled", "done", "cancelled"]
+        },
+        "actualStartTime": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "scheduleRevision": {
+          "type": "number"
+        },
+        "dependsOnTaskIds": {
+          "type": "array",
+          "description": "Bounded list (max 10) of prerequisite task IDs."
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low"]
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "energyRequirement": {
+          "type": "string",
+          "enum": ["deep_focus", "moderate_focus", "light", "low_energy"]
+        },
+        "cognitiveIntensity": {
+          "type": "number"
+        },
+        "preferredTimeOfDay": {
+          "type": "string",
+          "enum": ["morning", "afternoon", "evening", "any"]
+        },
+        "flexibility": {
+          "type": "string",
+          "enum": ["fixed", "flexible"]
+        },
+        "schedulingPreferences": {
+          "type": "object",
+          "description": "Task-level scheduling preference overrides and provenance metadata."
+        },
+        "scheduleExplanation": {
+          "type": "object",
+          "description": "Explains why the scheduler chose this slot and which constraints were applied."
+        },
+        "splittable": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "measurementUnit": {
+          "type": "string",
+          "enum": ["minutes", "hours", "modules", "units", "chapters", "pages", "sessions", "custom"]
+        },
+        "recurrence": {
+          "type": "object",
+          "description": "Optional recurrence configuration for user-created tasks."
+        },
+        "modules": {
+          "type": "array",
+          "description": "Bounded list (max 25) of editable task modules and sub-units."
+        },
+        "isCustom": {
+          "type": "boolean"
+        },
+        "splitGroupId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partIndex": {
+          "type": "number"
+        },
+        "partTotal": {
+          "type": "number"
+        },
+        "parentTaskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "aiRationale": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "targetId",
+        "monthKey",
+        "dayDate",
+        "title",
+        "category",
+        "plannedUnits",
+        "completedUnits",
+        "unitLabel",
+        "estimatedMinutes",
+        "timeBlock",
+        "isDone",
+        "aiRationale",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SituationLog": {
+      "title": "SituationLog",
+      "description": "Snapshot of user situation input and AI-generated daily/weekly distribution strategy.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dayDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "energyLevel": {
+          "type": "string",
+          "enum": ["low", "balanced", "high"]
+        },
+        "availableMinutes": {
+          "type": "number"
+        },
+        "situationNote": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "strategySummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200
+        },
+        "weeklyPacingNote": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "entryType": {
+          "type": "string",
+          "enum": ["ai_plan", "journal"],
+          "description": "Distinguishes AI distribution plans from daily journal reflections."
+        },
+        "journalNote": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Quick daily progress note or reflection captured by the user."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Optional bounded list of up to 10 short tag strings (e.g. #weekly-reflection)."
+        },
+        "distributionMode": {
+          "type": "string",
+          "enum": ["manual", "ai"]
+        },
+        "generationMethod": {
+          "type": "string",
+          "enum": ["deterministic", "ai"]
+        },
+        "modelId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "dayDate",
+        "energyLevel",
+        "availableMinutes",
+        "situationNote",
+        "strategySummary",
+        "weeklyPacingNote",
+        "createdAt"
+      ]
+    },
+    "NotionIntegrationConfig": {
+      "title": "NotionIntegrationConfig",
+      "description": "User-scoped Notion workspace metadata, database IDs, and one-way sync settings (never stores credentials).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "workspaceName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "workspaceIcon": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "botId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "parentPageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "parentPageTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "parentPageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "databases": {
+          "type": "object",
+          "description": "Map of provisioned Notion databases/pages under My Growth OS."
+        },
+        "businessPages": {
+          "type": "object",
+          "description": "Separate Notion page metadata for Fabricode and Tara."
+        },
+        "syncGoals": {
+          "type": "boolean"
+        },
+        "syncTasks": {
+          "type": "boolean"
+        },
+        "syncPlanningHistory": {
+          "type": "boolean"
+        },
+        "lastSuccessfulSyncAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "lastSyncStatus": {
+          "type": "string",
+          "enum": ["idle", "syncing", "synced", "partial", "failed"]
+        },
+        "lastSyncError": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "connected",
+        "workspaceName",
+        "botId",
+        "parentPageId",
+        "parentPageTitle",
+        "databases",
+        "businessPages",
+        "syncGoals",
+        "syncTasks",
+        "syncPlanningHistory",
+        "lastSyncStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotionEncryptedSecret": {
+      "title": "NotionEncryptedSecret",
+      "description": "AES-256-GCM encrypted Notion integration token owned by the user and decrypted only server-side.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "encryptedToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "iv": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "authTag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "keyVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "tokenHint": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "rotatedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "encryptedToken",
+        "iv",
+        "authTag",
+        "keyVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotionOutboxEvent": {
+      "title": "NotionOutboxEvent",
+      "description": "Durable outbox sync event for asynchronous one-way PaceFlow to Notion synchronization.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["goal", "task", "situationLog"]
+        },
+        "entityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["upsert", "archive"]
+        },
+        "payloadVersion": {
+          "type": "number"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "processing", "synced", "retrying", "failed"]
+        },
+        "attempts": {
+          "type": "number"
+        },
+        "nextRetryAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "lastError": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "notionPageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "syncedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "entityType",
+        "entityId",
+        "action",
+        "payloadVersion",
+        "idempotencyKey",
+        "status",
+        "attempts",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotionEntityMapping": {
+      "title": "NotionEntityMapping",
+      "description": "Stable identifier mapping between a PaceFlow entity and its Notion page mirror.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["goal", "task", "situationLog"]
+        },
+        "paceflowId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "notionPageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "notionUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "lastSyncedVersion": {
+          "type": "number"
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "syncStatus": {
+          "type": "string",
+          "enum": ["synced", "archived", "failed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "entityType",
+        "paceflowId",
+        "notionPageId",
+        "lastSyncedVersion",
+        "lastSyncedAt",
+        "syncStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotionSyncHistory": {
+      "title": "NotionSyncHistory",
+      "description": "Audit log of Notion synchronization runs and outcomes for a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trigger": {
+          "type": "string",
+          "enum": ["manual", "auto", "retry", "connect"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "partial", "failed"]
+        },
+        "processedCount": {
+          "type": "number"
+        },
+        "syncedCount": {
+          "type": "number"
+        },
+        "failedCount": {
+          "type": "number"
+        },
+        "skippedCount": {
+          "type": "number"
+        },
+        "errorSummary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "startedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "finishedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "trigger",
+        "status",
+        "processedCount",
+        "syncedCount",
+        "failedCount",
+        "skippedCount",
+        "startedAt",
+        "finishedAt",
+        "createdAt"
+      ]
+    },
+    "ClassRoutine": {
+      "title": "ClassRoutine",
+      "description": "Editable recurring weekly university/academic class schedule with prep and travel buffers.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "courseCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "dayOfWeek": {
+          "type": "number"
+        },
+        "startTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "endTime": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "teacherName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "semesterStartDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "semesterEndDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "prepBufferMinutes": {
+          "type": "number"
+        },
+        "travelBufferMinutes": {
+          "type": "number"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "courseName",
+        "courseCode",
+        "dayOfWeek",
+        "startTime",
+        "endTime",
+        "location",
+        "semesterStartDate",
+        "semesterEndDate",
+        "prepBufferMinutes",
+        "travelBufferMinutes",
+        "enabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClassScheduleException": {
+      "title": "ClassScheduleException",
+      "description": "Date-specific academic schedule override (cancel, reschedule, modify, or extra one-off class).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "routineId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["cancel", "reschedule", "modify", "extra"]
+        },
+        "rescheduledToDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "overrideCourseName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "overrideCourseCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "overrideStartTime": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "overrideEndTime": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "overrideLocation": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "overrideTeacherName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "overridePrepBufferMinutes": {
+          "type": "number"
+        },
+        "overrideTravelBufferMinutes": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "action",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "Web Push browser/device subscription record owned by user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "keys": {
+          "type": "object"
+        },
+        "deviceLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "userAgent": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "endpoint", "keys", "active", "createdAt", "updatedAt"]
+    },
+    "NotificationPreferences": {
+      "title": "NotificationPreferences",
+      "description": "User-configurable Web Push notification lead time, quiet hours, timezone, and type toggles.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "leadMinutes": {
+          "type": "number"
+        },
+        "quietHoursEnabled": {
+          "type": "boolean"
+        },
+        "quietHoursStart": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5
+        },
+        "quietHoursEnd": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5
+        },
+        "weekendNotificationsEnabled": {
+          "type": "boolean"
+        },
+        "retryEnabled": {
+          "type": "boolean"
+        },
+        "retryIntervalSeconds": {
+          "type": "number"
+        },
+        "maxRetryAttempts": {
+          "type": "number"
+        },
+        "enabledTypes": {
+          "type": "object"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "enabled",
+        "timezone",
+        "leadMinutes",
+        "quietHoursEnabled",
+        "quietHoursStart",
+        "quietHoursEnd",
+        "weekendNotificationsEnabled",
+        "enabledTypes",
+        "updatedAt"
+      ]
+    },
+    "NotificationQueueItem": {
+      "title": "NotificationQueueItem",
+      "description": "Durable server-scheduled push notification item and delivery history record.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "taskTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "task_starting",
+            "upcoming_reminder",
+            "session_ending",
+            "break_reminder",
+            "missed_task",
+            "schedule_change",
+            "rescheduled_reminder",
+            "deadline_approaching"
+          ]
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "scheduleRevision": {
+          "type": "number"
+        },
+        "dayDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "scheduledTime": {
+          "type": "string",
+          "maxLength": 5
+        },
+        "triggerAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["scheduled", "sending", "sent", "failed", "cancelled", "snoozed"]
+        },
+        "attempts": {
+          "type": "number"
+        },
+        "retryAttempt": {
+          "type": "number"
+        },
+        "dismissalCount": {
+          "type": "number"
+        },
+        "permanentlyDismissed": {
+          "type": "boolean"
+        },
+        "rootNotificationId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "suppressedReason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "lastError": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "sentAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "actionTaken": {
+          "type": "string",
+          "enum": ["start", "snooze_10", "reschedule", "dismiss_permanently"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "taskId",
+        "type",
+        "idempotencyKey",
+        "scheduleRevision",
+        "triggerAtIso",
+        "status",
+        "attempts",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TaskSession": {
+      "title": "TaskSession",
+      "description": "Active or completed task execution focus session started from UI or push notification.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "taskTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed", "abandoned"]
+        },
+        "startedAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "endedAtIso": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "plannedMinutes": {
+          "type": "number"
+        },
+        "actualMinutes": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "taskId",
+        "taskTitle",
+        "status",
+        "startedAtIso",
+        "plannedMinutes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScheduleRevision": {
+      "title": "ScheduleRevision",
+      "description": "Audit log of user-approved schedule revisions and adaptive rescheduling snapshots.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "triggerReason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "affectedTaskCount": {
+          "type": "number"
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "summaryNote": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "distributionMode": {
+          "type": "string",
+          "enum": ["manual", "ai"]
+        },
+        "generationMethod": {
+          "type": "string",
+          "enum": ["deterministic", "ai"]
+        },
+        "modelId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "revisionTag": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "triggerReason",
+        "affectedTaskCount",
+        "approved",
+        "summaryNote",
+        "createdAt"
+      ]
+    },
+    "SleepScheduleDay": {
+      "title": "SleepScheduleDay",
+      "description": "Weekday-specific bedtime, wake-up time, wind-down and wake-prep buffer schedule.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dayOfWeek": { "type": "number" },
+        "sleepStartHHMM": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "wakeUpHHMM": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "targetSleepMinutes": { "type": "number" },
+        "windDownMinutes": { "type": "number" },
+        "wakePrepMinutes": { "type": "number" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "dayOfWeek",
+        "sleepStartHHMM",
+        "wakeUpHHMM",
+        "windDownMinutes",
+        "wakePrepMinutes",
+        "enabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SleepOverride": {
+      "title": "SleepOverride",
+      "description": "Date-specific sleep schedule override or rest day adjustment.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "sleepStartHHMM": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "wakeUpHHMM": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "windDownMinutes": { "type": "number" },
+        "wakePrepMinutes": { "type": "number" },
+        "isRestDay": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "sleepStartHHMM",
+        "wakeUpHHMM",
+        "windDownMinutes",
+        "wakePrepMinutes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EnvironmentCategory": {
+      "title": "EnvironmentCategory",
+      "description": "Configurable context-switching environment category with session defaults.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "subcategories": { "type": "array" },
+        "color": {
+          "type": "string",
+          "enum": ["indigo", "sky", "amber", "emerald", "violet", "rose", "teal", "lime", "slate"]
+        },
+        "icon": { "type": "string", "maxLength": 40 },
+        "defaultSessionMinutes": { "type": "number" },
+        "defaultEnergyTier": {
+          "type": "string",
+          "enum": ["deep_focus", "moderate_focus", "light", "low_energy"]
+        },
+        "defaultSchedulingPreferences": { "type": "object" },
+        "sortOrder": { "type": "number" },
+        "isDefaultSeed": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "slug",
+        "description",
+        "subcategories",
+        "color",
+        "icon",
+        "defaultSessionMinutes",
+        "defaultEnergyTier",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Subcategory": {
+      "title": "Subcategory",
+      "description": "First-class Subcategory linked to an EnvironmentCategory with dedicated 10-type recurrence, status, and scheduling defaults.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "icon": { "type": "string", "maxLength": 40 },
+        "color": {
+          "type": "string",
+          "enum": ["indigo", "sky", "amber", "emerald", "violet", "rose", "teal", "lime", "slate"]
+        },
+        "sortOrder": { "type": "number" },
+        "recurrenceType": {
+          "type": "string",
+          "enum": [
+            "daily",
+            "alternate_days",
+            "odd_dates",
+            "even_dates",
+            "selected_weekdays",
+            "weekly_frequency",
+            "custom_interval",
+            "specific_dates",
+            "flexible",
+            "custom_rule"
+          ]
+        },
+        "recurrenceConfig": { "type": "object" },
+        "startDate": { "type": "string", "maxLength": 10 },
+        "endDate": { "type": "string", "maxLength": 10 },
+        "schedulingPreferences": { "type": "object" },
+        "priority": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+        "status": { "type": "string", "enum": ["active", "inactive", "archived"] },
+        "customInstructions": { "type": "string", "maxLength": 400 },
+        "isDefaultSeed": { "type": "boolean" },
+        "legacySeedKey": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "categoryId",
+        "name",
+        "slug",
+        "sortOrder",
+        "recurrenceType",
+        "recurrenceConfig",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlanningJob": {
+      "title": "PlanningJob",
+      "description": "Server-managed durable asynchronous workload planning job.",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["queued", "processing", "analyzing", "ai_generating", "optimizing", "validating", "completed", "failed", "cancelled"]
+        },
+        "stageLabel": { "type": "string", "maxLength": 160 },
+        "progressPercent": { "type": "number" },
+        "horizon": { "type": "string", "enum": ["today", "week", "month", "custom"] },
+        "customStartDate": { "type": "string", "maxLength": 10 },
+        "customEndDate": { "type": "string", "maxLength": 10 },
+        "mode": { "type": "string", "enum": ["plan", "rebalance"] },
+        "attempts": { "type": "number" },
+        "approvedAtIso": { "type": "string", "maxLength": 64 },
+        "error": { "type": "string", "maxLength": 500 },
+        "errorCode": { "type": "string", "maxLength": 64 },
+        "resultTaskCount": { "type": "number" },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "completedAtIso": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["jobId", "ownerId", "status", "horizon", "mode", "attempts", "createdAtIso", "updatedAtIso"]
+    },
+    "GoogleIntegrationConfig": {
+      "title": "GoogleIntegrationConfig",
+      "description": "User-scoped Google Calendar and Google Tasks connection state (non-secret).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "connected": { "type": "boolean" },
+        "email": { "type": "string", "maxLength": 200 },
+        "selectedCalendarId": { "type": "string", "maxLength": 200 },
+        "selectedTaskListId": { "type": "string", "maxLength": 200 },
+        "timeZone": { "type": "string", "maxLength": 80 },
+        "scopes": { "type": "array" },
+        "hasRefreshToken": { "type": "boolean" },
+        "connectedAtIso": { "type": "string", "maxLength": 64 },
+        "lastSyncedAtIso": { "type": "string", "maxLength": 64 },
+        "lastRefreshAtIso": { "type": "string", "maxLength": 64 },
+        "lastError": { "type": "string", "maxLength": 500 },
+        "lastErrorCode": { "type": "string", "enum": ["reauthorization_required", "temporarily_unavailable", "error"] },
+        "updatedAtIso": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "connected", "selectedCalendarId", "selectedTaskListId", "timeZone", "scopes", "hasRefreshToken", "updatedAtIso"]
+    },
+    "GoogleEncryptedSecret": {
+      "title": "GoogleEncryptedSecret",
+      "description": "AES-256-GCM encrypted Google OAuth access and refresh tokens stored server-side.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "encryptedAccessToken": { "type": "object" },
+        "encryptedRefreshToken": { "type": "object" },
+        "expiresAtIso": { "type": "string", "maxLength": 64 },
+        "scopes": { "type": "array" },
+        "tokenType": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "connectedAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "encryptedAccessToken", "expiresAtIso", "scopes", "tokenType", "connectedAtIso", "updatedAtIso"]
+    },
+    "PlaceAlarm": {
+      "title": "PlaceAlarm",
+      "description": "Location-based geofence alarm linked optionally to a PaceFlow task.",
+      "type": "object",
+      "properties": {
+        "alarmId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "linkedTaskId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 600 },
+        "locationName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "formattedAddress": { "type": "string", "maxLength": 260 },
+        "placeId": { "type": "string", "maxLength": 200 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "radiusMeters": { "type": "number" },
+        "triggerType": { "type": "string", "enum": ["ENTER", "EXIT", "ENTER_AND_EXIT"] },
+        "repeatMode": { "type": "string", "enum": ["ONCE", "EVERY_ENTRY", "SELECTED_DAYS"] },
+        "selectedDays": { "type": "array" },
+        "active": { "type": "boolean" },
+        "taskCompletionBehavior": {
+          "type": "string",
+          "enum": ["disable_alarm", "keep_active", "delete_alarm"]
+        },
+        "notificationCooldown": { "type": "number" },
+        "timezone": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "lastTriggeredAtIso": { "type": "string", "maxLength": 64 },
+        "lastTriggeredLocation": { "type": "object" },
+        "lastPresenceState": { "type": "string", "enum": ["inside", "outside", "unknown"] },
+        "snoozedUntilIso": { "type": "string", "maxLength": 64 },
+        "snoozeKey": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "alarmId",
+        "userId",
+        "title",
+        "locationName",
+        "latitude",
+        "longitude",
+        "radiusMeters",
+        "triggerType",
+        "repeatMode",
+        "selectedDays",
+        "active",
+        "taskCompletionBehavior",
+        "notificationCooldown",
+        "timezone",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlaceAlarmEvent": {
+      "title": "PlaceAlarmEvent",
+      "description": "Audit log of triggered Place Alarm geofence transitions without storing continuous GPS trails.",
+      "type": "object",
+      "properties": {
+        "alarmId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "linkedTaskId": { "type": "string", "maxLength": 128 },
+        "alarmTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "locationName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "transition": { "type": "string", "enum": ["ENTER", "EXIT"] },
+        "distanceMeters": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "occurredAtIso": { "type": "string", "maxLength": 64 },
+        "deliveredPush": { "type": "boolean" },
+        "groupKey": { "type": "string", "maxLength": 128 },
+        "actionTaken": { "type": "string", "enum": ["start", "complete", "snooze", "dismiss"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "alarmId",
+        "userId",
+        "alarmTitle",
+        "locationName",
+        "transition",
+        "distanceMeters",
+        "accuracyMeters",
+        "occurredAtIso",
+        "deliveredPush",
+        "createdAt"
+      ]
+    },
+    "TaskExecutionLog": {
+      "title": "TaskExecutionLog",
+      "description": "Immutable snapshot record of task execution lifecycle events.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "taskTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetTitle": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["reading", "skills", "business", "civic", "personal", "health"] },
+        "environmentCategoryId": { "type": "string", "maxLength": 64 },
+        "subcategoryId": { "type": "string", "maxLength": 64 },
+        "subcategoryName": { "type": "string", "maxLength": 80 },
+        "recurrenceType": { "type": "string", "maxLength": 40 },
+        "preferredTimeWindow": { "type": "string", "maxLength": 80 },
+        "actualExecutionWindow": { "type": "string", "maxLength": 80 },
+        "dayDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "plannedDurationMinutes": { "type": "number" },
+        "actualDurationMinutes": { "type": "number" },
+        "pausedDurationMinutes": { "type": "number" },
+        "plannedUnits": { "type": "number" },
+        "completedUnits": { "type": "number" },
+        "unitLabel": { "type": "string", "maxLength": 40 },
+        "outcome": {
+          "type": "string",
+          "enum": ["started", "paused", "resumed", "completed", "partial", "missed", "rescheduled", "split", "cancelled", "uncompleted"]
+        },
+        "startedAtIso": { "type": "string", "maxLength": 64 },
+        "completedAtIso": { "type": "string", "maxLength": 64 },
+        "energyLevelSnapshot": { "type": "string", "enum": ["low", "balanced", "high"] },
+        "scheduleRevision": { "type": "number" },
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "note": { "type": "string", "maxLength": 400 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "taskId",
+        "taskTitle",
+        "targetId",
+        "category",
+        "dayDate",
+        "plannedDurationMinutes",
+        "actualDurationMinutes",
+        "plannedUnits",
+        "completedUnits",
+        "unitLabel",
+        "outcome",
+        "scheduleRevision",
+        "eventId",
+        "createdAtIso",
+        "createdAt"
+      ]
+    },
+    "DailyReview": {
+      "title": "DailyReview",
+      "description": "End-of-day completion review, energy rating, wins, and blockers.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reviewDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "completionScore": { "type": "number" },
+        "energyEnd": { "type": "string", "enum": ["low", "balanced", "high"] },
+        "focusRating": { "type": "number" },
+        "wins": { "type": "string", "maxLength": 800 },
+        "blockers": { "type": "string", "maxLength": 800 },
+        "notes": { "type": "string", "maxLength": 1200 },
+        "plannedMinutes": { "type": "number" },
+        "completedMinutes": { "type": "number" },
+        "plannedTasksCount": { "type": "number" },
+        "completedTasksCount": { "type": "number" },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "reviewDate",
+        "completionScore",
+        "energyEnd",
+        "focusRating",
+        "wins",
+        "blockers",
+        "notes",
+        "plannedMinutes",
+        "completedMinutes",
+        "plannedTasksCount",
+        "completedTasksCount",
+        "createdAtIso",
+        "updatedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PerformanceProfile": {
+      "title": "PerformanceProfile",
+      "description": "Deterministic adaptive learning metrics and bounded scheduling priors.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sampleSize": { "type": "number" },
+        "completedSampleSize": { "type": "number" },
+        "outlierExcludedCount": { "type": "number" },
+        "confidenceStage": { "type": "string", "enum": ["initial", "learning", "developing", "established"] },
+        "overallDurationMultiplier": { "type": "number" },
+        "preferredSessionMinutes": { "type": "number" },
+        "breakCadenceMinutes": { "type": "number" },
+        "bestTimeWindow": { "type": "string", "enum": ["morning", "afternoon", "evening"] },
+        "categoryMetrics": { "type": "object" },
+        "windowMetrics": { "type": "array" },
+        "disabledCategories": { "type": "array" },
+        "explanations": { "type": "array" },
+        "lastComputedAtIso": { "type": "string", "maxLength": 64 },
+        "resetAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "sampleSize",
+        "completedSampleSize",
+        "outlierExcludedCount",
+        "confidenceStage",
+        "overallDurationMultiplier",
+        "preferredSessionMinutes",
+        "breakCadenceMinutes",
+        "categoryMetrics",
+        "windowMetrics",
+        "disabledCategories",
+        "explanations",
+        "lastComputedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PerformanceSnapshot": {
+      "title": "PerformanceSnapshot",
+      "description": "Weekly or monthly snapshot of adaptive performance metrics.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "periodKey": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "periodType": { "type": "string", "enum": ["weekly", "monthly"] },
+        "sampleSize": { "type": "number" },
+        "completionRate": { "type": "number" },
+        "overallDurationRatio": { "type": "number" },
+        "confidenceStage": { "type": "string", "enum": ["initial", "learning", "developing", "established"] },
+        "summaryNote": { "type": "string", "maxLength": 400 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "periodKey", "periodType", "sampleSize", "completionRate", "overallDurationRatio", "confidenceStage", "summaryNote", "createdAtIso", "createdAt"]
+    },
+    "SchedulingFeedback": {
+      "title": "SchedulingFeedback",
+      "description": "Explicit user overrides and feedback for adaptive learning.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "feedbackType": { "type": "string", "enum": ["duration_override", "window_preference", "category_toggle", "reset"] },
+        "category": { "type": "string", "enum": ["reading", "skills", "business", "civic", "personal", "health"] },
+        "targetMultiplier": { "type": "number" },
+        "preferredWindow": { "type": "string", "enum": ["morning", "afternoon", "evening"] },
+        "reason": { "type": "string", "maxLength": 240 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "feedbackType", "reason", "createdAtIso", "createdAt"]
+    },
+    "AIProviderSettings": {
+      "title": "AIProviderSettings",
+      "description": "Non-secret Work Distributor AI provider and model selection preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "distributionMode": { "type": "string", "enum": ["manual", "ai"] },
+        "planningMode": { "type": "string", "enum": ["gemini", "chatgpt", "manual"] },
+        "selectedProvider": { "type": "string", "enum": ["gemini", "openai"] },
+        "primaryModel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fallbackModels": { "type": "array" },
+        "connectionStatus": { "type": "string", "enum": ["untested", "connected", "unavailable", "error"] },
+        "lastTestedAtIso": { "type": "string", "maxLength": 64 },
+        "lastTestMessage": { "type": "string", "maxLength": 300 },
+        "lastSuccessfulDistributionMode": { "type": "string", "enum": ["manual", "ai"] },
+        "lastDistributionStatus": { "type": "string", "enum": ["idle", "succeeded", "failed"] },
+        "lastDistributionAtIso": { "type": "string", "maxLength": 64 },
+        "lastDistributionMessage": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "planningMode", "selectedProvider", "primaryModel", "fallbackModels", "connectionStatus", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "User workspace profile and daily capacity settings."
+    },
+    "/users/{userId}/targets/{targetId}": {
+      "schema": {
+        "$ref": "#/entities/MonthlyTarget"
+      },
+      "description": "Monthly targets owned by the user."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": {
+        "$ref": "#/entities/DailyTask"
+      },
+      "description": "Daily and weekly scheduled workload items linked to monthly targets."
+    },
+    "/users/{userId}/situationLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/SituationLog"
+      },
+      "description": "AI workload distribution logs and situation context."
+    },
+    "/users/{userId}/integrations/{integrationId}": {
+      "schema": {
+        "$ref": "#/entities/NotionIntegrationConfig"
+      },
+      "description": "Non-secret Notion and Google integration configuration documents."
+    },
+    "/users/{userId}/notionSecrets/{secretId}": {
+      "schema": {
+        "$ref": "#/entities/NotionEncryptedSecret"
+      },
+      "description": "AES-256-GCM encrypted Notion integration credentials."
+    },
+    "/users/{userId}/googleSecrets/{secretId}": {
+      "schema": {
+        "$ref": "#/entities/GoogleEncryptedSecret"
+      },
+      "description": "AES-256-GCM encrypted Google OAuth credentials."
+    },
+    "/users/{userId}/notionOutbox/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/NotionOutboxEvent"
+      },
+      "description": "Durable outbox queue events for PaceFlow to Notion sync."
+    },
+    "/users/{userId}/notionMappings/{mappingId}": {
+      "schema": {
+        "$ref": "#/entities/NotionEntityMapping"
+      },
+      "description": "PaceFlow ID to Notion page ID lookup table."
+    },
+    "/users/{userId}/notionSyncHistory/{runId}": {
+      "schema": {
+        "$ref": "#/entities/NotionSyncHistory"
+      },
+      "description": "Historical log of Notion sync executions."
+    },
+    "/users/{userId}/classRoutines/{routineId}": {
+      "schema": {
+        "$ref": "#/entities/ClassRoutine"
+      },
+      "description": "Editable recurring academic class schedule entries owned by user."
+    },
+    "/users/{userId}/classScheduleExceptions/{exceptionId}": {
+      "schema": {
+        "$ref": "#/entities/ClassScheduleException"
+      },
+      "description": "Date-based class schedule changes, cancellations, reschedules, and extra classes."
+    },
+    "/users/{userId}/sleepSchedules/{dayId}": {
+      "schema": {
+        "$ref": "#/entities/SleepScheduleDay"
+      },
+      "description": "Weekday sleep schedules owned by user."
+    },
+    "/users/{userId}/sleepOverrides/{overrideId}": {
+      "schema": {
+        "$ref": "#/entities/SleepOverride"
+      },
+      "description": "Date-specific sleep schedule overrides owned by user."
+    },
+    "/users/{userId}/environmentCategories/{catId}": {
+      "schema": {
+        "$ref": "#/entities/EnvironmentCategory"
+      },
+      "description": "Configurable context-switching environment categories owned by user."
+    },
+    "/users/{userId}/subcategories/{subcategoryId}": {
+      "schema": {
+        "$ref": "#/entities/Subcategory"
+      },
+      "description": "First-class subcategories with dedicated recurrence rules and scheduling defaults."
+    },
+    "/users/{userId}/planningJobs/{jobId}": {
+      "schema": {
+        "$ref": "#/entities/PlanningJob"
+      },
+      "description": "Server-managed durable asynchronous planning jobs."
+    },
+    "/users/{userId}/pushSubscriptions/{subscriptionId}": {
+      "schema": {
+        "$ref": "#/entities/PushSubscription"
+      },
+      "description": "Registered Web Push notification device subscriptions."
+    },
+    "/users/{userId}/notificationPreferences/{prefId}": {
+      "schema": {
+        "$ref": "#/entities/NotificationPreferences"
+      },
+      "description": "User notification delivery preferences and quiet hours."
+    },
+    "/users/{userId}/notificationQueue/{notificationId}": {
+      "schema": {
+        "$ref": "#/entities/NotificationQueueItem"
+      },
+      "description": "Durable Web Push notification queue and delivery history."
+    },
+    "/users/{userId}/taskSessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/TaskSession"
+      },
+      "description": "Task execution focus sessions triggered from UI or push notifications."
+    },
+    "/users/{userId}/scheduleRevisions/{revisionId}": {
+      "schema": {
+        "$ref": "#/entities/ScheduleRevision"
+      },
+      "description": "User-approved schedule revision audit history."
+    },
+    "/users/{userId}/placeAlarms/{alarmId}": {
+      "schema": {
+        "$ref": "#/entities/PlaceAlarm"
+      },
+      "description": "Location-based geofence alarms configured by the user."
+    },
+    "/users/{userId}/placeAlarmEvents/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/PlaceAlarmEvent"
+      },
+      "description": "Geofence trigger events associated with Place Alarms."
+    },
+    "/users/{userId}/taskExecutionLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/TaskExecutionLog"
+      },
+      "description": "Immutable personal execution history log entries."
+    },
+    "/users/{userId}/dailyReviews/{reviewId}": {
+      "schema": {
+        "$ref": "#/entities/DailyReview"
+      },
+      "description": "End-of-day execution reviews."
+    },
+    "/users/{userId}/performanceProfiles/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/PerformanceProfile"
+      },
+      "description": "Adaptive learning profile for the user."
+    },
+    "/users/{userId}/performanceSnapshots/{snapshotId}": {
+      "schema": {
+        "$ref": "#/entities/PerformanceSnapshot"
+      },
+      "description": "Periodic adaptive learning performance snapshots."
+    },
+    "/users/{userId}/schedulingFeedback/{feedbackId}": {
+      "schema": {
+        "$ref": "#/entities/SchedulingFeedback"
+      },
+      "description": "Explicit user scheduling overrides and profile reset markers."
+    },
+    "/users/{userId}/aiSettings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/AIProviderSettings"
+      },
+      "description": "Non-secret AI provider and model selection settings for Work Distributor."
+    }
+  }
+}

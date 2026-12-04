@@ -1,0 +1,2495 @@
+PACEFLOW: COMPLETE MASTER IMPLEMENTATION PROMPT
+
+My Growth OS | Strategic Planner, Workload Optimizer & Personal Execution System
+
+You are working on an existing application called PaceFlow, an AI-powered personal growth and execution management platform.
+
+Your responsibility is to audit, improve, fix, and extend the existing application into a reliable, intelligent, adaptive, and fully integrated personal Growth OS.
+
+This is not a request to build an entirely new application. You must first understand the existing codebase, preserve working features, identify architectural weaknesses, and implement improvements without unnecessarily breaking existing functionality.
+
+The application must become a unified system where goals, milestones, tasks, availability, class routines, calendars, workload distribution, notifications, and progress tracking work together.
+
+PART 1: UNDERSTAND THE EXISTING APPLICATION
+
+Before changing anything, inspect the entire project.
+
+Existing technology stack
+
+The existing application uses:
+
+React 19
+
+Vite
+
+TypeScript
+
+Express backend
+
+Firebase Authentication
+
+Cloud Firestore
+
+AI provider abstraction
+
+Google Calendar integration
+
+Google Tasks integration
+
+Notion integration (being implemented)
+
+Do not migrate the application to Next.js, Supabase, or another technology without a compelling technical reason and explicit approval.
+
+Existing Firestore structure
+
+The existing application includes:
+
+users/{uid}
+
+users/{uid}/targets/{targetId}
+
+users/{uid}/tasks/{taskId}
+
+users/{uid}/situationLogs/{logId}
+
+Additional collections may already exist. Inspect the actual database structure before introducing new collections.
+
+Audit requirements
+
+Inspect:
+
+Frontend architecture and routing.
+
+Backend API routes and middleware.
+
+Authentication and authorization.
+
+Firestore data models and security rules.
+
+AI provider and model routing.
+
+Goal and task management.
+
+Daily workload distribution.
+
+Weekly workload distribution.
+
+Monthly workload distribution.
+
+Custom date-range distribution.
+
+Calendar integrations.
+
+Class Routine.
+
+Notification system.
+
+Place Alarm.
+
+Notion integration.
+
+Existing scheduling algorithms.
+
+Error handling, performance, and logging.
+
+Identify duplicated logic, inconsistent data models, incorrect calculations, missing validations, race conditions, and incomplete integrations.
+
+Do not replace working implementations just to introduce a new architecture.
+
+PART 2: UNIFIED GROWTH MANAGEMENT SYSTEM
+
+Create a unified architecture for managing the complete growth process.
+
+The system should connect:
+
+Goals → Milestones → Tasks → Schedule Blocks → Execution → Progress → Review → Rescheduling
+
+Each task must be traceable to its parent milestone and goal whenever applicable.
+
+Goal management
+
+Support:
+
+Yearly goals.
+
+Quarterly goals.
+
+Monthly goals.
+
+Custom goals.
+
+Long-term projects.
+
+Short-term objectives.
+
+Goal types should include:
+
+Quantity-based goals.
+
+Completion-based goals.
+
+Deliverable-based goals.
+
+Performance-based goals.
+
+Experience-based goals.
+
+Each goal should support:
+
+Title and description.
+
+Category and environment.
+
+Priority.
+
+Start date and deadline.
+
+Target quantity.
+
+Current progress.
+
+Unit of measurement.
+
+Milestones.
+
+Tasks.
+
+Dependencies.
+
+Status.
+
+Completion percentage.
+
+Review history.
+
+Milestone management
+
+A goal can contain multiple milestones.
+
+Each milestone should support:
+
+Name and description.
+
+Start date and deadline.
+
+Expected deliverable.
+
+Progress.
+
+Priority.
+
+Related tasks.
+
+Dependencies.
+
+Completion status.
+
+Do not create fake milestones for existing entities that do not represent actual milestones.
+
+Task management
+
+Each task should support:
+
+Title.
+
+Description.
+
+Parent goal.
+
+Parent milestone.
+
+Category.
+
+Priority.
+
+Estimated duration.
+
+Actual duration.
+
+Deadline.
+
+Quantity or units.
+
+Progress.
+
+Energy requirement.
+
+Difficulty.
+
+Dependencies.
+
+Context/environment.
+
+Preferred time.
+
+Status.
+
+Completion history.
+
+Task statuses should include:
+
+Backlog.
+
+Pending.
+
+Scheduled.
+
+In Progress.
+
+Completed.
+
+Partially Completed.
+
+Blocked.
+
+Deferred.
+
+Cancelled.
+
+A task must be splittable into multiple schedule blocks without duplicating its actual progress.
+
+PART 3: UNIFIED AI STRATEGIC PLANNER
+
+Build a unified AI planning system instead of separate disconnected AI workflows.
+
+The AI must understand the user's goals, available time, workload, deadlines, existing commitments, and historical execution patterns.
+
+Goal decomposition
+
+When a user creates a goal, AI should:
+
+Understand the actual objective.
+
+Ask for missing essential information.
+
+Identify the expected outcome.
+
+Estimate the required workload.
+
+Break the goal into milestones.
+
+Break milestones into actionable tasks.
+
+Identify dependencies.
+
+Estimate task durations.
+
+Suggest deadlines.
+
+Identify risks and assumptions.
+
+Evaluate feasibility based on available capacity.
+
+Context-aware planning
+
+Before generating a strategic roadmap, consider:
+
+Country and market.
+
+Available capital.
+
+Current progress.
+
+Available time.
+
+Existing resources.
+
+Experience and skills.
+
+Business model.
+
+Operational limitations.
+
+Dependencies.
+
+Realistic deadlines.
+
+For business projects, do not automatically apply US startup assumptions, US legal requirements, or arbitrary financial targets to a Bangladesh-based business.
+
+For example, Fabricode and TaRa must have separate business contexts and records.
+
+Never invent financial figures, business progress, supplier capacity, or achievements.
+
+AI planning output
+
+The AI should generate:
+
+Strategic overview.
+
+Milestones.
+
+Actionable tasks.
+
+Estimated duration.
+
+Dependencies.
+
+Recommended priority.
+
+Deadline.
+
+Weekly workload requirement.
+
+Potential risks.
+
+Feasibility assessment.
+
+Suggested next actions.
+
+AI-generated plans must be editable before activation.
+
+PART 4: UNIFIED WORKLOAD OPTIMIZATION ENGINE
+
+This is one of the most important components of PaceFlow.
+
+Build a shared scheduling engine that powers:
+
+Daily Distribution.
+
+Weekly Distribution.
+
+Monthly Distribution.
+
+Custom Date-Range Distribution.
+
+Do not maintain separate scheduling algorithms for each view.
+
+All views must use the same capacity calculation and scheduling logic.
+
+Global scheduling principle
+
+The system must optimize the complete requested planning horizon.
+
+For example:
+
+Daily planning optimizes one day.
+
+Weekly planning optimizes the entire seven-day period.
+
+Monthly planning optimizes the complete month or remaining period.
+
+Custom planning optimizes the entire selected date range.
+
+Never treat a weekly schedule as seven unrelated daily schedules.
+
+Scheduling inputs
+
+The optimizer must consider:
+
+Pending tasks.
+
+Incomplete tasks.
+
+Task duration.
+
+Task priority.
+
+Deadline.
+
+Dependencies.
+
+Available working hours.
+
+Sleep schedule.
+
+Class Routine.
+
+Google Calendar commitments.
+
+Breaks and recovery.
+
+Preferred working time.
+
+Energy requirements.
+
+Historical performance.
+
+Existing scheduled blocks.
+
+User-defined restrictions.
+
+Capacity calculation
+
+For each date:
+
+Raw Available Working Time
+
+Minus:
+
+Sleep.
+
+University classes.
+
+Fixed commitments.
+
+Google Calendar events.
+
+Other blocked periods.
+
+Breaks.
+
+Travel time where applicable.
+
+Recovery buffer.
+
+Equals:
+
+Usable Scheduling Capacity
+
+Do not count the same commitment twice.
+
+Keep raw availability, blocked time, buffer, and usable capacity as separate values.
+
+Do not silently treat missing availability data as zero.
+
+Distinguish:
+
+Genuinely unavailable.
+
+No availability configured.
+
+Fully occupied.
+
+Capacity calculation failure.
+
+Data retrieval failure.
+
+Global workload balancing
+
+The optimizer must:
+
+Evaluate the entire planning horizon first.
+
+Calculate total eligible task demand.
+
+Calculate total usable capacity.
+
+Distribute workload across eligible days.
+
+Avoid unnecessarily empty days.
+
+Avoid overloaded days.
+
+Respect task dependencies.
+
+Respect deadlines.
+
+Preserve recovery time.
+
+Use available capacity intelligently.
+
+Avoid arbitrary task placement.
+
+Do not force equal working hours every day.
+
+A day with 4 hours of usable capacity and another with 7 hours should be evaluated proportionally.
+
+Use normalized utilization as one optimization objective.
+
+Example:
+
+Day A: 4/5 hours = 80%.
+
+Day B: 6/7.5 hours = 80%.
+
+These days have similar utilization even though their absolute workloads differ.
+
+Dynamic workload targets
+
+The target daily workload must depend on actual demand and capacity.
+
+If the user has 28 hours of eligible work and 49 hours of weekly capacity, distribute the work sustainably.
+
+If the user has 42 hours of eligible work and 49 hours of weekly capacity, the target can increase, but never beyond safe daily limits.
+
+If there is insufficient work, preserve free time.
+
+If there is more work than capacity, report the overload instead of pretending everything can be completed.
+
+Task splitting
+
+Long tasks can be split into multiple sessions.
+
+For example:
+
+A 180-minute task can become:
+
+Session 1: 60 minutes.
+
+Session 2: 60 minutes.
+
+Session 3: 60 minutes.
+
+The sessions must retain one parent task ID and share the same progress state.
+
+Respect minimum session duration and user preferences.
+
+Do not split tasks that require uninterrupted execution unless the user permits it.
+
+PART 5: FIX WEEKLY CAPACITY DETECTION
+
+A recent real-world test exposed an important scheduling issue.
+
+The latest weekly distribution returned:
+
+Date
+
+Assigned Work
+
+Reported Capacity
+
+Tasks
+
+Nov 19
+
+390m
+
+435m
+
+4
+
+Nov 20
+
+240m
+
+270m
+
+3
+
+Nov 21
+
+240m
+
+270m
+
+3
+
+Nov 22
+
+0m
+
+0m
+
+0
+
+Nov 23
+
+0m
+
+0m
+
+0
+
+Nov 24
+
+0m
+
+65m
+
+0
+
+Nov 25
+
+0m
+
+0m
+
+0
+
+Important clarification from the user:
+
+The user also has available working time on November 22, November 23, and November 25. These dates must not be treated as unavailable.
+
+The above results therefore require investigation.
+
+Root-cause investigation
+
+Trace capacity calculation for every date.
+
+Inspect:
+
+User availability settings.
+
+Recurring weekly availability.
+
+Date-specific availability.
+
+Day-of-week indexing.
+
+Date parsing.
+
+Timezone conversion.
+
+Asia/Dhaka timezone handling.
+
+Sleep schedule.
+
+Class Routine.
+
+Class exceptions.
+
+Google Calendar commitments.
+
+Recovery buffers.
+
+Working-hour boundaries.
+
+Date-range generation.
+
+Missing availability fallback logic.
+
+Any conditions that prematurely terminate weekly allocation.
+
+Check whether dates are being shifted because of UTC/local timezone conversion.
+
+Check whether recurring availability is correctly expanded for every date.
+
+Check whether availability is fetched for all seven dates or only the first few.
+
+Capacity diagnostics
+
+For each date, log and expose:
+
+Raw availability.
+
+Sleep exclusions.
+
+Class commitments.
+
+Calendar commitments.
+
+Breaks.
+
+Recovery buffer.
+
+Final usable capacity.
+
+Capacity calculation status.
+
+Reason for zero capacity.
+
+Missing data must not silently become zero.
+
+Allocation investigation
+
+Also investigate why November 24 had 65 minutes of reported capacity but no assigned task.
+
+Determine whether:
+
+No eligible task remained.
+
+Remaining tasks were too long.
+
+Dependencies prevented allocation.
+
+Deadline restrictions blocked allocation.
+
+The algorithm stopped early.
+
+The AI output was truncated.
+
+The deterministic scheduler rejected all candidates.
+
+A bug caused allocation to stop after November 21.
+
+Do not assume the issue is caused by the AI model.
+
+Regression tests
+
+Test:
+
+All seven days have available working hours.
+
+Some days genuinely have no availability.
+
+Recurring availability is configured.
+
+Date-specific availability exceptions exist.
+
+Class Routine blocks some hours.
+
+Google Calendar blocks some hours.
+
+One day has only 65 minutes of usable capacity.
+
+Missing availability data is detected.
+
+Date boundaries are correct in Asia/Dhaka.
+
+The optimizer evaluates every day before assigning tasks.
+
+Acceptance criteria:
+
+November 22, 23, and 25 show their actual capacity.
+
+November 24 receives an eligible task if one fits.
+
+No day is excluded without a valid reason.
+
+The whole seven-day horizon is optimized.
+
+No availability data is overwritten.
+
+PART 6: CUSTOM DATE-RANGE DISTRIBUTOR
+
+Create a flexible Custom Distribution feature.
+
+Users should be able to select any date range.
+
+Examples:
+
+November 19 to November 25.
+
+November 20 to December 5.
+
+Remaining days of the current month.
+
+A custom project execution period.
+
+The system should:
+
+Load all eligible tasks.
+
+Calculate capacity for every selected date.
+
+Evaluate dependencies.
+
+Optimize the entire range.
+
+Distribute workload.
+
+Show the full preview.
+
+Allow manual editing.
+
+Ask for approval.
+
+Save the approved schedule.
+
+Do not merely repeat the weekly algorithm for each day.
+
+PART 7: ENVIRONMENT-BASED TASK GROUPING
+
+Users work across multiple environments.
+
+Create intelligent task grouping based on context.
+
+Possible groups:
+
+University / Academic.
+
+Technology / Programming.
+
+Business & Marketing.
+
+Fabricode.
+
+TaRa.
+
+Reading.
+
+Personal Development.
+
+Family & Relationships.
+
+Social & Civic Engagement.
+
+Health & Lifestyle.
+
+Administration.
+
+The system should recognize context switching.
+
+For example:
+
+Group programming tasks into suitable focused sessions.
+
+Group related business design tasks.
+
+Keep academic work separate from business execution.
+
+Avoid unnecessary switching between unrelated environments.
+
+However, grouping must never override deadlines, dependencies, or hard scheduling restrictions.
+
+Allow the user to edit groups and task context.
+
+PART 8: DAILY, WEEKLY AND MONTHLY CONSISTENCY
+
+All planning views must reflect the same approved schedule.
+
+Daily view
+
+Show:
+
+Today's tasks.
+
+Start and end times.
+
+Estimated duration.
+
+Priority.
+
+Goal and milestone.
+
+Progress.
+
+Available free time.
+
+Upcoming commitments.
+
+Reminder status.
+
+Weekly view
+
+Show:
+
+Seven-day workload.
+
+Assigned tasks.
+
+Daily capacity.
+
+Utilization percentage.
+
+Free time.
+
+Recovery buffer.
+
+Deadlines.
+
+Overload warnings.
+
+Incomplete tasks.
+
+Monthly view
+
+Show:
+
+Monthly goal progress.
+
+Milestones.
+
+Task completion.
+
+Monthly capacity.
+
+Remaining workload.
+
+Deadline risks.
+
+Project status.
+
+If a task is moved or rescheduled, every affected view must update consistently.
+
+PART 9: EDITABLE SLEEP SCHEDULE
+
+Create an editable sleep and wake-up schedule.
+
+Support:
+
+Regular bedtime.
+
+Regular wake-up time.
+
+Different weekday and weekend schedules.
+
+Date-specific exceptions.
+
+Temporary sleep schedule changes.
+
+Sleep is a hard scheduling constraint.
+
+The optimizer must not schedule work during sleep periods unless the user explicitly changes the schedule.
+
+If a sleep schedule changes, analyze the impact on existing scheduled work and propose a revised plan.
+
+Do not silently overwrite approved tasks.
+
+PART 10: CLASS ROUTINE MANAGEMENT
+
+Create a complete Class Routine system.
+
+This is essential because university classes must not overlap with growth tasks.
+
+Recurring class schedule
+
+Allow users to configure:
+
+Course name.
+
+Course code.
+
+Day of the week.
+
+Start time.
+
+End time.
+
+Classroom.
+
+Building.
+
+Teacher (optional).
+
+Notes.
+
+Semester start date.
+
+Semester end date.
+
+Schedule exceptions
+
+Support:
+
+Cancelled classes.
+
+Rescheduled classes.
+
+Additional classes.
+
+Changed classroom.
+
+Changed time.
+
+Holidays.
+
+One-time events.
+
+Recurrence editing
+
+When editing a class, provide:
+
+Only this occurrence.
+
+This occurrence and all future occurrences.
+
+Entire recurring series.
+
+Use a recurring schedule plus date-specific exception model.
+
+The effective class schedule must be calculated by combining both.
+
+Scheduling integration
+
+Classes are hard constraints.
+
+The workload optimizer must use the latest saved Class Routine.
+
+When a class is added, moved, or cancelled:
+
+Recalculate affected capacity.
+
+Detect overlapping tasks.
+
+Identify affected tasks.
+
+Propose a new schedule.
+
+Allow approval.
+
+Update the schedule only after approval.
+
+Never silently delete or move tasks.
+
+PART 11: MANUAL WORKLOAD CONTROL
+
+AI should assist the user, not remove user control.
+
+Allow users to:
+
+Add tasks manually.
+
+Move a task to another day.
+
+Swap two tasks.
+
+Switch task positions.
+
+Split a task.
+
+Merge compatible task sessions.
+
+Change task duration.
+
+Change target units.
+
+Send a task to the next day.
+
+Move a task to backlog.
+
+Reschedule to a custom date.
+
+Change priority.
+
+Mark partial completion.
+
+Complete tasks.
+
+Edit start and end times.
+
+Conflict detection
+
+When a user moves a task:
+
+Check available capacity.
+
+Check class conflicts.
+
+Check Google Calendar conflicts.
+
+Check sleep schedule.
+
+Check dependencies.
+
+Check deadlines.
+
+Check duplicate schedule blocks.
+
+Show conflicts clearly.
+
+Do not silently accept impossible scheduling decisions.
+
+Allow users to override soft constraints, but never ignore critical conflicts without clear confirmation.
+
+PART 12: ADAPTIVE RESCHEDULING
+
+The system must intelligently recover from missed or incomplete tasks.
+
+When a task is not completed:
+
+Detect the missed task.
+
+Check remaining work.
+
+Recalculate available capacity.
+
+Evaluate its deadline.
+
+Evaluate its priority.
+
+Check dependencies.
+
+Analyze other scheduled tasks.
+
+Generate a recovery plan.
+
+Possible actions:
+
+Move to the next available slot.
+
+Split into smaller sessions.
+
+Reschedule within the current week.
+
+Move to the next week.
+
+Reduce scope with user approval.
+
+Adjust deadline with user approval.
+
+Keep in backlog.
+
+Never silently delete a missed task.
+
+Never overload tomorrow automatically.
+
+Schedule revisions
+
+Every AI-generated schedule change should create a revision.
+
+A revision should include:
+
+Previous schedule.
+
+Proposed schedule.
+
+Reason for change.
+
+Affected tasks.
+
+Capacity impact.
+
+Deadline impact.
+
+Creation time.
+
+Approval status.
+
+The user must approve material schedule changes before they become active.
+
+PART 13: SMART AI PROVIDER ARCHITECTURE
+
+Maintain a provider abstraction that supports:
+
+Google Gemini.
+
+OpenAI.
+
+Anthropic Claude.
+
+Provider availability must be configurable.
+
+Requirements
+
+Global provider enable/disable controls.
+
+Feature-specific model routing.
+
+Primary provider.
+
+Fallback providers.
+
+Retry policy.
+
+Timeout handling.
+
+Rate-limit handling.
+
+Authentication error handling.
+
+Usage tracking.
+
+Provider health monitoring.
+
+A disabled provider must never be selected as primary or fallback.
+
+If a provider is unavailable, use only enabled and valid fallbacks.
+
+Do not repeatedly retry invalid API keys.
+
+Model routing
+
+Support separate routing for:
+
+Goal decomposition.
+
+Milestone generation.
+
+Task generation.
+
+Daily planning.
+
+Weekly planning.
+
+Monthly planning.
+
+Custom planning.
+
+Priority analysis.
+
+Missed task recovery.
+
+Coach chat.
+
+Weekly performance review.
+
+AI versus deterministic scheduling
+
+Use AI for:
+
+Understanding user intent.
+
+Goal decomposition.
+
+Task interpretation.
+
+Duration suggestions.
+
+Qualitative prioritization.
+
+Context understanding.
+
+Explanations.
+
+Use deterministic algorithms for:
+
+Capacity calculation.
+
+Time allocation.
+
+Conflict detection.
+
+Dependency validation.
+
+Schedule validation.
+
+Duplicate prevention.
+
+Constraint enforcement.
+
+The LLM must not be the sole authority for time allocation.
+
+Every AI-generated schedule must pass deterministic validation.
+
+Observability
+
+Track:
+
+Feature.
+
+Provider used.
+
+Model used.
+
+Fallback used.
+
+Latency.
+
+Error category.
+
+Retry count.
+
+Token usage where available.
+
+Estimated cost where available.
+
+Never expose API keys or sensitive provider credentials in frontend logs.
+
+PART 14: GOOGLE CALENDAR AND GOOGLE TASKS
+
+Maintain reliable Google integration.
+
+Google Calendar
+
+Google Calendar is the source of truth for external calendar commitments.
+
+PaceFlow is the source of truth for internal Growth Tasks.
+
+Support:
+
+OAuth connection.
+
+Secure token storage.
+
+Access token refresh.
+
+Refresh token persistence.
+
+Calendar event import.
+
+Busy-time detection.
+
+Approved schedule export.
+
+Conflict detection.
+
+Sync status.
+
+Disconnect and reconnect.
+
+Authentication reliability
+
+Investigate the existing issue where Google Calendar and Google Tasks repeatedly ask users to sign in after initially loading.
+
+Ensure:
+
+Firebase authentication persistence is handled separately from Google OAuth.
+
+Access tokens are refreshed automatically.
+
+Existing refresh tokens are preserved when a new OAuth response does not return one.
+
+Credentials survive reloads and backend restarts.
+
+Backend connection state is authoritative.
+
+Revoked permissions are detected correctly.
+
+Transient errors do not unnecessarily force reauthentication.
+
+Store tokens securely on the backend.
+
+Never expose OAuth refresh tokens to the frontend.
+
+Google Tasks
+
+Keep Google Tasks integration separate from internal Growth Tasks.
+
+Prevent accidental duplication.
+
+Clarify which system owns each task.
+
+PART 15: NOTION INTEGRATION
+
+Notion should serve as the documentation and knowledge workspace.
+
+PaceFlow remains the Single Source of Truth for execution.
+
+Sync direction
+
+One-way synchronization:
+
+PaceFlow → Notion
+
+Notion edits to mirrored Goals, Milestones, and Tasks must not update PaceFlow.
+
+Notion workspace
+
+Create or configure:
+
+My Growth OS parent page.
+
+Goals database.
+
+Milestones database.
+
+Tasks database.
+
+Knowledge Base.
+
+Business Projects.
+
+Weekly Reviews.
+
+Monthly Reviews.
+
+Keep Fabricode and TaRa separate.
+
+Entity mapping
+
+Map existing PaceFlow entities carefully.
+
+Existing MonthlyTarget → Goals.
+
+Existing DailyTask → Tasks.
+
+Native Milestones only if an actual milestone entity exists.
+
+SituationLog → Planning History or Journal based on entry type.
+
+Progress records only when genuine progress events exist.
+
+Do not invent missing entities.
+
+Sync reliability
+
+Use:
+
+paceflow_id.
+
+entity_type.
+
+last_synced_at.
+
+sync_status.
+
+notionPageId.
+
+payload version.
+
+Prevent duplicate Notion pages.
+
+Use an outbox-based sync architecture where appropriate.
+
+Suggested structure:
+
+server/integrations/notion/
+
+notionClient.ts
+
+notionAuth.ts
+
+notionService.ts
+
+notionMapper.ts
+
+notionSync.ts
+
+notionQueue.ts
+
+notionRetry.ts
+
+notionTypes.ts
+
+Add routes and background processing according to the existing backend architecture.
+
+Sync failure handling
+
+Support:
+
+Pending.
+
+Processing.
+
+Synced.
+
+Failed.
+
+Retrying.
+
+Skipped.
+
+Notion downtime must not block PaceFlow operations.
+
+Retry the same outbox event idempotently.
+
+Do not delete Notion pages when PaceFlow records are deleted unless an explicit archive policy exists.
+
+Sync History
+
+Maintain a complete Sync History interface.
+
+Show:
+
+Entity.
+
+Record name.
+
+PaceFlow ID.
+
+Notion page link.
+
+Sync status.
+
+Attempts.
+
+Last sync time.
+
+Error details.
+
+Retry action.
+
+Only label an event successful after Notion confirms the operation.
+
+Do not expose tokens or secrets.
+
+Full Resync
+
+Add an idempotent Full Resync feature.
+
+It should:
+
+Scan existing PaceFlow Goals and Tasks.
+
+Find missing Notion mirrors.
+
+Detect outdated mirrors.
+
+Create missing pages.
+
+Update existing mirrored pages.
+
+Prevent duplicates.
+
+Log results.
+
+Preserve editable Knowledge Base and Business Projects.
+
+Never overwrite Notion-only documentation.
+
+PART 16: SMART MOBILE NOTIFICATION SYSTEM
+
+Build a reliable notification architecture for scheduled tasks.
+
+The user wants reminders at the actual scheduled work time.
+
+Platform support
+
+Use an installable PWA and appropriate Web Push/FCM implementation.
+
+Support Android and compatible browsers.
+
+Support iOS where the installed PWA and OS/browser capabilities allow it.
+
+Clearly distinguish platform limitations.
+
+Do not claim that a notification will work when the app is closed unless the actual push implementation supports it.
+
+Backend architecture
+
+Use a durable notification queue.
+
+Do not depend on:
+
+Frontend setTimeout.
+
+Browser timers.
+
+In-memory scheduling.
+
+An open browser tab.
+
+Use a reliable scheduled worker or compatible cron mechanism.
+
+If the hosting platform cannot run a durable worker, use an appropriate external scheduler.
+
+Notification types
+
+Support:
+
+Task start reminder.
+
+Upcoming task reminder.
+
+5-minute reminder.
+
+10-minute reminder.
+
+15-minute reminder.
+
+30-minute reminder.
+
+Session ending reminder.
+
+Missed task reminder.
+
+Break reminder.
+
+Schedule change notification.
+
+Make reminder intervals configurable.
+
+Notification preferences
+
+Allow users to configure:
+
+Notification enable/disable.
+
+Notification categories.
+
+Quiet hours.
+
+Timezone.
+
+Weekend behavior.
+
+Device management.
+
+Test notification.
+
+Notification lifecycle
+
+When a task is:
+
+Completed.
+
+Rescheduled.
+
+Cancelled.
+
+Moved.
+
+Split.
+
+Swapped.
+
+Deferred.
+
+Reassigned to another date.
+
+Update its scheduled notifications accordingly.
+
+Prevent stale and duplicate reminders.
+
+A notification must always reference its correct task and schedule revision.
+
+PART 17: PERSISTENT TASK NOTIFICATION
+
+Implement a Persistent Notification feature.
+
+The purpose is to keep an important active task visible in the user's notification experience until the task is completed or otherwise resolved.
+
+Important platform distinction
+
+On supported Android native implementations, an ongoing notification may be used where appropriate.
+
+However:
+
+Android system or users may still dismiss or suppress notifications.
+
+iOS does not provide a general Android-style permanently pinned ongoing notification.
+
+A normal PWA cannot guarantee a permanently non-dismissible OS notification.
+
+Do not promise impossible platform behavior.
+
+For unsupported platforms, maintain a persistent in-app reminder and use standard actionable notifications.
+
+Notification actions
+
+Support:
+
+Start Task.
+
+Mark Complete.
+
+Snooze.
+
+Reschedule.
+
+Open Task.
+
+Only mark a task completed after the backend confirms the update.
+
+Snoozing must not permanently cancel an incomplete task's reminder.
+
+Rescheduling must validate capacity, classes, calendar events, and dependencies.
+
+Use stable notification identifiers to avoid duplicates.
+
+If the OS dismisses a notification, reconcile its state where the platform permits. Do not create aggressive notification loops.
+
+Do not use a foreground service solely to keep ordinary reminders visible.
+
+PART 18: PLACE ALARM / LOCATION-BASED REMINDERS
+
+Implement Place Alarm as a location-based reminder feature connected to existing tasks.
+
+Example:
+
+A user creates a reminder for Chaumuhani.
+
+When entering the configured area, the system triggers the reminder.
+
+Place Alarm configuration
+
+Allow:
+
+Place search.
+
+Current location selection.
+
+Map pin selection.
+
+Address.
+
+Radius.
+
+Trigger type.
+
+Linked task.
+
+Repeat behavior.
+
+Cooldown.
+
+Enable/disable.
+
+Geofence radius
+
+Offer:
+
+100 meters.
+
+250 meters.
+
+500 meters.
+
+1 kilometer.
+
+Custom radius.
+
+Trigger types
+
+Enter.
+
+Exit.
+
+Enter and Exit.
+
+Duplicate prevention
+
+Prevent repeated alerts when the user remains inside a geofence.
+
+Support cooldown and re-entry rules.
+
+Platform limitations
+
+A normal PWA cannot reliably provide background geofencing on all mobile platforms.
+
+If reliable background location detection is required, evaluate Capacitor/native Android and iOS geofencing.
+
+Clearly explain the actual implemented capability.
+
+Do not pretend browser-based background geofencing works universally.
+
+Privacy
+
+Ask for explicit location permission.
+
+Store only necessary location information.
+
+Do not collect continuous location history.
+
+Provide disable and delete controls.
+
+Follow platform privacy requirements.
+
+Fallback
+
+If location permission is unavailable:
+
+Offer a time-based reminder.
+
+Clearly label it as time-triggered.
+
+Do not pretend it is location-triggered.
+
+Location-based alerts and scheduled-time reminders must remain separate but can reference the same task.
+
+PART 19: FIRESTORE SECURITY AND DATA RELIABILITY
+
+Review the complete Firestore security rules.
+
+Every user-owned collection must enforce ownership.
+
+Examples of additional collections may include:
+
+placeAlarms.
+
+placeAlarmEvents.
+
+notificationSubscriptions.
+
+notificationQueue.
+
+scheduleRevisions.
+
+classRoutines.
+
+classExceptions.
+
+notionOutbox.
+
+notionMappings.
+
+notionSyncHistory.
+
+Use actual existing collection structures where possible.
+
+Security requirements
+
+Users may access only their own records.
+
+Validate document ownership.
+
+Validate input schema.
+
+Prevent cross-user access.
+
+Avoid open Firestore rules.
+
+Protect sensitive credentials.
+
+Keep secrets server-side.
+
+Use Firebase Admin SDK on backend routes where appropriate.
+
+Never trust frontend-provided user IDs without authentication verification.
+
+For every new collection, update security rules and test both authorized and unauthorized access.
+
+PART 20: PERFORMANCE AND RELIABILITY
+
+The application must remain responsive as goals and tasks grow.
+
+Scheduling performance
+
+Avoid repeatedly fetching the same data.
+
+Use appropriate batching and caching.
+
+Avoid sequential processing where safe parallel operations are possible.
+
+Do not create uncontrolled parallel AI calls.
+
+Use deterministic scheduling for computationally intensive allocation.
+
+Long-running operations
+
+Investigate any timeout in weekly or monthly planning.
+
+If a planning operation exceeds the hosting platform's request limits, implement a durable asynchronous job architecture.
+
+Possible flow:
+
+User requests planning.
+
+Backend validates request.
+
+Backend creates a persistent job.
+
+Backend returns HTTP 202 with jobId.
+
+Background worker processes the job.
+
+Progress is stored.
+
+Frontend polls or subscribes to job status.
+
+User receives the completed preview.
+
+User approves the schedule.
+
+Do not rely on an in-memory setTimeout or background process that disappears after server restart.
+
+Error handling
+
+All API errors must return structured JSON.
+
+Never allow frontend API code to accidentally parse an HTML error page as JSON.
+
+Investigate errors such as:
+
+Unexpected token '<', "<!doctype "... is not valid JSON
+
+Trace:
+
+Request URL.
+
+HTTP method.
+
+Status code.
+
+Content-Type.
+
+Response body.
+
+Express route registration.
+
+SPA fallback.
+
+Proxy and deployment rewrite.
+
+Authentication redirects.
+
+Backend exception handling.
+
+Use consistent API response schemas.
+
+PART 21: USER INTERFACE AND EXPERIENCE
+
+Keep the existing visual identity unless improvements are necessary.
+
+The interface should be clean, modern, responsive, and easy to use.
+
+Main navigation
+
+Maintain or improve:
+
+Overview.
+
+Goals.
+
+My Day.
+
+My Week.
+
+Calendar.
+
+AI Assistant.
+
+Analytics.
+
+Settings.
+
+Settings
+
+Include:
+
+Profile.
+
+Availability.
+
+Sleep Schedule.
+
+Class Routine.
+
+Calendar Integration.
+
+Google Tasks.
+
+Notion.
+
+AI Providers.
+
+Notifications.
+
+Place Alarm.
+
+Privacy and Security.
+
+Schedule preview
+
+Before activating a generated schedule, show:
+
+Total workload.
+
+Total available capacity.
+
+Daily workload.
+
+Utilization.
+
+Free time.
+
+Recovery buffer.
+
+Deadline risks.
+
+Conflicts.
+
+Unscheduled tasks.
+
+Overloaded days.
+
+Allow the user to edit the preview.
+
+Require approval before committing major changes.
+
+Responsive experience
+
+Ensure:
+
+Mobile-friendly layouts.
+
+Clear task cards.
+
+Readable calendar views.
+
+Accessible controls.
+
+Loading states.
+
+Empty states.
+
+Error states.
+
+Confirmation dialogs.
+
+Helpful explanations.
+
+PART 22: ANALYTICS AND GROWTH REVIEWS
+
+Build useful analytics based on real execution data.
+
+Daily review
+
+Show:
+
+Planned tasks.
+
+Completed tasks.
+
+Partially completed tasks.
+
+Missed tasks.
+
+Actual versus estimated time.
+
+Productivity insights.
+
+Tomorrow's suggested priorities.
+
+Weekly review
+
+Show:
+
+Weekly completion rate.
+
+Goal progress.
+
+Task completion.
+
+Workload utilization.
+
+Overloaded days.
+
+Underutilized days.
+
+Estimated versus actual duration.
+
+Missed-task trends.
+
+Key achievements.
+
+Risks for next week.
+
+Monthly review
+
+Show:
+
+Monthly goal progress.
+
+Milestone completion.
+
+Category performance.
+
+Time distribution.
+
+Project progress.
+
+Consistency.
+
+Bottlenecks.
+
+Lessons learned.
+
+Next month's recommendations.
+
+Never fabricate analytics.
+
+Use actual recorded data and clearly label estimates.
+
+PART 23: TESTING REQUIREMENTS
+
+Do not consider a feature complete merely because the UI renders.
+
+Test actual functionality.
+
+Unit tests
+
+Test:
+
+Capacity calculation.
+
+Date parsing.
+
+Timezone conversion.
+
+Recurring availability.
+
+Class recurrence.
+
+Class exceptions.
+
+Task splitting.
+
+Dependency validation.
+
+Deadline handling.
+
+Conflict detection.
+
+Utilization calculation.
+
+Notification scheduling.
+
+Idempotency.
+
+Integration tests
+
+Test:
+
+Firebase authentication.
+
+Firestore access.
+
+Backend authorization.
+
+AI provider failures.
+
+Calendar sync.
+
+Google Tasks connection.
+
+Notion sync.
+
+Notification delivery.
+
+Place Alarm creation.
+
+Schedule revision approval.
+
+Background job recovery.
+
+End-to-end tests
+
+Test complete workflows:
+
+Create a goal.
+
+Generate milestones.
+
+Generate tasks.
+
+Generate a weekly schedule.
+
+Edit the schedule.
+
+Approve it.
+
+Complete a task.
+
+Miss a task.
+
+Generate a recovery plan.
+
+Update Class Routine.
+
+Recalculate workload.
+
+Sync with Google Calendar.
+
+Sync with Notion.
+
+Receive a notification.
+
+Create and manage a Place Alarm.
+
+Regression testing
+
+Ensure existing features continue to work after every major change.
+
+Run:
+
+TypeScript checks.
+
+Lint.
+
+Build.
+
+Unit tests.
+
+Integration tests.
+
+Firestore rules tests.
+
+Relevant end-to-end tests.
+
+Do not report tests as passed unless they were actually executed.
+
+PART 24: IMPLEMENTATION RULES
+
+Follow these rules throughout implementation.
+
+Audit before coding.
+
+Preserve existing working functionality.
+
+Do not unnecessarily rewrite the application.
+
+Reuse existing data models where possible.
+
+Use shared services for repeated business logic.
+
+Keep scheduling calculations deterministic.
+
+Keep AI outputs validated.
+
+Use Asia/Dhaka as the user's timezone unless the user changes it.
+
+Never silently delete user data.
+
+Never silently overwrite approved schedules.
+
+Never create duplicate tasks or schedule blocks.
+
+Never invent progress or analytics.
+
+Never expose API keys or OAuth tokens.
+
+Never use frontend-only timers for reliable background notifications.
+
+Never claim unsupported native capabilities.
+
+Do not break Firebase security rules.
+
+Keep integrations independent so one provider failure does not break the whole app.
+
+Use idempotent operations for sync and retries.
+
+Add appropriate logs and error handling.
+
+Keep the interface consistent with the existing product.
+
+Important implementation principle
+
+Do not attempt to implement every feature in one uncontrolled code change.
+
+First audit the codebase, then create a prioritized implementation plan.
+
+Implement in logical phases while maintaining a working application after each phase.
+
+If a feature depends on missing infrastructure, explain the dependency and implement the correct prerequisite first.
+
+If you encounter missing information, ask only for the information that is genuinely necessary. Do not invent configuration values, credentials, or user data.
+
+PART 25: IMPLEMENTATION PHASES
+
+Follow this implementation order.
+
+Phase 1: Full System Audit
+
+Inspect existing architecture.
+
+Map existing features.
+
+Identify bugs.
+
+Identify duplicate logic.
+
+Review database and security rules.
+
+Produce a technical implementation plan.
+
+Phase 2: Unified Capacity Engine
+
+Build shared capacity calculation.
+
+Fix zero-capacity detection.
+
+Fix timezone and date handling.
+
+Integrate sleep, class, and calendar commitments.
+
+Add capacity diagnostics.
+
+Add regression tests.
+
+Phase 3: Global Scheduling Engine
+
+Implement whole-horizon optimization.
+
+Improve task allocation.
+
+Add dependency validation.
+
+Add duration-aware splitting.
+
+Add utilization balancing.
+
+Add overload detection.
+
+Phase 4: Custom Distribution and Planning Consistency
+
+Improve daily planning.
+
+Improve weekly planning.
+
+Improve monthly planning.
+
+Add custom date-range planning.
+
+Ensure all views use the same scheduling engine.
+
+Phase 5: Class Routine and Sleep Schedule
+
+Implement recurring class schedules.
+
+Implement date exceptions.
+
+Implement recurrence editing.
+
+Integrate classes into capacity.
+
+Improve sleep schedule integration.
+
+Phase 6: Manual Workload Management
+
+Move tasks.
+
+Swap tasks.
+
+Split sessions.
+
+Merge compatible sessions.
+
+Change duration.
+
+Send to backlog.
+
+Detect conflicts.
+
+Add schedule revisions.
+
+Phase 7: Adaptive Recovery and AI Strategy
+
+Improve goal decomposition.
+
+Improve task generation.
+
+Improve missed-task recovery.
+
+Add context-aware planning.
+
+Add weekly and monthly reviews.
+
+Improve AI provider routing and monitoring.
+
+Phase 8: Notifications and Place Alarm
+
+Implement durable notification scheduling.
+
+Implement push subscriptions.
+
+Implement notification preferences.
+
+Implement Persistent Task Notification within platform limits.
+
+Implement Place Alarm.
+
+Add fallback behavior.
+
+Phase 9: Integrations
+
+Fix Google OAuth persistence.
+
+Improve Google Calendar synchronization.
+
+Improve Google Tasks integration.
+
+Complete Notion sync reliability.
+
+Implement Full Resync.
+
+Add integration health monitoring.
+
+Phase 10: Security, Performance and Final QA
+
+Review all security rules.
+
+Test authentication.
+
+Test data isolation.
+
+Optimize backend performance.
+
+Test long-running jobs.
+
+Test all critical workflows.
+
+Run full build and lint.
+
+Fix regressions.
+
+PART 26: FINAL ACCEPTANCE CRITERIA
+
+The project is considered successful only when the following conditions are met.
+
+Planning
+
+Goals can be decomposed into milestones and tasks.
+
+Tasks are linked to their goals.
+
+Dependencies are respected.
+
+Daily, weekly, monthly, and custom planning are consistent.
+
+The entire planning horizon is optimized globally.
+
+Capacity
+
+All actual available days are recognized.
+
+No day is incorrectly assigned zero capacity.
+
+Sleep and classes are respected.
+
+External commitments are respected.
+
+Recovery buffers are preserved.
+
+Capacity calculations are explainable.
+
+Workload
+
+Tasks are distributed fairly.
+
+Unnecessary empty days are avoided.
+
+Overloading is prevented.
+
+Unscheduled work is clearly identified.
+
+Long tasks can be split.
+
+The user retains manual control.
+
+Adaptability
+
+Missed tasks are recovered intelligently.
+
+Approved schedules are not silently overwritten.
+
+Schedule revisions are recorded.
+
+Changes propagate to all relevant views.
+
+Integrations
+
+Google Calendar connection persists.
+
+Google Tasks connection persists.
+
+Notion sync is one-way and idempotent.
+
+Sync History accurately reflects confirmed operations.
+
+Integration failures do not break core PaceFlow functionality.
+
+Notifications
+
+Notifications are generated from approved schedules.
+
+Rescheduled tasks do not receive stale reminders.
+
+Persistent reminders follow actual platform capabilities.
+
+Place Alarm works only where the implemented platform supports the required location behavior.
+
+Notification permissions and privacy are handled correctly.
+
+Quality
+
+Build succeeds.
+
+TypeScript checks succeed.
+
+Lint succeeds.
+
+Relevant tests pass.
+
+Firestore security rules are verified.
+
+No critical regressions remain.
+
+FINAL INSTRUCTION
+
+Start by auditing the existing PaceFlow codebase.
+
+Do not immediately rewrite the entire application.
+
+First provide:
+
+Existing architecture summary.
+
+Existing feature inventory.
+
+Confirmed bugs.
+
+Missing capabilities.
+
+Data model assessment.
+
+Security assessment.
+
+Scheduling engine assessment.
+
+Prioritized implementation roadmap.
+
+Then implement the changes phase by phase.
+
+For each phase, report:
+
+What was inspected.
+
+What was changed.
+
+Which files were modified.
+
+Which database changes were introduced.
+
+Which tests were executed.
+
+Which tests passed or failed.
+
+Any remaining limitations.
+
+Any required deployment or configuration steps.
+
+Do not claim an implementation is complete unless the relevant code has actually been changed and tested.
+
+The ultimate objective is to make PaceFlow a reliable Personal Growth Operating System where strategic goals, daily execution, time management, workload balancing, learning, business development, calendar commitments, and adaptive AI planning function as one coherent system.
