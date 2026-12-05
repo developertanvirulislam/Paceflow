@@ -161,7 +161,7 @@ function runSample(
     validationViolationCount: result.validationViolations.length,
     scheduleFingerprint: createHash('sha256').update(JSON.stringify(
       result.tasks.map((task) => ({
-        id: task.id,
+        sourceTaskId: task.sourceTaskId,
         targetId: task.targetId,
         dayDate: task.dayDate,
         scheduledTime: task.scheduledTime,
@@ -171,8 +171,8 @@ function runSample(
         splitGroupId: task.splitGroupId,
         partIndex: task.partIndex,
         partTotal: task.partTotal,
-        dependsOnTaskIds: task.dependsOnTaskIds,
-      })).sort((a, b) => `${a.dayDate}|${a.scheduledTime}|${a.id}`.localeCompare(`${b.dayDate}|${b.scheduledTime}|${b.id}`))
+        dependencyIndex: task.dependencyIndex,
+      })).sort((a, b) => `${a.dayDate}|${a.scheduledTime}|${a.sourceTaskId ?? a.targetId}|${a.title}`.localeCompare(`${b.dayDate}|${b.scheduledTime}|${b.sourceTaskId ?? b.targetId}|${b.title}`))
     )).digest('hex'),
   };
 }
