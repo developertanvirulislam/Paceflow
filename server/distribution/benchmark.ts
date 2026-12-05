@@ -13,6 +13,14 @@ const unlimitedScenarios = [
   { taskCount: 1000, maxHorizonDays: 30 },
   { taskCount: 1000, maxHorizonDays: 90 },
 ];
+const chunkSizeScenarios = [
+  { taskCount: 500, maxHorizonDays: 90, chunkDays: 7 },
+  { taskCount: 500, maxHorizonDays: 90, chunkDays: 14 },
+  { taskCount: 500, maxHorizonDays: 90, chunkDays: 30 },
+  { taskCount: 1000, maxHorizonDays: 90, chunkDays: 7 },
+  { taskCount: 1000, maxHorizonDays: 90, chunkDays: 14 },
+  { taskCount: 1000, maxHorizonDays: 90, chunkDays: 30 },
+];
 const repetitions = 5;
 const priorities = ['critical', 'high', 'medium', 'low'] as const;
 
@@ -231,6 +239,21 @@ for (const scenario of unlimitedScenarios) {
       unlimitedHorizon: true,
       maxHorizonDays: scenario.maxHorizonDays,
       horizonChunkDays: 7,
+    }
+  );
+  rows.push(row);
+  console.log(JSON.stringify(row));
+}
+
+for (const scenario of chunkSizeScenarios) {
+  const row = runScenario(
+    `unlimited-${scenario.taskCount}-tasks-max-${scenario.maxHorizonDays}-days-chunk-${scenario.chunkDays}`,
+    scenario.taskCount,
+    7,
+    {
+      unlimitedHorizon: true,
+      maxHorizonDays: scenario.maxHorizonDays,
+      horizonChunkDays: scenario.chunkDays,
     }
   );
   rows.push(row);
