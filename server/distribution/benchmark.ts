@@ -86,7 +86,7 @@ for (const taskCount of taskCounts) {
     const capacityViolations = result.dailyBreakdown.filter(
       (day) => day.scheduledMinutes > day.availableCapacityMinutes
     ).length;
-    const dependencyReferenceViolations = result.tasks.reduce((total, task, index) => {
+    const dependencyReferenceViolations = result.tasks.reduce((total, task) => {
       return total + (task.dependencyIndex ?? []).filter(
         (dep) => !Number.isInteger(dep) || dep < 0 || dep >= result.tasks.length
       ).length;
