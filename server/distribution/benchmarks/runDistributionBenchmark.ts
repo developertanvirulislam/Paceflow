@@ -1,12 +1,14 @@
 import { performance } from 'node:perf_hooks';
 import { runDeterministicDistribution } from '../orchestrator.ts';
 import { createDefaultSleepSchedule } from '../../../shared/sleepSchedule.ts';
+import type { WeekdayNumber } from '../../../shared/classRoutine.ts';
+import type { TargetPriority } from '../../../src/types.ts';
 
 const TASK_COUNTS = [100, 500, 1000];
 const HORIZONS = [7, 14, 30];
 const BASE_DATE = '2026-12-07';
 const MINUTES_PER_TASK = 30;
-const WEEKEND_DAYS = [5, 6];
+const WEEKEND_DAYS: WeekdayNumber[] = [5, 6];
 
 function addDays(date: string, offset: number): string {
   const value = new Date(`${date}T12:00:00.000Z`);
@@ -29,7 +31,7 @@ function buildRequest(taskCount: number, horizonDays: number) {
     unitLabel: 'task',
     totalUnits: 1,
     completedUnits: 0,
-    priority: (i % 4 === 0 ? 'high' : i % 4 === 1 ? 'medium' : i % 4 === 2 ? 'low' : 'critical') as const,
+    priority: (i % 4 === 0 ? 'high' : i % 4 === 1 ? 'medium' : i % 4 === 2 ? 'low' : 'critical') as TargetPriority,
     estimatedMinutesPerUnit: MINUTES_PER_TASK,
     defaultSessionMinutes: MINUTES_PER_TASK,
     splittable: true,
@@ -45,7 +47,7 @@ function buildRequest(taskCount: number, horizonDays: number) {
     availabilityMode: 'focus_budget' as const,
     availableMinutes: 240,
     weekendMinutes: 180,
-    weekendDays: WEEKEND_DAYS,
+    weekendDays: [...WEEKEND_DAYS],
     recoveryBufferMinutes: 0,
     sleepSchedules: createDefaultSleepSchedule('benchmark-user'),
     targets,
