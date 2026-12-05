@@ -46,7 +46,7 @@ function makeRequest(count: number, days: number): DistributionEngineRequest {
 }
 
 function minutes(value?: string): number | null {
-  if (!value || !/^\\d{2}:\\d{2}$/.test(value)) return null;
+  if (!value || !/^\d{2}:\d{2}$/.test(value)) return null;
   const [h, m] = value.split(':').map(Number);
   return h <= 23 && m <= 59 ? h * 60 + m : null;
 }
@@ -74,7 +74,8 @@ function countOverlaps(tasks: ReturnType<typeof runDeterministicDistribution>['t
 const rows: Array<Record<string, string | number | boolean>> = [];
 for (const taskCount of taskCounts) {
   for (const horizonDays of horizons) {
-    const maybeGc = (globalThis as typeof globalThis & { gc?: () => void }).gc;\n    maybeGc?.();
+    const maybeGc = (globalThis as typeof globalThis & { gc?: () => void }).gc;
+    maybeGc?.();
     const request = makeRequest(taskCount, horizonDays);
     const memoryBefore = process.memoryUsage();
     const cpuBefore = process.cpuUsage();
