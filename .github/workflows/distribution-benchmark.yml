@@ -43,3 +43,11 @@ jobs:
         run: npm run lint
       - name: Run deterministic distribution benchmark
         run: npm run benchmark:distribution
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: distribution-benchmark-results
+          path: artifacts/distribution-benchmark.json
+          if-no-files-found: warn
+          retention-days: 14

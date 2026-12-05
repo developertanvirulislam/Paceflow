@@ -1,4 +1,5 @@
 // Deterministic PaceFlow distribution benchmark. Run with: npx tsx server/distribution/benchmark.ts
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { createDefaultSleepSchedule } from '../../shared/sleepSchedule.ts';
 import { runDeterministicDistribution } from './orchestrator.ts';
@@ -57,7 +58,7 @@ function makeRequest(
 }
 
 function minutes(value?: string): number | null {
-  if (!value || !/^\d{2}:\d{2}$/.test(value)) return null;
+  if (!value || !/^\\d{2}:\\d{2}$/.test(value)) return null;
   const [h, m] = value.split(':').map(Number);
   return h <= 23 && m <= 59 ? h * 60 + m : null;
 }
@@ -164,6 +165,33 @@ const failed = rows.some((row) =>
   row.dependencyReferenceViolations !== 0 ||
   row.validationViolationCount !== 0
 );
+
+mkdirSync('artifacts', { recursive: true });
+writeFileSync(
+  'artifacts/distribution-benchmark.json',
+  JSON.stringify({ generatedAt: new Date().toISOString(), rows }, null, 2),
+  'utf8'
+);
+if (process.env.GITHUB_STEP_SUMMARY) {
+  const columns = [
+    'scenario', 'elapsedMs', 'cpuUserMs', 'cpuSystemMs', 'heapDeltaMB',
+    'effectiveHorizonDays', 'extendedDatesCount', 'pendingItems',
+  ] as const;
+  const summary = [
+    '## Distribution benchmark results',
+    '',
+    `Correctness gate: **${failed ? 'FAILED' : 'PASSED'}**`,
+    '',
+    `| ${columns.join(' | ')} |`,
+    `| ${columns.map(() => '---').join(' | ')} |`,
+    ...rows.map((row) => `| ${columns.map((column) => String(row[column] ?? '')).join(' | ')} |`),
+    '',
+    'Full JSON results are attached as the `distribution-benchmark-results` workflow artifact.',
+    '',
+  ].join('\\n');
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary, 'utf8');
+}
+
 if (failed) {
   console.error('Correctness gate failed.');
   process.exitCode = 1;
