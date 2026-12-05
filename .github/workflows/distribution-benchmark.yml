@@ -4,11 +4,23 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - main
       - chore/distribution-benchmark-harness
+      - chore/distribution-benchmark-ci-followup
     paths:
       - 'server/distribution/**'
       - '.github/workflows/distribution-benchmark.yml'
       - 'package.json'
+      - 'package-lock.json'
+      - 'bun.lock'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'server/distribution/**'
+      - '.github/workflows/distribution-benchmark.yml'
+      - 'package.json'
+      - 'package-lock.json'
       - 'bun.lock'
 
 permissions:
@@ -24,8 +36,10 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24.12.0
       - name: Install dependencies
         run: npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps
+      - name: TypeScript validation
+        run: npm run lint
       - name: Run deterministic distribution benchmark
-        run: npx tsx server/distribution/benchmark.ts
+        run: npm run benchmark:distribution
