@@ -13,6 +13,7 @@ const unlimitedScenarios = [
   { taskCount: 1000, maxHorizonDays: 30 },
   { taskCount: 1000, maxHorizonDays: 90 },
 ];
+const repetitions = 5;
 const priorities = ['critical', 'high', 'medium', 'low'] as const;
 
 function dateAt(offset: number): string {
@@ -73,22 +74,46 @@ function countOverlaps(tasks: ReturnType<typeof runDeterministicDistribution>['t
     list.push([start, end]);
     byDate.set(task.dayDate, list);
   }
+
   let count = 0;
   for (const sessions of byDate.values()) {
-    sessions.sort((a, b) => a[0] - b[0]);
-    for (let i = 1; i < sessions.length; i += 1) {
-      if (sessions[i][0] < sessions[i - 1][1]) count += 1;
+    sessions.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const activeEnds: number[] = [];
+    for (const [start, end] of sessions) {
+      // Count every overlapping pair, including nested intervals.
+      for (let i = activeEnds.length - 1; i >= 0; i -= 1) {
+        if (activeEnds[i] <= start) activeEnds.splice(i, 1);
+      }
+      count += activeEnds.length;
+      activeEnds.push(end);
     }
   }
   return count;
 }
 
-function runScenario(
-  scenario: string,
+type Sample = {
+  elapsedMs: number;
+  cpuUserMs: number;
+  cpuSystemMs: number;
+  heapDeltaMB: number;
+  rssDeltaMB: number;
+  effectiveHorizonDays: number;
+  extendedDatesCount: number;
+  safetyLimitReached: boolean;
+  scheduledSessions: number;
+  pendingItems: number;
+  capacityViolations: number;
+  overlapPairs: number;
+  dependencyReferenceViolations: number;
+  accountingIntegrityPassed: boolean;
+  validationViolationCount: number;
+};
+
+function runSample(
   taskCount: number,
   initialHorizonDays: number,
-  options: { unlimitedHorizon?: boolean; maxHorizonDays?: number; horizonChunkDays?: number } = {}
-): Record<string, string | number | boolean> {
+  options: { unlimitedHorizon?: boolean; maxHorizonDays?: number; horizonChunkDays?: number }
+): Sample {
   const maybeGc = (globalThis as typeof globalThis & { gc?: () => void }).gc;
   maybeGc?.();
   const request = makeRequest(taskCount, initialHorizonDays, options);
@@ -107,21 +132,16 @@ function runScenario(
       (dep) => !Number.isInteger(dep) || dep < 0 || dep >= result.tasks.length
     ).length;
   }, 0);
+
   return {
-    scenario,
-    taskCount,
-    initialHorizonDays,
-    unlimitedHorizon: options.unlimitedHorizon ?? false,
-    maxHorizonDays: options.maxHorizonDays ?? initialHorizonDays,
-    horizonChunkDays: options.horizonChunkDays ?? 0,
-    effectiveHorizonDays: result.effectiveHorizonDays,
-    extendedDatesCount: result.extendedDatesCount,
-    safetyLimitReached: result.safetyLimitReached,
     elapsedMs: Number(elapsedMs.toFixed(2)),
     cpuUserMs: Number((cpu.user / 1000).toFixed(2)),
     cpuSystemMs: Number((cpu.system / 1000).toFixed(2)),
     heapDeltaMB: Number(((memoryAfter.heapUsed - memoryBefore.heapUsed) / 1048576).toFixed(2)),
     rssDeltaMB: Number(((memoryAfter.rss - memoryBefore.rss) / 1048576).toFixed(2)),
+    effectiveHorizonDays: result.effectiveHorizonDays,
+    extendedDatesCount: result.extendedDatesCount,
+    safetyLimitReached: result.safetyLimitReached,
     scheduledSessions: result.tasks.length,
     pendingItems: result.pendingItems.length,
     capacityViolations,
@@ -132,7 +152,68 @@ function runScenario(
   };
 }
 
-const rows: Array<Record<string, string | number | boolean>> = [];
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return Number((sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2).toFixed(2));
+}
+
+function maximum(values: number[]): number {
+  return Number(Math.max(...values).toFixed(2));
+}
+
+function runScenario(
+  scenario: string,
+  taskCount: number,
+  initialHorizonDays: number,
+  options: { unlimitedHorizon?: boolean; maxHorizonDays?: number; horizonChunkDays?: number } = {}
+): Record<string, unknown> {
+  const samples = Array.from({ length: repetitions }, () =>
+    runSample(taskCount, initialHorizonDays, options)
+  );
+  const numeric = (key: keyof Sample) => samples.map((sample) => sample[key] as number);
+  const first = samples[0];
+
+  return {
+    scenario,
+    taskCount,
+    initialHorizonDays,
+    unlimitedHorizon: options.unlimitedHorizon ?? false,
+    maxHorizonDays: options.maxHorizonDays ?? initialHorizonDays,
+    horizonChunkDays: options.horizonChunkDays ?? 0,
+    sampleCount: repetitions,
+    effectiveHorizonDays: median(numeric('effectiveHorizonDays')),
+    extendedDatesCount: median(numeric('extendedDatesCount')),
+    safetyLimitReached: samples.some((sample) => sample.safetyLimitReached),
+    elapsedMs: median(numeric('elapsedMs')),
+    maxElapsedMs: maximum(numeric('elapsedMs')),
+    cpuUserMs: median(numeric('cpuUserMs')),
+    maxCpuUserMs: maximum(numeric('cpuUserMs')),
+    cpuSystemMs: median(numeric('cpuSystemMs')),
+    maxCpuSystemMs: maximum(numeric('cpuSystemMs')),
+    heapDeltaMB: median(numeric('heapDeltaMB')),
+    maxHeapDeltaMB: maximum(numeric('heapDeltaMB')),
+    rssDeltaMB: median(numeric('rssDeltaMB')),
+    maxRssDeltaMB: maximum(numeric('rssDeltaMB')),
+    scheduledSessions: first.scheduledSessions,
+    pendingItems: first.pendingItems,
+    capacityViolations: Math.max(...numeric('capacityViolations')),
+    overlapPairs: Math.max(...numeric('overlapPairs')),
+    dependencyReferenceViolations: Math.max(...numeric('dependencyReferenceViolations')),
+    accountingIntegrityPassed: samples.every((sample) => sample.accountingIntegrityPassed),
+    validationViolationCount: Math.max(...numeric('validationViolationCount')),
+    correctnessPassed: samples.every((sample) =>
+      sample.accountingIntegrityPassed &&
+      sample.capacityViolations === 0 &&
+      sample.overlapPairs === 0 &&
+      sample.dependencyReferenceViolations === 0 &&
+      sample.validationViolationCount === 0
+    ),
+    samples,
+  };
+}
+
+const rows: Array<Record<string, unknown>> = [];
 for (const taskCount of taskCounts) {
   for (const horizonDays of horizons) {
     const row = runScenario(`fixed-${taskCount}-tasks-${horizonDays}-days`, taskCount, horizonDays);
@@ -156,29 +237,26 @@ for (const scenario of unlimitedScenarios) {
   console.log(JSON.stringify(row));
 }
 
-console.log('\\nBenchmark summary (one JSON object per scenario above):');
-console.table(rows);
-const failed = rows.some((row) =>
-  row.accountingIntegrityPassed !== true ||
-  row.capacityViolations !== 0 ||
-  row.overlapPairs !== 0 ||
-  row.dependencyReferenceViolations !== 0 ||
-  row.validationViolationCount !== 0
-);
+console.log(`\\nBenchmark summary (${repetitions} samples per scenario, median shown):`);
+console.table(rows.map(({ samples, ...summary }) => summary));
+const failed = rows.some((row) => row.correctnessPassed !== true);
 
 mkdirSync('artifacts', { recursive: true });
 writeFileSync(
   'artifacts/distribution-benchmark.json',
-  JSON.stringify({ generatedAt: new Date().toISOString(), rows }, null, 2),
+  JSON.stringify({ generatedAt: new Date().toISOString(), repetitions, rows }, null, 2),
   'utf8'
 );
 if (process.env.GITHUB_STEP_SUMMARY) {
   const columns = [
-    'scenario', 'elapsedMs', 'cpuUserMs', 'cpuSystemMs', 'heapDeltaMB',
-    'effectiveHorizonDays', 'extendedDatesCount', 'pendingItems',
+    'scenario', 'sampleCount', 'elapsedMs', 'maxElapsedMs', 'cpuUserMs',
+    'maxCpuUserMs', 'heapDeltaMB', 'maxHeapDeltaMB', 'effectiveHorizonDays',
+    'extendedDatesCount', 'pendingItems', 'correctnessPassed',
   ] as const;
   const summary = [
     '## Distribution benchmark results',
+    '',
+    `Samples per scenario: **${repetitions}**. Timing and memory deltas show the median; max columns show the largest observed sample.`,
     '',
     `Correctness gate: **${failed ? 'FAILED' : 'PASSED'}**`,
     '',
@@ -186,7 +264,7 @@ if (process.env.GITHUB_STEP_SUMMARY) {
     `| ${columns.map(() => '---').join(' | ')} |`,
     ...rows.map((row) => `| ${columns.map((column) => String(row[column] ?? '')).join(' | ')} |`),
     '',
-    'Full JSON results are attached as the `distribution-benchmark-results` workflow artifact.',
+    'Memory values are before/after deltas, not sampled peak memory. Full raw samples are attached as the workflow artifact.',
     '',
   ].join('\\n');
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary, 'utf8');
