@@ -1,0 +1,31 @@
+name: Distribution Engine Benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - chore/distribution-benchmark-harness
+    paths:
+      - 'server/distribution/**'
+      - '.github/workflows/distribution-benchmark.yml'
+      - 'package.json'
+      - 'bun.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps
+      - name: Run deterministic distribution benchmark
+        run: npx tsx server/distribution/benchmark.ts
