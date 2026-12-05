@@ -1,5 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { runDeterministicDistribution } from '../orchestrator.ts';
+import type { DistributionEngineRequest } from '../types.ts';
 import { createDefaultSleepSchedule } from '../../../shared/sleepSchedule.ts';
 import type { WeekdayNumber } from '../../../shared/classRoutine.ts';
 import type { TargetPriority } from '../../../src/types.ts';
@@ -22,12 +23,12 @@ function toMinutes(time: string | undefined): number | null {
   return hours * 60 + minutes;
 }
 
-function buildRequest(taskCount: number, horizonDays: number) {
+function buildRequest(taskCount: number, horizonDays: number): DistributionEngineRequest {
   const datesToPlan = Array.from({ length: horizonDays }, (_, i) => addDays(BASE_DATE, i));
   const targets = Array.from({ length: taskCount }, (_, i) => ({
     id: `bench_target_${i + 1}`,
     title: `Benchmark task ${i + 1}`,
-    category: 'business' as const,
+    category: 'business',
     unitLabel: 'task',
     totalUnits: 1,
     completedUnits: 0,
@@ -38,7 +39,7 @@ function buildRequest(taskCount: number, horizonDays: number) {
   }));
 
   return {
-    horizon: horizonDays <= 7 ? 'week' as const : 'custom' as const,
+    horizon: horizonDays <= 7 ? 'week' : 'custom',
     mode: 'plan' as const,
     distributionMode: 'manual' as const,
     todayDate: BASE_DATE,
@@ -47,7 +48,7 @@ function buildRequest(taskCount: number, horizonDays: number) {
     availabilityMode: 'focus_budget' as const,
     availableMinutes: 240,
     weekendMinutes: 180,
-    weekendDays: [...WEEKEND_DAYS],
+    weekendDays: WEEKEND_DAYS,
     recoveryBufferMinutes: 0,
     sleepSchedules: createDefaultSleepSchedule('benchmark-user'),
     targets,
