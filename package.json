@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "benchmark:distribution": "tsx server/distribution/benchmark.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
