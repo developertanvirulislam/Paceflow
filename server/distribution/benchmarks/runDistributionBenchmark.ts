@@ -3,7 +3,7 @@ import { runDeterministicDistribution } from '../orchestrator.ts';
 import type { DistributionEngineRequest } from '../types.ts';
 import { createDefaultSleepSchedule } from '../../../shared/sleepSchedule.ts';
 import type { WeekdayNumber } from '../../../shared/classRoutine.ts';
-import type { TargetPriority } from '../../../src/types.ts';
+import type { TargetCategory, TargetPriority } from '../../../src/types.ts';
 
 const TASK_COUNTS = [100, 500, 1000];
 const HORIZONS = [7, 14, 30];
@@ -28,7 +28,7 @@ function buildRequest(taskCount: number, horizonDays: number): DistributionEngin
   const targets = Array.from({ length: taskCount }, (_, i) => ({
     id: `bench_target_${i + 1}`,
     title: `Benchmark task ${i + 1}`,
-    category: 'business',
+    category: 'business' as TargetCategory,
     unitLabel: 'task',
     totalUnits: 1,
     completedUnits: 0,
