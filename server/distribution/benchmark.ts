@@ -1,5 +1,6 @@
 // Deterministic PaceFlow distribution benchmark. Run with: npx tsx server/distribution/benchmark.ts
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { createDefaultSleepSchedule } from '../../shared/sleepSchedule.ts';
 import { runDeterministicDistribution } from './orchestrator.ts';
@@ -115,6 +116,7 @@ type Sample = {
   dependencyReferenceViolations: number;
   accountingIntegrityPassed: boolean;
   validationViolationCount: number;
+  scheduleFingerprint: string;
 };
 
 function runSample(
@@ -157,6 +159,21 @@ function runSample(
     dependencyReferenceViolations,
     accountingIntegrityPassed: result.accounting.integrityPassed,
     validationViolationCount: result.validationViolations.length,
+    scheduleFingerprint: createHash('sha256').update(JSON.stringify(
+      result.tasks.map((task) => ({
+        sourceTaskId: task.sourceTaskId,
+        targetId: task.targetId,
+        dayDate: task.dayDate,
+        scheduledTime: task.scheduledTime,
+        endTime: task.endTime,
+        plannedUnits: task.plannedUnits,
+        estimatedMinutes: task.estimatedMinutes,
+        splitGroupId: task.splitGroupId,
+        partIndex: task.partIndex,
+        partTotal: task.partTotal,
+        dependencyIndex: task.dependencyIndex,
+      })).sort((a, b) => `${a.dayDate}|${a.scheduledTime}|${a.sourceTaskId ?? a.targetId}|${a.title}`.localeCompare(`${b.dayDate}|${b.scheduledTime}|${b.sourceTaskId ?? b.targetId}|${b.title}`))
+    )).digest('hex'),
   };
 }
 
@@ -210,6 +227,8 @@ function runScenario(
     dependencyReferenceViolations: Math.max(...numeric('dependencyReferenceViolations')),
     accountingIntegrityPassed: samples.every((sample) => sample.accountingIntegrityPassed),
     validationViolationCount: Math.max(...numeric('validationViolationCount')),
+    scheduleFingerprint: first.scheduleFingerprint,
+    repeatScheduleParity: samples.every((sample) => sample.scheduleFingerprint === first.scheduleFingerprint),
     correctnessPassed: samples.every((sample) =>
       sample.accountingIntegrityPassed &&
       sample.capacityViolations === 0 &&
@@ -260,9 +279,23 @@ for (const scenario of chunkSizeScenarios) {
   console.log(JSON.stringify(row));
 }
 
+const chunkParityGroups = new Map<number, Array<Record<string, unknown>>>();
+for (const row of rows) {
+  if (row.unlimitedHorizon !== true || row.maxHorizonDays !== 90 || Number(row.horizonChunkDays) <= 0) continue;
+  const taskCount = Number(row.taskCount);
+  const group = chunkParityGroups.get(taskCount) ?? [];
+  group.push(row);
+  chunkParityGroups.set(taskCount, group);
+}
+for (const group of chunkParityGroups.values()) {
+  const fingerprints = new Set(group.map((row) => String(row.scheduleFingerprint)));
+  const passed = fingerprints.size === 1 && group.every((row) => row.repeatScheduleParity === true);
+  for (const row of group) row.scheduleParityPassed = passed;
+}
+
 console.log(`\\nBenchmark summary (${repetitions} samples per scenario, median shown):`);
 console.table(rows.map(({ samples, ...summary }) => summary));
-const failed = rows.some((row) => row.correctnessPassed !== true);
+const failed = rows.some((row) => row.correctnessPassed !== true || row.scheduleParityPassed === false);
 
 mkdirSync('artifacts', { recursive: true });
 writeFileSync(
@@ -274,7 +307,7 @@ if (process.env.GITHUB_STEP_SUMMARY) {
   const columns = [
     'scenario', 'sampleCount', 'elapsedMs', 'maxElapsedMs', 'cpuUserMs',
     'maxCpuUserMs', 'heapDeltaMB', 'maxHeapDeltaMB', 'effectiveHorizonDays',
-    'extendedDatesCount', 'pendingItems', 'correctnessPassed',
+    'extendedDatesCount', 'pendingItems', 'correctnessPassed', 'scheduleParityPassed',
   ] as const;
   const summary = [
     '## Distribution benchmark results',
