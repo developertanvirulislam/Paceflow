@@ -6,6 +6,12 @@ import type { DistributionEngineRequest, DistributionTargetInput } from './types
 
 const taskCounts = [100, 500, 1000];
 const horizons = [7, 14, 30];
+const unlimitedScenarios = [
+  { taskCount: 500, maxHorizonDays: 30 },
+  { taskCount: 500, maxHorizonDays: 90 },
+  { taskCount: 1000, maxHorizonDays: 30 },
+  { taskCount: 1000, maxHorizonDays: 90 },
+];
 const priorities = ['critical', 'high', 'medium', 'low'] as const;
 
 function dateAt(offset: number): string {
@@ -14,7 +20,11 @@ function dateAt(offset: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-function makeRequest(count: number, days: number): DistributionEngineRequest {
+function makeRequest(
+  count: number,
+  days: number,
+  options: { unlimitedHorizon?: boolean; maxHorizonDays?: number; horizonChunkDays?: number } = {}
+): DistributionEngineRequest {
   const targets: DistributionTargetInput[] = Array.from({ length: count }, (_, i) => ({
     id: `benchmark-${i + 1}`,
     title: `Benchmark task ${i + 1}`,
@@ -42,6 +52,7 @@ function makeRequest(count: number, days: number): DistributionEngineRequest {
     sleepSchedules: createDefaultSleepSchedule('benchmark-user'),
     targets,
     existingTasks: [],
+    ...options,
   };
 }
 
@@ -71,55 +82,87 @@ function countOverlaps(tasks: ReturnType<typeof runDeterministicDistribution>['t
   return count;
 }
 
+function runScenario(
+  scenario: string,
+  taskCount: number,
+  initialHorizonDays: number,
+  options: { unlimitedHorizon?: boolean; maxHorizonDays?: number; horizonChunkDays?: number } = {}
+): Record<string, string | number | boolean> {
+  const maybeGc = (globalThis as typeof globalThis & { gc?: () => void }).gc;
+  maybeGc?.();
+  const request = makeRequest(taskCount, initialHorizonDays, options);
+  const memoryBefore = process.memoryUsage();
+  const cpuBefore = process.cpuUsage();
+  const start = performance.now();
+  const result = runDeterministicDistribution(request);
+  const elapsedMs = performance.now() - start;
+  const cpu = process.cpuUsage(cpuBefore);
+  const memoryAfter = process.memoryUsage();
+  const capacityViolations = result.dailyBreakdown.filter(
+    (day) => day.scheduledMinutes > day.availableCapacityMinutes
+  ).length;
+  const dependencyReferenceViolations = result.tasks.reduce((total, task) => {
+    return total + (task.dependencyIndex ?? []).filter(
+      (dep) => !Number.isInteger(dep) || dep < 0 || dep >= result.tasks.length
+    ).length;
+  }, 0);
+  return {
+    scenario,
+    taskCount,
+    initialHorizonDays,
+    unlimitedHorizon: options.unlimitedHorizon ?? false,
+    maxHorizonDays: options.maxHorizonDays ?? initialHorizonDays,
+    horizonChunkDays: options.horizonChunkDays ?? 0,
+    effectiveHorizonDays: result.effectiveHorizonDays,
+    extendedDatesCount: result.extendedDatesCount,
+    safetyLimitReached: result.safetyLimitReached,
+    elapsedMs: Number(elapsedMs.toFixed(2)),
+    cpuUserMs: Number((cpu.user / 1000).toFixed(2)),
+    cpuSystemMs: Number((cpu.system / 1000).toFixed(2)),
+    heapDeltaMB: Number(((memoryAfter.heapUsed - memoryBefore.heapUsed) / 1048576).toFixed(2)),
+    rssDeltaMB: Number(((memoryAfter.rss - memoryBefore.rss) / 1048576).toFixed(2)),
+    scheduledSessions: result.tasks.length,
+    pendingItems: result.pendingItems.length,
+    capacityViolations,
+    overlapPairs: countOverlaps(result.tasks),
+    dependencyReferenceViolations,
+    accountingIntegrityPassed: result.accounting.integrityPassed,
+    validationViolationCount: result.validationViolations.length,
+  };
+}
+
 const rows: Array<Record<string, string | number | boolean>> = [];
 for (const taskCount of taskCounts) {
   for (const horizonDays of horizons) {
-    const maybeGc = (globalThis as typeof globalThis & { gc?: () => void }).gc;
-    maybeGc?.();
-    const request = makeRequest(taskCount, horizonDays);
-    const memoryBefore = process.memoryUsage();
-    const cpuBefore = process.cpuUsage();
-    const start = performance.now();
-    const result = runDeterministicDistribution(request);
-    const elapsedMs = performance.now() - start;
-    const cpu = process.cpuUsage(cpuBefore);
-    const memoryAfter = process.memoryUsage();
-    const capacityViolations = result.dailyBreakdown.filter(
-      (day) => day.scheduledMinutes > day.availableCapacityMinutes
-    ).length;
-    const dependencyReferenceViolations = result.tasks.reduce((total, task) => {
-      return total + (task.dependencyIndex ?? []).filter(
-        (dep) => !Number.isInteger(dep) || dep < 0 || dep >= result.tasks.length
-      ).length;
-    }, 0);
-    const row = {
-      taskCount,
-      horizonDays,
-      elapsedMs: Number(elapsedMs.toFixed(2)),
-      cpuUserMs: Number((cpu.user / 1000).toFixed(2)),
-      cpuSystemMs: Number((cpu.system / 1000).toFixed(2)),
-      heapDeltaMB: Number(((memoryAfter.heapUsed - memoryBefore.heapUsed) / 1048576).toFixed(2)),
-      rssDeltaMB: Number(((memoryAfter.rss - memoryBefore.rss) / 1048576).toFixed(2)),
-      scheduledSessions: result.tasks.length,
-      pendingItems: result.pendingItems.length,
-      capacityViolations,
-      overlapPairs: countOverlaps(result.tasks),
-      dependencyReferenceViolations,
-      accountingIntegrityPassed: result.accounting.integrityPassed,
-      validationViolationCount: result.validationViolations.length,
-    };
+    const row = runScenario(`fixed-${taskCount}-tasks-${horizonDays}-days`, taskCount, horizonDays);
     rows.push(row);
     console.log(JSON.stringify(row));
   }
 }
 
-console.log('\nBenchmark summary (one JSON object per scenario above):');
+for (const scenario of unlimitedScenarios) {
+  const row = runScenario(
+    `unlimited-${scenario.taskCount}-tasks-max-${scenario.maxHorizonDays}-days`,
+    scenario.taskCount,
+    7,
+    {
+      unlimitedHorizon: true,
+      maxHorizonDays: scenario.maxHorizonDays,
+      horizonChunkDays: 7,
+    }
+  );
+  rows.push(row);
+  console.log(JSON.stringify(row));
+}
+
+console.log('\\nBenchmark summary (one JSON object per scenario above):');
 console.table(rows);
 const failed = rows.some((row) =>
   row.accountingIntegrityPassed !== true ||
   row.capacityViolations !== 0 ||
   row.overlapPairs !== 0 ||
-  row.dependencyReferenceViolations !== 0
+  row.dependencyReferenceViolations !== 0 ||
+  row.validationViolationCount !== 0
 );
 if (failed) {
   console.error('Correctness gate failed.');
