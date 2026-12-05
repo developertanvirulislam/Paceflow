@@ -57,7 +57,7 @@ function makeRequest(
 }
 
 function minutes(value?: string): number | null {
-  if (!value || !/^\\d{2}:\\d{2}$/.test(value)) return null;
+  if (!value || !/^\d{2}:\d{2}$/.test(value)) return null;
   const [h, m] = value.split(':').map(Number);
   return h <= 23 && m <= 59 ? h * 60 + m : null;
 }
