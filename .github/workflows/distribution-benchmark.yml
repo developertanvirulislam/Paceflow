@@ -28,4 +28,4 @@ jobs:
       - name: Install dependencies
         run: npm install --ignore-scripts --no-audit --no-fund
       - name: Run deterministic distribution benchmark
-        run: npx tsx server/distribution/benchmarks/runDistributionBenchmark.ts
+        run: npx tsx server/distribution/benchmark.ts
