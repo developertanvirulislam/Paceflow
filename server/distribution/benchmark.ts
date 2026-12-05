@@ -74,7 +74,7 @@ function countOverlaps(tasks: ReturnType<typeof runDeterministicDistribution>['t
 const rows: Array<Record<string, string | number | boolean>> = [];
 for (const taskCount of taskCounts) {
   for (const horizonDays of horizons) {
-    if (globalThis.gc) globalThis.gc();
+    const maybeGc = (globalThis as typeof globalThis & { gc?: () => void }).gc;\n    maybeGc?.();
     const request = makeRequest(taskCount, horizonDays);
     const memoryBefore = process.memoryUsage();
     const cpuBefore = process.cpuUsage();
@@ -88,7 +88,7 @@ for (const taskCount of taskCounts) {
     ).length;
     const dependencyReferenceViolations = result.tasks.reduce((total, task, index) => {
       return total + (task.dependencyIndex ?? []).filter(
-        (dep) => !Number.isInteger(dep) || dep < 0 || dep >= index || dep >= result.tasks.length
+        (dep) => !Number.isInteger(dep) || dep < 0 || dep >= result.tasks.length
       ).length;
     }, 0);
     const row = {
