@@ -452,7 +452,7 @@ function executeDeterministicPipeline(params: {
     initialHorizonDays,
     Math.min(365, Math.round(Number(request.maxHorizonDays) || 180))
   );
-  const chunkDays = Math.max(1, Math.min(30, Math.round(Number(request.horizonChunkDays) || 7)));
+  const chunkDays = Math.max(1, Math.min(30, Math.round(Number(request.horizonChunkDays) || 30)));
 
   let currentDates = [...initialDates];
   let pass = runSingleHorizonPass({
