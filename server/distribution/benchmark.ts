@@ -163,6 +163,7 @@ function runSample(
       result.tasks.map((task) => ({
         sourceTaskId: task.sourceTaskId,
         targetId: task.targetId,
+        title: task.title,
         dayDate: task.dayDate,
         scheduledTime: task.scheduledTime,
         endTime: task.endTime,
