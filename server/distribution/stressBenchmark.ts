@@ -155,7 +155,7 @@ async function main() {
       `| ${columns.map(() => '---').join(' | ')} |`,
       ...rows.map((row) => `| ${columns.map((column) => String(row[column] ?? '')).join(' | ')} |`),
       '',
-    ].join('\\n');
+    ].join('\n');
     const { appendFileSync } = await import('node:fs');
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary, 'utf8');
   }
