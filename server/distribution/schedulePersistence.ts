@@ -1950,7 +1950,16 @@ export class FirestoreDistributionLockManager implements DistributionLockManager
         ) {
           return;
         }
-        tx.delete(lockRef);
+        // Retain the released record so the next acquisition can advance the
+        // fencing token instead of resetting it to 1.
+        tx.set(
+          lockRef,
+          stripUndefinedDeep({
+            ...data,
+            released: true,
+            releasedAtIso: new Date(this.nowFn()).toISOString(),
+          })
+        );
       });
     } catch {
       // Non-fatal on cleanup; TTL guarantees automatic expiration if network blips

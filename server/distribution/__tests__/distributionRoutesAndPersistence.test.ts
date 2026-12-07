@@ -822,7 +822,7 @@ test('Phase 5.7 FirestoreDistributionLockManager: blocks concurrent instances, r
 
   // 6. Instance B releasing its own lease clears the lock cleanly
   await lockMgrB.releaseLock(leaseB);
-  assert.equal(docs.has(`users/${USER_1.uid}/distributionLocks/activeMutation`), false);
+  assert.equal(docs.get(`users/${USER_1.uid}/distributionLocks/activeMutation`)?.released, true);
 });
 
 test('Phase 5.7 Topology Guard & Admin SDK Security: blocks multi-instance fallback with 503 and enforces verified email unconditionally', async () => {
@@ -3254,7 +3254,7 @@ test('FirestoreDistributionLockManager: renews long-running Apply lease via hear
   assert.equal(commitCallsDuringExpiredApply, 1);
   assert.equal(userDb.tasks.has('old_exp_pending'), true);
   assert.equal(userDb.scheduleRevisions.size, 0);
-  assert.equal(docs.has(`users/${USER_1.uid}/distributionLocks/activeMutation`), false);
+  assert.equal(docs.get(`users/${USER_1.uid}/distributionLocks/activeMutation`)?.released, true);
 
   // Retry Apply cleanly with valid lock -> recovers partial staging and completes
   client.batchFaultHook = undefined;
@@ -3617,7 +3617,7 @@ test('FirestoreDistributionLockManager: prevents concurrent Apply/Rollback mutat
     lockManager: lockMgrB,
   });
   assert.equal(applyJob2OnB.ok, true);
-  assert.equal(docs.has(`users/${USER_1.uid}/distributionLocks/activeMutation`), false);
+  assert.equal(docs.get(`users/${USER_1.uid}/distributionLocks/activeMutation`)?.released, true);
 
   // Resume stalled Instance A -> immediately rejects with 409 BEFORE batch 1 (never commits batch 1 or overwrites job1)
   resumeBatch0();
