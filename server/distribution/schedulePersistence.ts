@@ -2457,7 +2457,7 @@ export async function applyDistributionRevision(params: {
     uid: string,
     jobId: string,
     patch: Partial<DistributionJobRecord>
-  ) => updateJobWithLease(uid, jobId, patch, mutationLease);
+  ) => store.updateJob(uid, jobId, patch, mutationLease);
 
   try {
     const job = (await store.getJob(authUser.uid, initialJob.jobId)) ?? initialJob;
@@ -3162,7 +3162,7 @@ export async function rollbackDistributionRevision(params: {
     uid: string,
     jobId: string,
     patch: Partial<DistributionJobRecord>
-  ) => updateJobWithLease(uid, jobId, patch, mutationLease);
+  ) => store.updateJob(uid, jobId, patch, mutationLease);
 
   try {
     await heartbeat.assertActiveOrThrow();
