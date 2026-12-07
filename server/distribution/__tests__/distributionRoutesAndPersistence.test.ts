@@ -553,6 +553,18 @@ function createInMemoryAdminFirestore(): {
             const serialized = clone(data);
             stagedWrites.push(() => docs.set(ref.path, serialized));
           },
+          create: (ref: { path: string }, data: Record<string, unknown>) => {
+            assertNoUndefinedNested(data, ref.path);
+            const serialized = clone(data);
+            stagedWrites.push(() => {
+              if (docs.has(ref.path)) {
+                const err = new Error(`Document ${ref.path} already exists`) as Error & { code: number };
+                err.code = 6;
+                throw err;
+              }
+              docs.set(ref.path, serialized);
+            });
+          },
           delete: (ref: { path: string }) => {
             stagedWrites.push(() => docs.delete(ref.path));
           },
@@ -572,6 +584,58 @@ function createInMemoryAdminFirestore(): {
 
   return { db, docs, batchOpCounts };
 }
+
+test('ProductionDistributionFirestoreClient: atomically rejects stale distributed fencing tokens before mutation commits', async () => {
+  const { db, docs } = createInMemoryAdminFirestore();
+  const lockMgrA = new FirestoreDistributionLockManager({ db, instanceId: 'fence_inst_A' });
+  const lockMgrB = new FirestoreDistributionLockManager({ db, instanceId: 'fence_inst_B' });
+  const client = new ProductionDistributionFirestoreClient({ adminDb: db });
+  const params = {
+    uid: USER_1.uid,
+    operation: 'apply' as const,
+    jobId: 'fence_job_A',
+    revisionId: 'fence_revision_A',
+  };
+
+  const staleLease = await lockMgrA.acquireLock(params);
+  await lockMgrA.releaseLock(staleLease);
+  const currentLease = await lockMgrB.acquireLock({
+    ...params,
+    jobId: 'fence_job_B',
+    revisionId: 'fence_revision_B',
+  });
+
+  const stalePath = `users/${USER_1.uid}/tasks/stale_fenced_task`;
+  const staleOp: BatchWriteOperation = {
+    kind: 'create',
+    collection: 'tasks',
+    docId: 'stale_fenced_task',
+    relPath: stalePath,
+    data: { ownerId: USER_1.uid, title: 'Stale writer must not commit' },
+    ruleLookups: 1,
+  };
+
+  await assert.rejects(
+    () => client.commitBatch(USER_1, [staleOp], staleLease),
+    (err: unknown) =>
+      err instanceof FirestorePersistenceError &&
+      err.code === 'conflict' &&
+      err.httpStatus === 409
+  );
+  assert.equal(docs.has(stalePath), false);
+
+  const currentPath = `users/${USER_1.uid}/tasks/current_fenced_task`;
+  const currentOp: BatchWriteOperation = {
+    ...staleOp,
+    docId: 'current_fenced_task',
+    relPath: currentPath,
+    data: { ownerId: USER_1.uid, title: 'Current writer may commit' },
+  };
+  await client.commitBatch(USER_1, [currentOp], currentLease);
+  assert.equal(docs.get(currentPath)?.title, 'Current writer may commit');
+
+  await lockMgrB.releaseLock(currentLease);
+});
 
 test('Phase 5.7 FirestoreDistributionJobStore: persists jobs & >750KB chunked payloads across restarts, isolates owners, and supports rollback', async () => {
   const { db, docs } = createInMemoryAdminFirestore();

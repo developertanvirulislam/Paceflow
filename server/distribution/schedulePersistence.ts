@@ -125,7 +125,11 @@ export interface DistributionFirestoreClient {
   listRevisions(authUser: AuthenticatedFirebaseUser, limit?: number): Promise<StoredRevisionRecord[]>;
   getRevision(authUser: AuthenticatedFirebaseUser, revisionId: string): Promise<StoredRevisionRecord | null>;
   loadWorkspaceContext(authUser: AuthenticatedFirebaseUser): Promise<LoadedWorkspaceContext>;
-  commitBatch(authUser: AuthenticatedFirebaseUser, ops: BatchWriteOperation[]): Promise<void>;
+  commitBatch(
+    authUser: AuthenticatedFirebaseUser,
+    ops: BatchWriteOperation[],
+    lockLease?: DistributionLockLease
+  ): Promise<void>;
 }
 
 // Firestore REST value helpers
@@ -671,7 +675,8 @@ export class ProductionDistributionFirestoreClient implements DistributionFirest
 
   async commitBatch(
     authUser: AuthenticatedFirebaseUser,
-    ops: BatchWriteOperation[]
+    ops: BatchWriteOperation[],
+    lockLease?: DistributionLockLease
   ): Promise<void> {
     if (ops.length === 0) return;
     if (ops.length > 450) {
@@ -692,11 +697,72 @@ export class ProductionDistributionFirestoreClient implements DistributionFirest
       });
     }
 
-    if (this.adminDb) {
+    const adminDb = this.adminDb;
+    if (adminDb) {
       try {
-        const batch = this.adminDb.batch();
+        if (lockLease) {
+          if (
+            lockLease.scope !== 'distributed_firestore' ||
+            lockLease.ownerId !== authUser.uid ||
+            !Number.isFinite(lockLease.fencingToken)
+          ) {
+            throw new FirestorePersistenceError({
+              message: 'A valid distributed lock lease is required for fenced Firestore mutations.',
+              code: 'conflict',
+              httpStatus: 409,
+              path: `users/${authUser.uid}/distributionLocks/activeMutation`,
+              retryable: false,
+            });
+          }
+
+          const lockRef = adminDb.doc(
+            `users/${authUser.uid}/distributionLocks/activeMutation`
+          );
+          await adminDb.runTransaction(async (tx) => {
+            // Reading the lock in the same transaction as the task/revision writes
+            // makes Firestore reject a stale writer if a newer lease wins the race.
+            const lockSnap = await tx.get(lockRef);
+            const lockData = lockSnap.exists
+              ? (lockSnap.data() as Record<string, unknown> | undefined)
+              : undefined;
+            const expiresAtMs = Number(lockData?.expiresAtMs);
+            if (
+              !lockData ||
+              lockData.released === true ||
+              lockData.lockId !== lockLease.lockId ||
+              lockData.ownerId !== lockLease.ownerId ||
+              lockData.instanceId !== lockLease.instanceId ||
+              Number(lockData.fencingToken) !== lockLease.fencingToken ||
+              !Number.isFinite(expiresAtMs) ||
+              expiresAtMs <= Date.now()
+            ) {
+              throw new FirestorePersistenceError({
+                message: 'Distributed schedule mutation lock expired or was superseded before commit.',
+                code: 'conflict',
+                httpStatus: 409,
+                path: lockRef.path,
+                retryable: true,
+              });
+            }
+
+            for (const op of ops) {
+              const ref = adminDb.doc(op.relPath);
+              if (op.kind === 'delete') {
+                tx.delete(ref);
+              } else {
+                const docData: Record<string, unknown> = stripUndefinedDeep({ ...(op.data ?? {}) });
+                if (op.withCreatedAt) docData.createdAt = FieldValue.serverTimestamp();
+                if (op.withUpdatedAt) docData.updatedAt = FieldValue.serverTimestamp();
+                tx.create(ref, docData);
+              }
+            }
+          });
+          return;
+        }
+
+        const batch = adminDb.batch();
         for (const op of ops) {
-          const ref = this.adminDb.doc(op.relPath);
+          const ref = adminDb.doc(op.relPath);
           if (op.kind === 'delete') {
             batch.delete(ref);
           } else {
@@ -711,6 +777,16 @@ export class ProductionDistributionFirestoreClient implements DistributionFirest
       } catch (err) {
         throw classifyAdminFirestoreError(err, ops[0]?.relPath);
       }
+    }
+
+    if (lockLease) {
+      throw new FirestorePersistenceError({
+        message: 'Distributed fenced mutations require the shared Admin Firestore client.',
+        code: 'conflict',
+        httpStatus: 409,
+        path: `users/${authUser.uid}/distributionLocks/activeMutation`,
+        retryable: false,
+      });
     }
 
     if (!authUser.idToken) {
@@ -2124,8 +2200,9 @@ async function restoreReplacedSnapshots(params: {
   retiredSet: Set<string>;
   liveById: Map<string, DistributionTaskInput & Record<string, unknown>>;
   beforeBatch?: () => Promise<void>;
+  lockLease?: DistributionLockLease;
 }): Promise<string[]> {
-  const { authUser, client, validTargetIds, snapshots, retiredSet, liveById, beforeBatch } = params;
+  const { authUser, client, validTargetIds, snapshots, retiredSet, liveById, beforeBatch, lockLease } = params;
   const toRestore = snapshots.filter(
     (snap) => retiredSet.has(snap.taskId) && !liveById.has(snap.taskId)
   );
@@ -2179,7 +2256,7 @@ async function restoreReplacedSnapshots(params: {
     if (beforeBatch) {
       await beforeBatch();
     }
-    await client.commitBatch(authUser, batch);
+    await client.commitBatch(authUser, batch, lockLease);
     for (const op of batch) {
       retiredSet.delete(op.docId);
       restoredIds.push(op.docId);
@@ -2194,8 +2271,9 @@ async function deleteStagedTaskIds(params: {
   stagedSet: Set<string>;
   liveById?: Map<string, DistributionTaskInput & Record<string, unknown>>;
   beforeBatch?: () => Promise<void>;
+  lockLease?: DistributionLockLease;
 }): Promise<string[]> {
-  const { authUser, client, stagedSet, liveById, beforeBatch } = params;
+  const { authUser, client, stagedSet, liveById, beforeBatch, lockLease } = params;
   const idsToDelete = Array.from(stagedSet).filter((tid) => {
     if (!liveById) return true;
     const live = liveById.get(tid);
@@ -2216,7 +2294,7 @@ async function deleteStagedTaskIds(params: {
     if (beforeBatch) {
       await beforeBatch();
     }
-    await client.commitBatch(authUser, batch);
+    await client.commitBatch(authUser, batch, lockLease);
     for (const op of batch) {
       stagedSet.delete(op.docId);
       deletedIds.push(op.docId);
@@ -2304,6 +2382,7 @@ export async function applyDistributionRevision(params: {
     revisionId: initialJob.revisionId,
   });
   const heartbeat = createLockHeartbeatController({ lockManager, lease });
+  const mutationLease = lease.scope === 'distributed_firestore' ? lease : undefined;
 
   try {
     const job = (await store.getJob(authUser.uid, initialJob.jobId)) ?? initialJob;
@@ -2703,6 +2782,7 @@ export async function applyDistributionRevision(params: {
               stagedSet,
               liveById: currentLiveById,
               beforeBatch: () => heartbeat.assertAndRenewBeforeMutation(),
+              lockLease: mutationLease,
             });
           }
           if (retiredSet.size > 0) {
@@ -2714,6 +2794,7 @@ export async function applyDistributionRevision(params: {
               retiredSet,
               liveById: currentLiveById,
               beforeBatch: () => heartbeat.assertAndRenewBeforeMutation(),
+              lockLease: mutationLease,
             });
           }
 
@@ -2789,7 +2870,7 @@ export async function applyDistributionRevision(params: {
       await heartbeat.assertAndRenewBeforeMutation();
       const batch = createBatches[bIdx];
       try {
-        await client.commitBatch(authUser, batch);
+        await client.commitBatch(authUser, batch, mutationLease);
         for (const op of batch) stagedSet.add(op.docId);
         progress.completedCreateBatches = bIdx + 1;
         progress.stagedTaskIds = Array.from(stagedSet);
@@ -2819,7 +2900,7 @@ export async function applyDistributionRevision(params: {
       await heartbeat.assertAndRenewBeforeMutation();
       const batch = retireBatches[rIdx];
       try {
-        await client.commitBatch(authUser, batch);
+        await client.commitBatch(authUser, batch, mutationLease);
         for (const op of batch) retiredSet.add(op.docId);
         progress.completedRetireBatches = rIdx + 1;
         progress.retiredTaskIds = Array.from(retiredSet);
@@ -2858,7 +2939,7 @@ export async function applyDistributionRevision(params: {
           withCreatedAt: true,
           withUpdatedAt: false,
         },
-      ]);
+      ], mutationLease);
     } catch (err) {
       if (heartbeat.isLockLost()) {
         throw err;
@@ -3001,6 +3082,7 @@ export async function rollbackDistributionRevision(params: {
     revisionId: job.revisionId,
   });
   const heartbeat = createLockHeartbeatController({ lockManager, lease });
+  const mutationLease = lease.scope === 'distributed_firestore' ? lease : undefined;
 
   try {
     await heartbeat.assertActiveOrThrow();
@@ -3047,6 +3129,7 @@ export async function rollbackDistributionRevision(params: {
         stagedSet,
         liveById,
         beforeBatch: () => heartbeat.assertAndRenewBeforeMutation(),
+        lockLease: mutationLease,
       });
 
       restoredTaskIds = await restoreReplacedSnapshots({
@@ -3057,6 +3140,7 @@ export async function rollbackDistributionRevision(params: {
         retiredSet,
         liveById,
         beforeBatch: () => heartbeat.assertAndRenewBeforeMutation(),
+        lockLease: mutationLease,
       });
     } catch (err) {
       if (heartbeat.isLockLost()) {
@@ -3135,7 +3219,7 @@ export async function rollbackDistributionRevision(params: {
               withCreatedAt: true,
               withUpdatedAt: false,
             },
-          ]);
+          ], mutationLease);
           rollbackAuditRevisionId = rbRevId;
         } catch (rbAuditErr) {
           if (heartbeat.isLockLost()) {
