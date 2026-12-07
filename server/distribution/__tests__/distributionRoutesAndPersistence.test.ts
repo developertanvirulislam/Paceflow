@@ -27,6 +27,7 @@ import {
   type BatchWriteOperation,
   type DistributionFirestoreClient,
   type DistributionJobStore,
+  type DistributionJobRecord,
   type DistributionLockManager,
   DurableDistributionJobStore,
   FirestoreDistributionJobStore,
@@ -584,6 +585,62 @@ function createInMemoryAdminFirestore(): {
 
   return { db, docs, batchOpCounts };
 }
+
+test('FirestoreDistributionJobStore: rejects stale fencing leases before writing job progress', async () => {
+  const { db, docs } = createInMemoryAdminFirestore();
+  const store = new FirestoreDistributionJobStore({ db });
+  const lockA = new FirestoreDistributionLockManager({ db, instanceId: 'job_fence_A' });
+  const lockB = new FirestoreDistributionLockManager({ db, instanceId: 'job_fence_B' });
+  const jobId = 'fenced_progress_job';
+  const job = {
+    jobId,
+    ownerId: USER_1.uid,
+    revisionId: 'fenced_progress_revision',
+    status: 'preview_ready',
+    distributionMode: 'manual',
+    horizon: 'week',
+    unlimitedHorizon: false,
+    maxHorizonDays: 30,
+    createdAtIso: '2026-12-01T00:00:00.000Z',
+    updatedAtIso: '2026-12-01T00:00:00.000Z',
+    requestSnapshot: {
+      horizon: 'week',
+      mode: 'rebalance',
+      distributionMode: 'manual',
+      todayDate: '2026-12-01',
+      monthKey: '2026-12',
+      datesToPlan: ['2026-12-01'],
+      timeZone: 'UTC',
+      targets: [],
+      existingTasks: [],
+    },
+  } as unknown as DistributionJobRecord;
+  await store.createJob(job);
+
+  const lockParams = {
+    uid: USER_1.uid,
+    operation: 'apply' as const,
+    jobId,
+    revisionId: job.revisionId,
+  };
+  const staleLease = await lockA.acquireLock(lockParams);
+  await lockA.releaseLock(staleLease);
+  const currentLease = await lockB.acquireLock(lockParams);
+
+  const jobPath = `users/${USER_1.uid}/distributionJobs/${jobId}`;
+  await assert.rejects(
+    () => store.updateJob(USER_1.uid, jobId, { status: 'approved' }, staleLease),
+    (err: unknown) =>
+      err instanceof FirestorePersistenceError &&
+      err.code === 'conflict' &&
+      err.httpStatus === 409
+  );
+  assert.equal(docs.get(jobPath)?.status, 'preview_ready');
+
+  await store.updateJob(USER_1.uid, jobId, { status: 'applying' }, currentLease);
+  assert.equal(docs.get(jobPath)?.status, 'applying');
+  await lockB.releaseLock(currentLease);
+});
 
 test('ProductionDistributionFirestoreClient: atomically rejects stale distributed fencing tokens before mutation commits', async () => {
   const { db, docs } = createInMemoryAdminFirestore();
