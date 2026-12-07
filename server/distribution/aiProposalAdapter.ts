@@ -65,6 +65,8 @@ export function getAIProviderAvailability(
   };
 }
 
+const MAX_AI_PROPOSAL_MINUTES = 240;
+
 const AIProposalItemSchema = z.object({
   targetId: z.string().min(1).max(128),
   title: z.string().min(2).max(200),
@@ -168,7 +170,8 @@ function sanitizeTargetProposals(
     title: prop.title.trim().slice(0, 200) || target.title,
     plannedUnits: Math.max(0.1, Number(prop.plannedUnits.toFixed(2))),
     unitLabel: prop.unitLabel.trim().slice(0, 60) || target.unitLabel || 'unit',
-    estimatedMinutes: Math.min(240, Math.max(10, Math.round(prop.estimatedMinutes))),
+    // The schema accepts provider estimates up to 720 minutes, but each generated task is capped at 240 minutes.
+    estimatedMinutes: Math.min(MAX_AI_PROPOSAL_MINUTES, Math.max(10, Math.round(prop.estimatedMinutes))),
     dependsOnIndices: dagDeps[idx].length > 0 ? dagDeps[idx] : undefined,
     rationale: prop.rationale.trim().slice(0, 400) || `Actionable step for ${target.title}.`,
     splittable: prop.splittable,
@@ -252,6 +255,7 @@ export async function generateAIProposals(
     '- Never create vague tasks like "Work on business". Create concrete actions.',
     '- Keep Fabricode and Tara (and separate business subcategories) strictly separate by targetId and subcategory; never merge Fabricode and Tara work into a combined task.',
     '- Match the language of each target (Bangla or English).',
+    '- Keep each proposed task between 10 and 240 minutes. Split longer work into multiple concrete tasks.',
     '- For small targets (<= 45 minutes total), propose a single concise task.',
   ].join('\n');
 
