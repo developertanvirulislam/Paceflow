@@ -49,6 +49,8 @@ jobs:
         run: npm run benchmark:distribution:firestore-io
       - name: Run distribution stress benchmark
         run: npm run benchmark:distribution:stress
+      - name: Run classification microbenchmark
+        run: npm run benchmark:distribution:classification
       - name: Upload benchmark results
         if: always()
         uses: actions/upload-artifact@v4
@@ -58,5 +60,6 @@ jobs:
             artifacts/distribution-benchmark.json
             artifacts/distribution-firestore-io-benchmark.json
             artifacts/distribution-stress-benchmark.json
+            artifacts/distribution-classification-benchmark.json
           if-no-files-found: warn
           retention-days: 14
