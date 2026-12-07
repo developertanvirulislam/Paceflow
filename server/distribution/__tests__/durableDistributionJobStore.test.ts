@@ -87,3 +87,39 @@ test('Durable distribution job store skips corrupt records without losing valid 
     assert.deepEqual(diagnostics.corruptFileNames, ['corrupt_record.json']);
   });
 });
+
+test('Durable distribution job store rejects failed creates without exposing unsaved jobs', async () => {
+  const blockedDir = path.join(os.tmpdir(), `paceflow-blocked-store-${process.pid}-${Date.now()}`);
+  fs.writeFileSync(blockedDir, 'not a directory', 'utf8');
+  try {
+    const store = new DurableDistributionJobStore({ dir: blockedDir });
+    await assert.rejects(store.createJob(makeJob()));
+    assert.equal(await store.getJob('owner_restart_test', 'job_restart_test'), null);
+    assert.equal(store.getDiagnostics().writeErrorCount, 2);
+  } finally {
+    fs.rmSync(blockedDir, { force: true });
+  }
+});
+
+test('Durable distribution job store restores prior in-memory state when updates cannot be persisted', async () => {
+  await withTempDirectory(async (dir) => {
+    const store = new DurableDistributionJobStore({ dir });
+    await store.createJob(makeJob());
+
+    const movedDir = `${dir}.moved`;
+    fs.renameSync(dir, movedDir);
+    fs.writeFileSync(dir, 'not a directory', 'utf8');
+    try {
+      await assert.rejects(
+        store.updateJob('owner_restart_test', 'job_restart_test', { status: 'apply_failed' })
+      );
+      const stillStored = await store.getJob('owner_restart_test', 'job_restart_test');
+      assert.equal(stillStored?.status, 'preview_ready');
+      assert.equal(store.getDiagnostics().writeErrorCount, 1);
+    } finally {
+      fs.rmSync(dir, { force: true });
+      fs.renameSync(movedDir, dir);
+    }
+  });
+});
+
