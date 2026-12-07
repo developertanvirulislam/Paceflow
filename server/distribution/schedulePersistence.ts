@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { FieldPath, FieldValue, getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { FieldPath, FieldValue, getFirestore, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import type { PerformanceProfile } from '../../shared/adaptiveLearning.ts';
 import type { AvailabilityMode, CapacityBusyBlockInput } from '../../shared/capacityEngine.ts';
 import type { ClassRoutine, ClassScheduleException, WeekdayNumber } from '../../shared/classRoutine.ts';
@@ -936,7 +936,8 @@ export interface DistributionJobStore {
   updateJob(
     uid: string,
     jobId: string,
-    patch: Partial<DistributionJobRecord>
+    patch: Partial<DistributionJobRecord>,
+    lockLease?: DistributionLockLease
   ): Promise<DistributionJobRecord | null>;
   getDiagnostics?(): DistributionJobStoreDiagnostics;
 }
@@ -1393,7 +1394,56 @@ export class FirestoreDistributionJobStore implements DistributionJobStore {
     return doc as unknown as DistributionJobRecord;
   }
 
-  private async writeJobRecord(uid: string, job: DistributionJobRecord): Promise<DistributionJobRecord> {
+  private async assertLeaseInTransaction(
+    tx: Transaction,
+    uid: string,
+    lease: DistributionLockLease
+  ): Promise<void> {
+    if (
+      lease.scope !== 'distributed_firestore' ||
+      lease.ownerId !== uid ||
+      !Number.isFinite(lease.fencingToken)
+    ) {
+      throw new FirestorePersistenceError({
+        message: 'A valid distributed lock lease is required for fenced job updates.',
+        code: 'conflict',
+        httpStatus: 409,
+        path: `users/${uid}/distributionLocks/activeMutation`,
+        retryable: false,
+      });
+    }
+
+    const lockRef = this.db.doc(`users/${uid}/distributionLocks/activeMutation`);
+    const lockSnap = await tx.get(lockRef);
+    const lockData = lockSnap.exists
+      ? (lockSnap.data() as Record<string, unknown> | undefined)
+      : undefined;
+    const expiresAtMs = Number(lockData?.expiresAtMs);
+    if (
+      !lockData ||
+      lockData.released === true ||
+      lockData.lockId !== lease.lockId ||
+      lockData.ownerId !== lease.ownerId ||
+      lockData.instanceId !== lease.instanceId ||
+      Number(lockData.fencingToken) !== lease.fencingToken ||
+      !Number.isFinite(expiresAtMs) ||
+      expiresAtMs <= Date.now()
+    ) {
+      throw new FirestorePersistenceError({
+        message: 'Distributed job update lock expired or was superseded before commit.',
+        code: 'conflict',
+        httpStatus: 409,
+        path: lockRef.path,
+        retryable: true,
+      });
+    }
+  }
+
+  private async writeJobRecord(
+    uid: string,
+    job: DistributionJobRecord,
+    lockLease?: DistributionLockLease
+  ): Promise<DistributionJobRecord> {
     const ref = this.jobDocRef(uid, job.jobId);
     const cleaned = stripUndefinedDeep<DistributionJobRecord>({
       ...job,
@@ -1410,7 +1460,14 @@ export class FirestoreDistributionJobStore implements DistributionJobStore {
     const inlineSize = Buffer.byteLength(JSON.stringify(inlineDoc), 'utf8');
     try {
       if (inlineSize <= MAX_INLINE_FIRESTORE_JOB_BYTES) {
-        await ref.set(inlineDoc);
+        if (lockLease) {
+          await this.db.runTransaction(async (tx) => {
+            await this.assertLeaseInTransaction(tx, uid, lockLease);
+            tx.set(ref, inlineDoc);
+          });
+        } else {
+          await ref.set(inlineDoc);
+        }
       } else {
         const envelope: ChunkedJobPayloadEnvelope = {
           requestSnapshot: cleaned.requestSnapshot,
@@ -1495,14 +1552,26 @@ export class FirestoreDistributionJobStore implements DistributionJobStore {
 
         const chunksCol = ref.collection('chunks');
         for (const chunkBatch of chunkBatches) {
-          const batch = this.db.batch();
-          for (const item of chunkBatch.items) {
-            batch.set(chunksCol.doc(`chunk_${item.idx}`), item.docData);
+          if (lockLease) {
+            await this.db.runTransaction(async (tx) => {
+              await this.assertLeaseInTransaction(tx, uid, lockLease);
+              for (const item of chunkBatch.items) {
+                tx.set(chunksCol.doc(`chunk_${item.idx}`), item.docData);
+              }
+              if (chunkBatch.includeParent) {
+                tx.set(ref, lightweightDoc);
+              }
+            });
+          } else {
+            const batch = this.db.batch();
+            for (const item of chunkBatch.items) {
+              batch.set(chunksCol.doc(`chunk_${item.idx}`), item.docData);
+            }
+            if (chunkBatch.includeParent) {
+              batch.set(ref, lightweightDoc);
+            }
+            await batch.commit();
           }
-          if (chunkBatch.includeParent) {
-            batch.set(ref, lightweightDoc);
-          }
-          await batch.commit();
         }
       }
       this.lastWriteAtIso = new Date().toISOString();
@@ -1608,7 +1677,8 @@ export class FirestoreDistributionJobStore implements DistributionJobStore {
   async updateJob(
     uid: string,
     jobId: string,
-    patch: Partial<DistributionJobRecord>
+    patch: Partial<DistributionJobRecord>,
+    lockLease?: DistributionLockLease
   ): Promise<DistributionJobRecord | null> {
     const existing = await this.getJob(uid, jobId);
     if (!existing || existing.ownerId !== uid) return null;
@@ -1620,7 +1690,7 @@ export class FirestoreDistributionJobStore implements DistributionJobStore {
       createdAtIso: existing.createdAtIso,
       updatedAtIso: new Date().toISOString(),
     };
-    return this.writeJobRecord(uid, updated);
+    return this.writeJobRecord(uid, updated, lockLease);
   }
 }
 
