@@ -43,6 +43,7 @@ async function runSample(taskCount: number, horizonDays: number): Promise<Sample
     execArgv: process.execArgv,
   });
 
+  let sampler: ReturnType<typeof setInterval> | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('Stress benchmark worker did not become ready.')), 30_000);
@@ -56,8 +57,7 @@ async function runSample(taskCount: number, horizonDays: number): Promise<Sample
 
     const baselineRssMB = process.memoryUsage.rss() / 1048576;
     let sampledPeakRssMB = baselineRssMB;
-    const samplingStartedAt = performance.now();
-    const sampler = setInterval(() => {
+    sampler = setInterval(() => {
       sampledPeakRssMB = Math.max(sampledPeakRssMB, process.memoryUsage.rss() / 1048576);
     }, 10);
 
@@ -76,13 +76,15 @@ async function runSample(taskCount: number, horizonDays: number): Promise<Sample
     });
 
     sampledPeakRssMB = Math.max(sampledPeakRssMB, process.memoryUsage.rss() / 1048576);
-    clearInterval(sampler);
+    if (sampler) clearInterval(sampler);
+    sampler = undefined;
     return {
       ...metrics,
       sampledPeakRssMB: Number(sampledPeakRssMB.toFixed(2)),
       sampledPeakRssDeltaMB: Number((sampledPeakRssMB - baselineRssMB).toFixed(2)),
     };
   } finally {
+    if (sampler) clearInterval(sampler);
     await worker.terminate();
   }
 }
