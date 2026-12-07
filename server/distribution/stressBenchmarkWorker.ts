@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { parentPort, workerData } from 'node:worker_threads';
 import { createDefaultSleepSchedule } from '../../shared/sleepSchedule.ts';
 import { runDeterministicDistribution } from './orchestrator.ts';
@@ -46,7 +47,7 @@ function makeRequest(count: number, days: number): DistributionEngineRequest {
 }
 
 function minutes(value?: string): number | null {
-  if (!value || !/^\\d{2}:\\d{2}$/.test(value)) return null;
+  if (!value || !/^\d{2}:\d{2}$/.test(value)) return null;
   const [hours, mins] = value.split(':').map(Number);
   return hours <= 23 && mins <= 59 ? hours * 60 + mins : null;
 }
