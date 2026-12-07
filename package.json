@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "benchmark:distribution": "tsx server/distribution/benchmark.ts"
+    "benchmark:distribution": "tsx server/distribution/benchmark.ts",
+    "test:distribution": "tsx --test server/distribution/__tests__/*.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
