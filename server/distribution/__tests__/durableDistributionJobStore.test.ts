@@ -18,7 +18,7 @@ function makeJob(overrides: Partial<DistributionJobRecord> = {}): DistributionJo
     distributionMode: 'manual',
     horizon: 'week',
     unlimitedHorizon: false,
-    requestSnapshot: {} as DistributionJobRecord['requestSnapshot'],
+    requestSnapshot: {} as unknown as DistributionJobRecord['requestSnapshot'],
     createdAtIso: now,
     updatedAtIso: now,
     ...overrides,
