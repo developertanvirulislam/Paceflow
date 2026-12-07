@@ -3105,9 +3105,9 @@ export async function rollbackDistributionRevision(params: {
   rollbackAuditRevisionId?: string;
   job: DistributionJobRecord;
 }> {
-  const { authUser, job, store, client } = params;
+  const { authUser, job: initialJob, store, client } = params;
   const lockManager = params.lockManager ?? defaultInProcessLockManager;
-  if (job.ownerId !== authUser.uid) {
+  if (initialJob.ownerId !== authUser.uid) {
     throw new FirestorePersistenceError({
       message: 'Forbidden: revision does not belong to authenticated user.',
       code: 'permission_denied',
@@ -3128,36 +3128,11 @@ export async function rollbackDistributionRevision(params: {
     });
   }
 
-  if (job.status === 'rolled_back') {
-    return {
-      rolledBack: true,
-      alreadyRolledBack: true,
-      deletedStagedTaskIds: [],
-      restoredTaskIds: [],
-      job,
-    };
-  }
-
-  const hasProgressToRollback = Boolean(
-    job.applyProgress &&
-      (job.applyProgress.stagedTaskIds.length > 0 ||
-        job.applyProgress.retiredTaskIds.length > 0 ||
-        job.applyProgress.activatedAtIso)
-  );
-  if (job.status === 'preview_ready' && !hasProgressToRollback) {
-    throw new FirestorePersistenceError({
-      message: 'This revision has not been applied yet; nothing to roll back.',
-      code: 'conflict',
-      httpStatus: 409,
-      retryable: false,
-    });
-  }
-
   const lease = await lockManager.acquireLock({
     uid: authUser.uid,
     operation: 'rollback',
-    jobId: job.jobId,
-    revisionId: job.revisionId,
+    jobId: initialJob.jobId,
+    revisionId: initialJob.revisionId,
   });
   const heartbeat = createLockHeartbeatController({ lockManager, lease });
   const mutationLease = lease.scope === 'distributed_firestore' ? lease : undefined;
@@ -3169,6 +3144,43 @@ export async function rollbackDistributionRevision(params: {
 
   try {
     await heartbeat.assertActiveOrThrow();
+
+    // The route may have loaded this job before another Apply finished. Always
+    // reload authoritative progress after acquiring the per-user mutation lock.
+    const job = (await store.getJob(authUser.uid, initialJob.jobId)) ?? initialJob;
+    if (job.ownerId !== authUser.uid) {
+      throw new FirestorePersistenceError({
+        message: 'Forbidden: revision does not belong to authenticated user.',
+        code: 'permission_denied',
+        httpStatus: 403,
+        retryable: false,
+      });
+    }
+
+    if (job.status === 'rolled_back') {
+      return {
+        rolledBack: true,
+        alreadyRolledBack: true,
+        deletedStagedTaskIds: [],
+        restoredTaskIds: [],
+        job,
+      };
+    }
+
+    const hasProgressToRollback = Boolean(
+      job.applyProgress &&
+        (job.applyProgress.stagedTaskIds.length > 0 ||
+          job.applyProgress.retiredTaskIds.length > 0 ||
+          job.applyProgress.activatedAtIso)
+    );
+    if (job.status === 'preview_ready' && !hasProgressToRollback) {
+      throw new FirestorePersistenceError({
+        message: 'This revision has not been applied yet; nothing to roll back.',
+        code: 'conflict',
+        httpStatus: 409,
+        retryable: false,
+      });
+    }
 
     const [liveTasks, liveTargets] = await Promise.all([
       client.listTasks(authUser),
