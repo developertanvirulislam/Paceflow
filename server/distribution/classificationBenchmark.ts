@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { hasExtendableUnscheduledWork } from './orchestrator.ts';
 
@@ -112,7 +112,7 @@ function baselineHasExtendableUnscheduledWork(params: {
     }
     const fixedSleepCollision = pass.optimization.unplacedSessions.some((unplaced) => {
       const session = unplaced.session as Record<string, unknown>;
-      return session.workKey === workKey && item.isFixedTime && unplaced.reasonCode === 'sleep_protected_overlap';
+      return session.workKey === workKey && Boolean(item.isFixedTime) && unplaced.reasonCode === 'sleep_protected_overlap';
     });
     if (fixedSleepCollision) {
       hardBlockedCache.set(workKey, true);
@@ -203,8 +203,7 @@ function main() {
       '| ---: | ---: | ---: | ---: | :---: |',
       ...rows.map((row) => `| ${row.taskCount} | ${row.baselineMedianMs} | ${row.optimizedMedianMs} | ${row.speedup}x | ${row.parityPassed ? 'pass' : 'fail'} |`),
       '',
-    ].join('\\n');
-    const { appendFileSync } = require('node:fs');
+    ].join('\n');
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines, 'utf8');
   }
   if (failed) process.exitCode = 1;
