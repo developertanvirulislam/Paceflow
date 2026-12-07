@@ -41,6 +41,8 @@ jobs:
         run: npm install --ignore-scripts --no-audit --no-fund --legacy-peer-deps
       - name: TypeScript validation
         run: npm run lint
+      - name: Run distribution unit tests
+        run: npm run test:distribution
       - name: Run deterministic distribution benchmark
         run: npm run benchmark:distribution
       - name: Upload benchmark results
