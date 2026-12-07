@@ -310,7 +310,7 @@ function runSingleHorizonPass(params: {
   };
 }
 
-function hasExtendableUnscheduledWork(params: {
+export function hasExtendableUnscheduledWork(params: {
   pass: ReturnType<typeof runSingleHorizonPass>;
   lastHorizonDate: string;
 }): boolean {

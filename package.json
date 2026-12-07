@@ -13,7 +13,8 @@
     "benchmark:distribution": "tsx server/distribution/benchmark.ts",
     "benchmark:distribution:firestore-io": "tsx server/distribution/firestoreIoBenchmark.ts",
     "test:distribution": "tsx --test server/distribution/__tests__/*.test.ts",
-    "benchmark:distribution:stress": "tsx server/distribution/stressBenchmark.ts"
+    "benchmark:distribution:stress": "tsx server/distribution/stressBenchmark.ts",
+    "benchmark:distribution:classification": "tsx server/distribution/classificationBenchmark.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
