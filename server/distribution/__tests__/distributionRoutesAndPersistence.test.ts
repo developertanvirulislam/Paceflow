@@ -3177,6 +3177,93 @@ test('FirestoreDistributionJobStore: safely chunks >499 chunks across multiple W
   assert.equal(hydratedByRev.requestSnapshot.situationNote, largeNote);
 });
 
+test('Rollback reloads current Apply progress after acquiring the lock instead of using a stale preview snapshot', async () => {
+  const { db } = createInMemoryAdminFirestore();
+  const store = new FirestoreDistributionJobStore({ db });
+  const client = new MockDistributionFirestoreClient();
+  const userDb = client.ensureUser(USER_1.uid);
+  userDb.targets.set('tgt_stale_rollback', {
+    id: 'tgt_stale_rollback',
+    ownerId: USER_1.uid,
+    title: 'Stale Rollback Target',
+    category: 'skills',
+    unitLabel: 'task',
+    totalUnits: 1,
+    completedUnits: 0,
+    priority: 'high',
+    paused: false,
+    notes: '',
+    defaultSessionMinutes: 20,
+    splittable: false,
+  });
+  userDb.tasks.set('old_stale_rollback', {
+    id: 'old_stale_rollback',
+    ownerId: USER_1.uid,
+    targetId: 'tgt_stale_rollback',
+    monthKey: '2026-12',
+    dayDate: '2026-12-02',
+    title: 'Prior Pending Task',
+    category: 'skills',
+    plannedUnits: 1,
+    completedUnits: 0,
+    unitLabel: 'task',
+    estimatedMinutes: 20,
+    timeBlock: 'morning',
+    isDone: false,
+    status: 'pending',
+    aiRationale: 'Prior schedule',
+  });
+
+  const lockManager = new FirestoreDistributionLockManager({ db, instanceId: 'stale_rb_inst' });
+  const server = await withDistributionServer({ client, store, lockManager });
+  let stalePreviewJob: DistributionJobRecord | null = null;
+  try {
+    const preview = await apiJson(server.baseUrl, '/api/distribution/preview', {
+      method: 'POST',
+      token: USER_1.idToken,
+      body: {
+        horizon: 'week',
+        todayDate: '2026-12-02',
+        datesToPlan: ['2026-12-02', '2026-12-03'],
+        availableMinutes: 300,
+        loadFromFirestore: true,
+      },
+    });
+    assert.equal(preview.status, 200);
+    stalePreviewJob = await store.getJob(USER_1.uid, String(preview.json.jobId));
+    assert.ok(stalePreviewJob);
+    assert.equal(stalePreviewJob!.status, 'preview_ready');
+    assert.equal(stalePreviewJob!.applyProgress, undefined);
+  } finally {
+    await server.close();
+  }
+
+  const applied = await applyDistributionRevision({
+    authUser: USER_1,
+    job: stalePreviewJob!,
+    store,
+    client,
+    lockManager,
+  });
+  assert.equal(applied.ok, true);
+  assert.equal((await store.getJob(USER_1.uid, stalePreviewJob!.jobId))?.status, 'approved');
+  assert.equal(userDb.tasks.has('old_stale_rollback'), false);
+
+  // Deliberately pass the pre-Apply preview object. Rollback must reload the
+  // approved job's complete snapshots and progress after it acquires the lock.
+  const rolledBack = await rollbackDistributionRevision({
+    authUser: USER_1,
+    job: stalePreviewJob!,
+    store,
+    client,
+    lockManager,
+  });
+  assert.equal(rolledBack.rolledBack, true);
+  assert.equal(rolledBack.job.status, 'rolled_back');
+  assert.equal(userDb.tasks.has('old_stale_rollback'), true);
+  assert.equal(userDb.tasks.size, 1);
+});
+
 test('FirestoreDistributionLockManager: renews long-running Apply lease via heartbeat, aborts on Apply lock expiry, and recovers cleanly', async () => {
   let fakeNowMs = Date.parse('2026-12-02T09:00:00Z');
   const { db, docs } = createInMemoryAdminFirestore();
