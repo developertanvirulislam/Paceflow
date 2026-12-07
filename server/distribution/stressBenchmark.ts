@@ -1,6 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
-import { performance } from 'node:perf_hooks';
 
 const taskCounts = [1000, 2500, 5000];
 const horizons = [7, 30, 90];
