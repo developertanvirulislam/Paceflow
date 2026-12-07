@@ -27,6 +27,7 @@ import {
   type BatchWriteOperation,
   type DistributionFirestoreClient,
   type DistributionJobStore,
+  type DistributionJobRecord,
   type DistributionLockManager,
   DurableDistributionJobStore,
   FirestoreDistributionJobStore,
@@ -584,6 +585,62 @@ function createInMemoryAdminFirestore(): {
 
   return { db, docs, batchOpCounts };
 }
+
+test('FirestoreDistributionJobStore: rejects stale fencing leases before writing job progress', async () => {
+  const { db, docs } = createInMemoryAdminFirestore();
+  const store = new FirestoreDistributionJobStore({ db });
+  const lockA = new FirestoreDistributionLockManager({ db, instanceId: 'job_fence_A' });
+  const lockB = new FirestoreDistributionLockManager({ db, instanceId: 'job_fence_B' });
+  const jobId = 'fenced_progress_job';
+  const job = {
+    jobId,
+    ownerId: USER_1.uid,
+    revisionId: 'fenced_progress_revision',
+    status: 'preview_ready',
+    distributionMode: 'manual',
+    horizon: 'week',
+    unlimitedHorizon: false,
+    maxHorizonDays: 30,
+    createdAtIso: '2026-12-01T00:00:00.000Z',
+    updatedAtIso: '2026-12-01T00:00:00.000Z',
+    requestSnapshot: {
+      horizon: 'week',
+      mode: 'rebalance',
+      distributionMode: 'manual',
+      todayDate: '2026-12-01',
+      monthKey: '2026-12',
+      datesToPlan: ['2026-12-01'],
+      timeZone: 'UTC',
+      targets: [],
+      existingTasks: [],
+    },
+  } as unknown as DistributionJobRecord;
+  await store.createJob(job);
+
+  const lockParams = {
+    uid: USER_1.uid,
+    operation: 'apply' as const,
+    jobId,
+    revisionId: job.revisionId,
+  };
+  const staleLease = await lockA.acquireLock(lockParams);
+  await lockA.releaseLock(staleLease);
+  const currentLease = await lockB.acquireLock(lockParams);
+
+  const jobPath = `users/${USER_1.uid}/distributionJobs/${jobId}`;
+  await assert.rejects(
+    () => store.updateJob(USER_1.uid, jobId, { status: 'approved' }, staleLease),
+    (err: unknown) =>
+      err instanceof FirestorePersistenceError &&
+      err.code === 'conflict' &&
+      err.httpStatus === 409
+  );
+  assert.equal(docs.get(jobPath)?.status, 'preview_ready');
+
+  await store.updateJob(USER_1.uid, jobId, { status: 'applying' }, currentLease);
+  assert.equal(docs.get(jobPath)?.status, 'applying');
+  await lockB.releaseLock(currentLease);
+});
 
 test('ProductionDistributionFirestoreClient: atomically rejects stale distributed fencing tokens before mutation commits', async () => {
   const { db, docs } = createInMemoryAdminFirestore();
@@ -3121,8 +3178,9 @@ test('FirestoreDistributionJobStore: safely chunks >499 chunks across multiple W
 });
 
 test('FirestoreDistributionLockManager: renews long-running Apply lease via heartbeat, aborts on Apply lock expiry, and recovers cleanly', async () => {
+  let fakeNowMs = Date.parse('2026-12-02T09:00:00Z');
   const { db, docs } = createInMemoryAdminFirestore();
-  const store = new FirestoreDistributionJobStore({ db });
+  const store = new FirestoreDistributionJobStore({ db, nowFn: () => fakeNowMs });
   const client = new MockDistributionFirestoreClient();
   const userDb = client.ensureUser(USER_1.uid);
 
@@ -3279,7 +3337,7 @@ test('FirestoreDistributionLockManager: renews long-running Apply lease via hear
     await serverExp.close();
   }
 
-  let fakeNowMs = Date.parse('2026-12-02T09:00:00Z');
+  fakeNowMs = Date.parse('2026-12-02T09:00:00Z');
   const expLockMgr = new FirestoreDistributionLockManager({
     db,
     instanceId: 'exp_inst_A',
@@ -3337,8 +3395,9 @@ test('FirestoreDistributionLockManager: renews long-running Apply lease via hear
 });
 
 test('FirestoreDistributionLockManager: halts Rollback immediately on lock expiry during delete and restore batch loops', async () => {
+  let fakeNowMs = Date.parse('2026-12-02T10:00:00Z');
   const { db } = createInMemoryAdminFirestore();
-  const store = new FirestoreDistributionJobStore({ db });
+  const store = new FirestoreDistributionJobStore({ db, nowFn: () => fakeNowMs });
   const client = new MockDistributionFirestoreClient();
   const userDb = client.ensureUser(USER_1.uid);
 
@@ -3377,7 +3436,7 @@ test('FirestoreDistributionLockManager: halts Rollback immediately on lock expir
     });
   }
 
-  let fakeNowMs = Date.parse('2026-12-02T10:00:00Z');
+  fakeNowMs = Date.parse('2026-12-02T10:00:00Z');
   const lockMgr = new FirestoreDistributionLockManager({
     db,
     instanceId: 'rb_exp_inst',
@@ -3487,8 +3546,9 @@ test('FirestoreDistributionLockManager: halts Rollback immediately on lock expir
 });
 
 test('FirestoreDistributionLockManager: prevents concurrent Apply/Rollback mutations across instances and safely recovers superseded stale locks', async () => {
+  let fakeNowMs = Date.parse('2026-12-02T11:00:00Z');
   const { db, docs } = createInMemoryAdminFirestore();
-  const store = new FirestoreDistributionJobStore({ db });
+  const store = new FirestoreDistributionJobStore({ db, nowFn: () => fakeNowMs });
   const client = new MockDistributionFirestoreClient();
   const userDb1 = client.ensureUser(USER_1.uid);
   const userDb2 = client.ensureUser(USER_2.uid);
@@ -3522,7 +3582,7 @@ test('FirestoreDistributionLockManager: prevents concurrent Apply/Rollback mutat
     notes: '',
   });
 
-  let fakeNowMs = Date.parse('2026-12-02T11:00:00Z');
+  fakeNowMs = Date.parse('2026-12-02T11:00:00Z');
   const lockMgrA = new FirestoreDistributionLockManager({
     db,
     instanceId: 'conc_inst_A',
