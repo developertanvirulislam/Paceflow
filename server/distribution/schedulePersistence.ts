@@ -1250,6 +1250,7 @@ export class FirestoreDistributionJobStore implements DistributionJobStore {
   private readonly chunkSizeChars: number;
   private readonly maxBatchOps: number;
   private readonly maxBatchBytes: number;
+  private readonly nowFn: () => number;
   private lastWriteAtIso?: string;
   private writeErrorCount = 0;
 
@@ -1260,6 +1261,7 @@ export class FirestoreDistributionJobStore implements DistributionJobStore {
       chunkSizeChars?: number;
       maxBatchOps?: number;
       maxBatchBytes?: number;
+      nowFn?: () => number;
     } = {}
   ) {
     if (options.db) {
@@ -1268,6 +1270,7 @@ export class FirestoreDistributionJobStore implements DistributionJobStore {
       const cfg = getFirebaseAppletConfig();
       this.db = getFirestore(getFirebaseAdminApp(), cfg.firestoreDatabaseId);
     }
+    this.nowFn = options.nowFn ?? (() => Date.now());
     this.lockTtlMs = Math.max(5_000, options.lockTtlMs ?? DEFAULT_DISTRIBUTION_LOCK_TTL_MS);
     this.chunkSizeChars = Math.max(500, Math.floor(options.chunkSizeChars ?? FIRESTORE_JOB_CHUNK_CHARS));
     this.maxBatchOps = Math.min(490, Math.max(2, Math.floor(options.maxBatchOps ?? FIRESTORE_JOB_MAX_BATCH_OPS)));
@@ -1427,7 +1430,7 @@ export class FirestoreDistributionJobStore implements DistributionJobStore {
       lockData.instanceId !== lease.instanceId ||
       Number(lockData.fencingToken) !== lease.fencingToken ||
       !Number.isFinite(expiresAtMs) ||
-      expiresAtMs <= Date.now()
+      expiresAtMs <= this.nowFn()
     ) {
       throw new FirestorePersistenceError({
         message: 'Distributed job update lock expired or was superseded before commit.',
