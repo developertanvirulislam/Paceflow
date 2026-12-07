@@ -3,6 +3,8 @@ import test from 'node:test';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   createDefaultDistributionPersistence,
+  DurableDistributionJobStore,
+  InProcessDistributionLockManager,
   FirestoreDistributionJobStore,
   FirestoreDistributionLockManager,
   ProductionDistributionFirestoreClient,
