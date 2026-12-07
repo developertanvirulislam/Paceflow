@@ -1019,7 +1019,6 @@ export class DurableDistributionJobStore implements DistributionJobStore {
       fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       this.atomicWriteJson(this.fileFor(job.jobId), job);
       const nowIso = new Date().toISOString();
-      this.lastWriteAtIso = nowIso;
       const meta: StoreMetaManifest = {
         schemaVersion: 1,
         instanceId: this.instanceId,
@@ -1028,15 +1027,24 @@ export class DurableDistributionJobStore implements DistributionJobStore {
         jobCount: this.jobs.size,
       };
       this.atomicWriteJson(this.metaFilePath(), meta);
-    } catch {
+      this.lastWriteAtIso = nowIso;
+    } catch (err) {
       this.writeErrorCount++;
+      throw err;
     }
   }
 
   async createJob(job: DistributionJobRecord): Promise<DistributionJobRecord> {
+    const previous = this.jobs.get(job.jobId);
     this.jobs.set(job.jobId, job);
-    this.persist(job);
-    return job;
+    try {
+      this.persist(job);
+      return job;
+    } catch (err) {
+      if (previous) this.jobs.set(job.jobId, previous);
+      else this.jobs.delete(job.jobId);
+      throw err;
+    }
   }
 
   async getJob(uid: string, jobId: string): Promise<DistributionJobRecord | null> {
@@ -1098,8 +1106,13 @@ export class DurableDistributionJobStore implements DistributionJobStore {
       updatedAtIso: new Date().toISOString(),
     };
     this.jobs.set(jobId, updated);
-    this.persist(updated);
-    return updated;
+    try {
+      this.persist(updated);
+      return updated;
+    } catch (err) {
+      this.jobs.set(jobId, existing);
+      throw err;
+    }
   }
 }
 
