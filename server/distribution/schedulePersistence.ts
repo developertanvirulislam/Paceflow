@@ -2453,6 +2453,11 @@ export async function applyDistributionRevision(params: {
   });
   const heartbeat = createLockHeartbeatController({ lockManager, lease });
   const mutationLease = lease.scope === 'distributed_firestore' ? lease : undefined;
+  const updateJobWithLease = (
+    uid: string,
+    jobId: string,
+    patch: Partial<DistributionJobRecord>
+  ) => updateJobWithLease(uid, jobId, patch, mutationLease);
 
   try {
     const job = (await store.getJob(authUser.uid, initialJob.jobId)) ?? initialJob;
@@ -2505,7 +2510,7 @@ export async function applyDistributionRevision(params: {
     ]);
 
     if (existingRollbackAudit) {
-      await store.updateJob(authUser.uid, job.jobId, {
+      await updateJobWithLease(authUser.uid, job.jobId, {
         status: 'rolled_back',
         approvedAtIso: undefined,
       });
@@ -2519,7 +2524,7 @@ export async function applyDistributionRevision(params: {
 
     if (existingRevision) {
       const finalized =
-        (await store.updateJob(authUser.uid, job.jobId, {
+        (await updateJobWithLease(authUser.uid, job.jobId, {
           status: 'approved',
           approvedAtIso: job.approvedAtIso || new Date().toISOString(),
           applyProgress: {
@@ -2739,7 +2744,7 @@ export async function applyDistributionRevision(params: {
           ...deterministicTaskIds.filter((tid) => liveTaskById.has(tid)),
         ])
       );
-      await store.updateJob(authUser.uid, job.jobId, {
+      await updateJobWithLease(authUser.uid, job.jobId, {
         status: 'apply_failed',
         error: preflightErrors[0],
         errorCode: 'validation_failed',
@@ -2815,7 +2820,7 @@ export async function applyDistributionRevision(params: {
 
     await heartbeat.assertAndRenewBeforeMutation();
     let currentJob =
-      (await store.updateJob(authUser.uid, job.jobId, {
+      (await updateJobWithLease(authUser.uid, job.jobId, {
         status: 'applying',
         error: undefined,
         errorCode: undefined,
@@ -2900,7 +2905,7 @@ export async function applyDistributionRevision(params: {
       progress.lastErrorCode = pErr.code;
 
       const failedJob =
-        (await store.updateJob(authUser.uid, job.jobId, {
+        (await updateJobWithLease(authUser.uid, job.jobId, {
           status: 'apply_failed',
           error: combinedErrorMessage,
           errorCode: pErr.code,
@@ -2946,7 +2951,7 @@ export async function applyDistributionRevision(params: {
         progress.stagedTaskIds = Array.from(stagedSet);
         await heartbeat.assertActiveOrThrow();
         currentJob =
-          (await store.updateJob(authUser.uid, job.jobId, {
+          (await updateJobWithLease(authUser.uid, job.jobId, {
             applyProgress: { ...progress },
           })) ?? currentJob;
       } catch (err) {
@@ -2976,7 +2981,7 @@ export async function applyDistributionRevision(params: {
         progress.retiredTaskIds = Array.from(retiredSet);
         await heartbeat.assertActiveOrThrow();
         currentJob =
-          (await store.updateJob(authUser.uid, job.jobId, {
+          (await updateJobWithLease(authUser.uid, job.jobId, {
             applyProgress: { ...progress },
           })) ?? currentJob;
       } catch (err) {
@@ -3036,7 +3041,7 @@ export async function applyDistributionRevision(params: {
     progress.lastErrorCode = undefined;
 
     const approvedJob =
-      (await store.updateJob(authUser.uid, job.jobId, {
+      (await updateJobWithLease(authUser.uid, job.jobId, {
         status: 'approved',
         approvedAtIso: nowIso,
         error: undefined,
@@ -3153,6 +3158,11 @@ export async function rollbackDistributionRevision(params: {
   });
   const heartbeat = createLockHeartbeatController({ lockManager, lease });
   const mutationLease = lease.scope === 'distributed_firestore' ? lease : undefined;
+  const updateJobWithLease = (
+    uid: string,
+    jobId: string,
+    patch: Partial<DistributionJobRecord>
+  ) => updateJobWithLease(uid, jobId, patch, mutationLease);
 
   try {
     await heartbeat.assertActiveOrThrow();
@@ -3225,7 +3235,7 @@ export async function rollbackDistributionRevision(params: {
               `users/${authUser.uid}/tasks`
             );
       await heartbeat.assertActiveOrThrow();
-      await store.updateJob(authUser.uid, job.jobId, {
+      await updateJobWithLease(authUser.uid, job.jobId, {
         status: 'apply_failed',
         error: pErr.message,
         errorCode: pErr.code,
@@ -3303,7 +3313,7 @@ export async function rollbackDistributionRevision(params: {
     await heartbeat.assertActiveOrThrow();
     const nowIso = new Date().toISOString();
     const updated =
-      (await store.updateJob(authUser.uid, job.jobId, {
+      (await updateJobWithLease(authUser.uid, job.jobId, {
         status: 'rolled_back',
         approvedAtIso: undefined,
         error: undefined,
