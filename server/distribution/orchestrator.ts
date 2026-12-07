@@ -339,6 +339,20 @@ function hasExtendableUnscheduledWork(params: {
     return false;
   }
 
+  // Index diagnostics once per pass so classifying many unresolved tasks does not
+  // repeatedly scan the full diagnostics/session arrays.
+  const ineligibleReasonByWorkKey = new Map<string, string>();
+  for (const diagnostic of pass.recurrence.ineligibleDiagnostics) {
+    if (!ineligibleReasonByWorkKey.has(diagnostic.workKey)) {
+      ineligibleReasonByWorkKey.set(diagnostic.workKey, diagnostic.reasonCode);
+    }
+  }
+  const fixedSleepCollisionWorkKeys = new Set(
+    pass.optimization.unplacedSessions
+      .filter((unplaced) => unplaced.reasonCode === 'sleep_protected_overlap')
+      .map((unplaced) => unplaced.session.workKey)
+  );
+
   // Classify each unresolved non-recurring work item: is it permanently hard-blocked or potentially schedulable on future dates?
   const hardBlockedCache = new Map<string, boolean>();
   const isPermanentlyHardBlocked = (workKey: string, visiting = new Set<string>()): boolean => {
@@ -353,13 +367,13 @@ function hasExtendableUnscheduledWork(params: {
     }
 
     // Ineligible diagnostics (contradiction, archived, inactive, exhausted specific_dates, past dueDate)
-    const inelig = pass.recurrence.ineligibleDiagnostics.find((d) => d.workKey === workKey);
-    if (inelig) {
+    const ineligibleReason = ineligibleReasonByWorkKey.get(workKey);
+    if (ineligibleReason) {
       if (
-        inelig.reasonCode === 'INVALID_RECURRENCE_CONFIGURATION' ||
-        inelig.reasonCode === 'SUBCATEGORY_INACTIVE' ||
-        inelig.reasonCode === 'CATEGORY_OR_SUBCATEGORY_ARCHIVED' ||
-        inelig.reasonCode === 'DEADLINE_WINDOW_EXHAUSTED'
+        ineligibleReason === 'INVALID_RECURRENCE_CONFIGURATION' ||
+        ineligibleReason === 'SUBCATEGORY_INACTIVE' ||
+        ineligibleReason === 'CATEGORY_OR_SUBCATEGORY_ARCHIVED' ||
+        ineligibleReason === 'DEADLINE_WINDOW_EXHAUSTED'
       ) {
         hardBlockedCache.set(workKey, true);
         return true;
@@ -395,12 +409,7 @@ function hasExtendableUnscheduledWork(params: {
     }
 
     // Fixed-time item colliding with protected sleep window
-    const fixedSleepCollision = pass.optimization.unplacedSessions.some(
-      (u) =>
-        u.session.workKey === workKey &&
-        item.isFixedTime &&
-        u.reasonCode === 'sleep_protected_overlap'
-    );
+    const fixedSleepCollision = item.isFixedTime && fixedSleepCollisionWorkKeys.has(workKey);
     if (fixedSleepCollision) {
       hardBlockedCache.set(workKey, true);
       return true;
