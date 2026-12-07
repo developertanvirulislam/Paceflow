@@ -11,6 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "benchmark:distribution": "tsx server/distribution/benchmark.ts",
+    "benchmark:distribution:firestore-io": "tsx server/distribution/firestoreIoBenchmark.ts",
     "test:distribution": "tsx --test server/distribution/__tests__/*.test.ts"
   },
   "dependencies": {
@@ -31,7 +32,7 @@
     "openai": "^7.57.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
-    "recharts": "^3.10.1",
+    "recharts": "^3.10.0",
     "vite": "^8.3.0",
     "web-push": "^4.0.0",
     "zod": "^4.6.7"
