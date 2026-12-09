@@ -5133,8 +5133,17 @@ test('Structured Error Regression: Firebase and persistence failures never silen
   }
 });
 
+test('Default persistence factory: explicit Admin Firestore selects shared job storage and distributed locking', async () => {
+  const { createDefaultDistributionPersistence } = await import('../schedulePersistence.ts');
+  const { db } = createInMemoryAdminFirestore();
+  const runtime = createDefaultDistributionPersistence({ adminDb: db });
 
+  assert.ok(runtime.store instanceof FirestoreDistributionJobStore);
+  assert.ok(runtime.lockManager instanceof FirestoreDistributionLockManager);
+  assert.equal(runtime.lockManager.scope, 'distributed_firestore');
 
-
-
-
+  const diagnostics = runtime.store.getDiagnostics();
+  assert.equal(diagnostics.storageScope, 'firestore_admin');
+  assert.equal(diagnostics.multiInstanceShared, true);
+  assert.equal(diagnostics.isEphemeralStorage, false);
+});
