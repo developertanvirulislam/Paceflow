@@ -897,7 +897,8 @@ test('Phase 5.7 FirestoreDistributionLockManager: blocks concurrent instances, r
     uid: USER_2.uid,
     operation: 'apply',
     jobId: 'djob_u2',
-    revisionId: 'drev_u2',  });
+    revisionId: 'drev_u2',
+  });
   await lockMgrB.releaseLock(leaseOtherUser);
 
   // 3. Same user on Instance B MUST be rejected while leaseA is active
@@ -1796,7 +1797,8 @@ test('Phase 3 Data Integrity: preserves done/cancelled/locked/in_progress, parti
         ownerId: USER_1.uid,
         categoryId: 'business',
         name: 'Fabricode',
-        slug: 'fabricode',        color: 'indigo',
+        slug: 'fabricode',
+        color: 'indigo',
         sortOrder: 1,
         status: 'active',
         recurrenceType: 'flexible',
@@ -2695,7 +2697,8 @@ test('Phase 5.6 Persistence Diagnostics & Single-Instance Apply Mutex prevent ov
       authUser: USER_1,
       job: (await store.getJob(USER_1.uid, jobId))!,
       store,
-      client,      options: { applyIdempotencyKey: 'mutex-2' },
+      client,
+      options: { applyIdempotencyKey: 'mutex-2' },
     });
     assert.equal(secondOutcome.ok, true);
     assert.equal(secondOutcome.alreadyApplied, true);
@@ -3594,7 +3597,8 @@ test('FirestoreDistributionLockManager: halts Rollback immediately on lock expir
 
   await assert.rejects(
     async () =>
-      rollbackDistributionRevision({        authUser: USER_1,
+      rollbackDistributionRevision({
+        authUser: USER_1,
         job: (await store.getJob(USER_1.uid, jobId))!,
         store,
         client,
@@ -4493,7 +4497,8 @@ test('Recovery Regression: Phase C failure with rollbackOnFailure=true that fail
         if (restoreBatchCount === 2) {
           throw new FirestorePersistenceError({
             message: 'Simulated auto-rollback restore outage',
-            code: 'transient_failure',            httpStatus: 503,
+            code: 'transient_failure',
+            httpStatus: 503,
             path: ops[0]?.relPath,
             retryable: true,
           });
