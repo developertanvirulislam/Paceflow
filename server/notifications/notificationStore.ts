@@ -189,36 +189,69 @@ export class InMemoryNotificationStore implements NotificationStore {
     }
   }
 
+  private persistenceError: Error | null = null;
+
+  private assertPersistenceHealthy() {
+    if (this.persistenceError) {
+      throw new Error(
+        `Notification runtime cache is unhealthy; background dispatch is paused: ${this.persistenceError.message}`,
+        { cause: this.persistenceError }
+      );
+    }
+  }
+
   private loadFromDisk() {
-    if (!this.persistPath) return;
+    if (!this.persistPath || !fs.existsSync(this.persistPath)) return;
     try {
-      if (fs.existsSync(this.persistPath)) {
-        const raw = fs.readFileSync(this.persistPath, 'utf8');
-        const parsed = JSON.parse(raw) as Partial<RuntimeCacheFileData>;
-        this.data = {
-          preferences: parsed.preferences ?? {},
-          subscriptions: parsed.subscriptions ?? {},
-          queue: parsed.queue ?? {},
-          tasks: parsed.tasks ?? {},
-          classSessions: parsed.classSessions ?? {},
-          sleepSchedules: parsed.sleepSchedules ?? {},
-          sleepOverrides: parsed.sleepOverrides ?? {},
-          sessions: parsed.sessions ?? {},
-        };
+      const raw = fs.readFileSync(this.persistPath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<RuntimeCacheFileData>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Runtime cache root must be a JSON object.');
       }
-    } catch {
-      // Ignore corrupt cache file
+      this.data = {
+        preferences: parsed.preferences ?? {},
+        subscriptions: parsed.subscriptions ?? {},
+        queue: parsed.queue ?? {},
+        tasks: parsed.tasks ?? {},
+        classSessions: parsed.classSessions ?? {},
+        sleepSchedules: parsed.sleepSchedules ?? {},
+        sleepOverrides: parsed.sleepOverrides ?? {},
+        sessions: parsed.sessions ?? {},
+      };
+    } catch (err) {
+      throw new Error(
+        `Failed to load notification runtime cache at "${this.persistPath}". Refusing to start with empty notification state.`,
+        { cause: err }
+      );
     }
   }
 
   private saveToDisk() {
     if (!this.persistPath) return;
+    const dir = path.dirname(this.persistPath);
+    const tempPath = `${this.persistPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
-      const dir = path.dirname(this.persistPath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(this.persistPath, JSON.stringify(this.data), { mode: 0o600 });
-    } catch {
-      // Non-fatal in read-only environments
+      fs.writeFileSync(tempPath, JSON.stringify(this.data), { mode: 0o600, flag: 'wx' });
+      const fileDescriptor = fs.openSync(tempPath, 'r');
+      try {
+        fs.fsyncSync(fileDescriptor);
+      } finally {
+        fs.closeSync(fileDescriptor);
+      }
+      fs.renameSync(tempPath, this.persistPath);
+      this.persistenceError = null;
+    } catch (err) {
+      this.persistenceError = err instanceof Error ? err : new Error(String(err));
+      try {
+        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+      } catch {
+        // Preserve the original persistence failure.
+      }
+      throw new Error(
+        `Failed to persist notification runtime cache at "${this.persistPath}". Background dispatch will pause until persistence recovers.`,
+        { cause: this.persistenceError }
+      );
     }
   }
 
@@ -508,6 +541,7 @@ export class InMemoryNotificationStore implements NotificationStore {
     now: Date,
     leaseMs: number
   ): Promise<NotificationQueueRecord | null> {
+    this.assertPersistenceHealthy();
     const list = this.data.queue[job.ownerId] ?? [];
     const idx = list.findIndex((item) => item.id === job.id);
     if (idx < 0) return null;
@@ -567,6 +601,7 @@ export class InMemoryNotificationStore implements NotificationStore {
   }
 
   listDueDispatchSnapshot() {
+    this.assertPersistenceHealthy();
     const jobs: NotificationQueueRecord[] = [];
     const subscriptionsByOwner = new Map<string, PushSubscriptionRecord[]>();
     const preferencesByOwner = new Map<string, NotificationPreferencesRecord>();
