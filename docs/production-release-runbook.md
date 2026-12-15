@@ -92,7 +92,33 @@ After a separately approved staging deployment:
 
 Do not run destructive tests against real user tasks or production data.
 
-## 7. Production release and rollback
+## 7. Background notification dispatch topology
+
+The notification dispatcher currently runs from a process-local 30-second interval.
+Its due-job snapshot and background status updates are backed by a local runtime mirror,
+not an atomic shared Firestore dispatch lease. The Firestore queue writes performed by
+user-triggered synchronization do not by themselves coordinate concurrent background
+workers across server instances.
+
+Until issue #33 is implemented and its multi-instance concurrency/recovery tests pass:
+
+- Do not run multiple PaceFlow server instances that can dispatch the same notification
+  queue concurrently.
+- Do not treat the distribution scheduler's Firestore lock as protection for notification
+  dispatch. They are separate subsystems.
+- Verify the notification runtime cache's persistence and restart behavior on the actual
+  hosting platform. The default cache path is under the operating system temporary
+  directory, which must not be assumed to survive instance replacement.
+- Treat notification delivery after an instance restart as unverified until the staging
+  restart test confirms pending queue recovery.
+- If the hosting platform cannot guarantee a single dispatcher and durable local cache,
+  keep scheduled push delivery disabled until shared dispatch claims are implemented.
+
+This is a code-derived release limitation, not evidence that duplicate notifications are
+currently occurring in production. The live instance count and runtime storage configuration
+have not been independently verified.
+
+## 8. Production release and rollback
 
 A production release requires explicit approval after staging evidence is reviewed.
 Record the source commit, deployed revision, configuration changes, smoke-test result,
@@ -109,5 +135,6 @@ keys, alter database IDs, or run migrations as an improvised rollback. Re-check
   have not been independently verified.
 - The authenticated production `storePersistence` diagnostic has not yet been reviewed.
 - The actual Firestore database `freeTier` eligibility has not been confirmed.
+- Notification dispatch is not yet safe for multi-instance execution; see issue #33.
 - No production deployment or production configuration change is authorized by this
   runbook.
