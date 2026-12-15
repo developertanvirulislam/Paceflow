@@ -250,12 +250,44 @@ async function runWorker(
     result,
   }, { merge: true });
 
+  const completionDeadline = Date.now() + 60_000;
+  let bothWorkersComplete = false;
+  while (Date.now() < completionDeadline) {
+    const [workerASnapshot, workerBSnapshot] = await Promise.all([
+      db.doc(`${paths.runPath}/workers/worker-a`).get(),
+      db.doc(`${paths.runPath}/workers/worker-b`).get(),
+    ]);
+    const workerAComplete = Boolean(workerASnapshot.data()?.completedAt);
+    const workerBComplete = Boolean(workerBSnapshot.data()?.completedAt);
+    if (workerAComplete && workerBComplete) {
+      bothWorkersComplete = true;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  if (!bothWorkersComplete) {
+    throw new Error('Timed out waiting for both staging workers to finish.');
+  }
+
+  const [attemptsSnapshot, finalJobSnapshot] = await Promise.all([
+    db.collection(`${paths.runPath}/sendAttempts`).get(),
+    db.doc(paths.jobPath).get(),
+  ]);
+  const finalStatus = finalJobSnapshot.data()?.status;
+  if (attemptsSnapshot.size !== 1 || finalStatus !== 'sent') {
+    throw new Error(
+      `Expected exactly one controlled sender attempt and a sent queue record; got ${attemptsSnapshot.size} attempts and status ${String(finalStatus)}.`
+    );
+  }
+
   return {
     mode: 'worker-complete',
     workerId,
     runId: config.runId,
     snapshotJobCount: jobs.length,
     result,
+    verifiedSenderAttemptCount: attemptsSnapshot.size,
+    verifiedQueueStatus: finalStatus,
     sender: 'Firestore audit stub, no external push request',
   };
 }
