@@ -134,17 +134,42 @@ test('Firestore-backed worker can recover an expired lease and fences the stale 
   await workerA.applyBackgroundJobUpdate(staleClaim, {
     status: 'sent',
     sentAtIso: new Date(now.getTime() + 2_000).toISOString(),
-  });
+  }, new Date(now.getTime() + 2_000));
   const path = `users/${job.ownerId}/notificationQueue/${job.id}`;
   assert.equal(documents.get(path)?.status, 'scheduled');
 
   await workerB.applyBackgroundJobUpdate(currentClaim, {
     status: 'sent',
     sentAtIso: new Date(now.getTime() + 3_000).toISOString(),
-  });
+  }, new Date(now.getTime() + 3_000));
   assert.equal(documents.get(path)?.status, 'sent');
 });
 
+
+test('expired Firestore lease cannot write a terminal update before another worker takes over', async () => {
+  const { db, documents } = createDatabase();
+  const workerA = createStore(db);
+  const workerB = createStore(db);
+  const now = new Date('2026-12-15T08:01:00.000Z');
+  const expiredClaim = await workerA.claimBackgroundJob(job, 'worker-a', now, 1_000);
+  assert.ok(expiredClaim);
+
+  await workerA.applyBackgroundJobUpdate(expiredClaim, {
+    status: 'sent',
+    sentAtIso: new Date(now.getTime() + 1_500).toISOString(),
+  }, new Date(now.getTime() + 1_001));
+
+  const path = `users/${job.ownerId}/notificationQueue/${job.id}`;
+  assert.equal(documents.get(path)?.status, 'scheduled');
+
+  const recoveredClaim = await workerB.claimBackgroundJob(
+    job,
+    'worker-b',
+    new Date(now.getTime() + 1_002),
+    90_000
+  );
+  assert.ok(recoveredClaim);
+});
 
 test('active Firestore lease can be renewed and cannot be resurrected after expiry', async () => {
   const { db, documents } = createDatabase();

@@ -125,7 +125,8 @@ export interface NotificationStore {
   listDueDispatchSnapshot(now?: Date): NotificationDispatchSnapshot | Promise<NotificationDispatchSnapshot>;
   applyBackgroundJobUpdate(
     job: NotificationQueueRecord,
-    patch: Partial<NotificationQueueRecord>
+    patch: Partial<NotificationQueueRecord>,
+    now?: Date
   ): Promise<void>;
   deactivateBackgroundSubscription(sub: PushSubscriptionRecord): Promise<void>;
 }
@@ -670,7 +671,8 @@ export class InMemoryNotificationStore implements NotificationStore {
 
   async applyBackgroundJobUpdate(
     job: NotificationQueueRecord,
-    patch: Partial<NotificationQueueRecord>
+    patch: Partial<NotificationQueueRecord>,
+    now = new Date()
   ): Promise<void> {
     const list = this.data.queue[job.ownerId] ?? [];
     const idx = list.findIndex((q) => q.id === job.id);
@@ -680,7 +682,14 @@ export class InMemoryNotificationStore implements NotificationStore {
         dispatchLeaseOwner?: string;
         dispatchLeaseExpiresAtIso?: string;
       };
-      if (job.dispatchLeaseToken && current.dispatchLeaseToken !== job.dispatchLeaseToken) return;
+      if (job.dispatchLeaseToken) {
+        const leaseExpiry = Date.parse(current.dispatchLeaseExpiresAtIso ?? '');
+        if (
+          current.dispatchLeaseToken !== job.dispatchLeaseToken ||
+          !Number.isFinite(leaseExpiry) ||
+          leaseExpiry <= now.getTime()
+        ) return;
+      }
       const updated = {
         ...current,
         ...patch,
@@ -1746,7 +1755,8 @@ export class FirestoreNotificationStore implements NotificationStore {
 
   async applyBackgroundJobUpdate(
     job: NotificationQueueRecord,
-    patch: Partial<NotificationQueueRecord>
+    patch: Partial<NotificationQueueRecord>,
+    now = new Date()
   ): Promise<void> {
     if (this.adminDb) {
       if (!job.dispatchLeaseToken) return;
@@ -1757,6 +1767,8 @@ export class FirestoreNotificationStore implements NotificationStore {
         const data = snapshot.data() as Record<string, unknown>;
         if (data.dispatchLeaseToken !== job.dispatchLeaseToken) return false;
         if (data.status !== 'scheduled' && data.status !== 'snoozed') return false;
+        const leaseExpiry = Date.parse(String(data.dispatchLeaseExpiresAtIso ?? ''));
+        if (!Number.isFinite(leaseExpiry) || leaseExpiry <= now.getTime()) return false;
 
         const firestorePatch: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(patch)) {
@@ -1772,7 +1784,7 @@ export class FirestoreNotificationStore implements NotificationStore {
       if (!updated) return;
     }
     const mirrorJob = this.adminDb ? { ...job, dispatchLeaseToken: undefined } : job;
-    await this.runtimeMirror.applyBackgroundJobUpdate(mirrorJob, patch);
+    await this.runtimeMirror.applyBackgroundJobUpdate(mirrorJob, patch, now);
   }
 
   async deactivateBackgroundSubscription(sub: PushSubscriptionRecord): Promise<void> {
