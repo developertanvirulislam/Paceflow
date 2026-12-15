@@ -552,11 +552,25 @@ export class InMemoryNotificationStore implements NotificationStore {
     const list = this.data.queue[job.ownerId] ?? [];
     const idx = list.findIndex((q) => q.id === job.id);
     if (idx >= 0) {
-      list[idx] = {
-        ...list[idx],
+      const current = list[idx] as NotificationQueueRecord & {
+        dispatchLeaseToken?: string;
+        dispatchLeaseOwner?: string;
+        dispatchLeaseExpiresAtIso?: string;
+      };
+      if (job.dispatchLeaseToken && current.dispatchLeaseToken !== job.dispatchLeaseToken) return;
+      const updated = {
+        ...current,
         ...patch,
         updatedAtIso: new Date().toISOString(),
+      } as NotificationQueueRecord & {
+        dispatchLeaseToken?: string;
+        dispatchLeaseOwner?: string;
+        dispatchLeaseExpiresAtIso?: string;
       };
+      delete updated.dispatchLeaseToken;
+      delete updated.dispatchLeaseOwner;
+      delete updated.dispatchLeaseExpiresAtIso;
+      list[idx] = updated;
       this.data.queue[job.ownerId] = list;
       this.saveToDisk();
     }
