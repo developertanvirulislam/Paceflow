@@ -120,7 +120,7 @@ concurrent starts are coordinated through a dedicated per-task
 PR #45 and #46 passed PR and post-merge Application CI.
 PR #47 aligned notification-store Admin SDK selection with the documented
 `PACEFLOW_FIRESTORE_ADMIN_ADC=true` option and added credential-selection tests.
-PR #47 passed PR Application CI; post-merge CI is tracked separately.
+PR #47 passed PR and post-merge Application CI.
 
 The runtime mirror remains process-local and is not a multi-instance source of truth.
 The Firestore REST fallback cannot perform a cross-user collection-group query and remains
