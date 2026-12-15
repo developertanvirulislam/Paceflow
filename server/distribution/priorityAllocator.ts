@@ -204,6 +204,7 @@ export function allocateByPriorityAndUrgency(params: {
           subcategory: item.subcategory,
         };
         unallocatedRecords.push(rec);
+        failedWorkKeys.set(item.workKey, rec);
         continue;
       }
 
@@ -231,6 +232,7 @@ export function allocateByPriorityAndUrgency(params: {
             subcategory: item.subcategory,
           };
           unallocatedRecords.push(rec);
+          failedWorkKeys.set(item.workKey, rec);
           continue;
         }
 
@@ -249,7 +251,7 @@ export function allocateByPriorityAndUrgency(params: {
           allocationReason: `${occ.reason} Partial fit (${effectiveFree}m of ${occ.estimatedMinutes}m within capacity).`,
         });
 
-        unallocatedRecords.push({
+        const rec: UnallocatedWorkRecord = {
           workKey: item.workKey,
           sourceTaskId: item.sourceTaskId,
           targetId: item.targetId,
@@ -265,7 +267,9 @@ export function allocateByPriorityAndUrgency(params: {
           environmentCategoryId: item.environmentCategoryId,
           subcategoryId: item.subcategoryId,
           subcategory: item.subcategory,
-        });
+        };
+        unallocatedRecords.push(rec);
+        failedWorkKeys.set(item.workKey, rec);
         continue;
       }
 
