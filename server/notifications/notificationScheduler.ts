@@ -550,7 +550,7 @@ export async function processDueNotificationsBatch(
       ownerId: job.ownerId,
       notificationId: job.id,
       taskId: job.taskId,
-      nowMs,
+      nowMs: claimNow.getTime(),
     });
 
     let leaseLost = false;
@@ -608,16 +608,21 @@ export async function processDueNotificationsBatch(
     // attempt a terminal update. The current token is fenced by the store as well.
     if (leaseLost) continue;
 
+    // Batch time is intentionally stable for due/suppression decisions, but
+    // delivery metadata and retries must use this job's actual processing time.
+    const completedAt = ctx.getClaimTime?.() ?? now;
+    const completedAtMs = completedAt.getTime();
+
     if (deliveredCount > 0) {
       await ctx.onUpdateJob(job, {
         status: 'sent',
         attempts: job.attempts + 1,
-        sentAtIso: now.toISOString(),
+        sentAtIso: completedAt.toISOString(),
         lastError: undefined,
       });
       result.sent += 1;
     } else if (transientFailure && job.attempts + 1 < 3) {
-      const retryAt = new Date(nowMs + (job.attempts + 1) * 2 * 60 * 1000).toISOString();
+      const retryAt = new Date(completedAtMs + (job.attempts + 1) * 2 * 60 * 1000).toISOString();
       await ctx.onUpdateJob(job, {
         status: 'scheduled',
         attempts: job.attempts + 1,
