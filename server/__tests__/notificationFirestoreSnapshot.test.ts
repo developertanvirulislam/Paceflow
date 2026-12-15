@@ -157,6 +157,16 @@ test('Firestore dispatch snapshot hydrates due jobs and shared notification cont
   assert.equal(snapshot.classSessionsByOwner.get('user-a')?.length, 1);
   assert.equal(snapshot.sleepSchedulesByOwner.get('user-a')?.length, 1);
   assert.equal(snapshot.sleepOverridesByOwner.get('user-a')?.length, 1);
+
+  const authUser = { uid: 'user-a', idToken: 'test-token' } as never;
+  const remoteJob = await workerB.getNotificationById(authUser, 'job-due');
+  const remoteHistory = await workerB.listQueue(authUser);
+  const remoteContext = await workerB.getSuppressionContext('user-a');
+  assert.equal(remoteJob?.id, 'job-due');
+  assert.equal(remoteHistory.some((job) => job.id === 'job-due'), true);
+  assert.equal(remoteContext.classSessions.length, 1);
+  assert.equal(remoteContext.sleepSchedules.length, 1);
+  assert.equal(remoteContext.sleepOverrides.length, 1);
 });
 
 test('queue sync persists cancellation of Firestore jobs removed from the expected schedule', async () => {
