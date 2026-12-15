@@ -1,0 +1,113 @@
+# PaceFlow Production Release Runbook
+
+This runbook is a release checklist, not authorization to deploy. Production deployment,
+configuration changes, database migrations, and billing changes require separate approval.
+
+## 1. Validate the candidate
+
+- Confirm the intended commit is on `main`.
+- Require the Application CI workflow to pass:
+  - frozen Bun lockfile installation
+  - TypeScript validation (`bun run lint`)
+  - production frontend build (`bun run build`)
+  - distribution unit tests
+  - server unit and integration tests
+- For scheduler changes, also require the distribution benchmark workflow and its correctness gates.
+- Review the exact diff and confirm no secrets, credentials, or environment files were committed.
+
+## 2. Confirm the hosting configuration
+
+The repository's example environment describes an AI Studio / Cloud Run style deployment,
+but that does not establish which platform or settings the live service currently uses.
+Before release, identify the actual hosting service, region, billing account, revision,
+service account, instance limits, and configured persistent volumes.
+
+The server listens on `PORT` (falling back to `DEFAULT_APP_PORT` or 3000), binds to
+`0.0.0.0`, and serves the Vite `dist` build when `NODE_ENV=production`.
+The application health endpoint is `GET /api/health`.
+
+## 3. Verify distribution persistence before enabling Apply/Rollback
+
+Use an authenticated, read-only request to `GET /api/distribution/jobs` and inspect only
+the returned `storePersistence` object. Do not share the full response, bearer token,
+cookies, user identifiers, or credentials in issue comments or chat.
+
+For a horizontally scaled service, require Firestore-backed durable job storage and
+distributed Firestore locking. Expected diagnostic characteristics include:
+
+- `durableMode: true`
+- `storageScope: "firestore_admin"`
+- `isEphemeralStorage: false`
+- `multiInstanceShared: true`
+- `concurrencyLockScope: "distributed_firestore"`
+- `singleInstanceRequired: false`
+
+If using the local durable-store fallback, it is single-instance only. Confirm
+`PACEFLOW_MAX_INSTANCES=1` (and `PACEFLOW_MULTI_INSTANCE=false`) and mount persistent
+storage at the configured `PACEFLOW_DISTRIBUTION_JOBS_DIR`. Do not assume a container's
+temporary filesystem survives replacement or rescheduling. Multi-instance mode without
+shared Firestore persistence and locking must remain blocked.
+
+The documented Firestore Admin ADC option is `PACEFLOW_FIRESTORE_ADMIN_ADC=true`.
+For Cloud Run, grant the runtime service account only the required Firestore IAM access
+(for example, the documented `roles/datastore.user` role). Alternatively, configure a
+service account secret using the platform's secret manager. Never put service-account
+JSON in source control or client-side variables.
+
+## 4. Verify required secrets and integrations
+
+Check presence and validity through the hosting platform's secret/configuration interface.
+Never paste secret values into logs, pull requests, or support messages.
+
+- `GEMINI_API_KEY` for Gemini AI calls.
+- `NOTION_TOKEN_ENCRYPTION_KEY` (or supported alias) in production when Notion token
+  encryption is used. Preserve the same key across revisions; rotating it without a
+  migration plan can make stored credentials undecryptable.
+- Firebase project configuration file and runtime Firebase Admin identity.
+- Optional integrations only when enabled, such as WhatsApp, VAPID, and Google OAuth.
+
+## 5. Verify billing and free-tier assumptions
+
+Do not promise a zero-cost deployment based only on repository configuration. Verify the
+actual hosting product, region, billing mode, minimum instances, network egress, build
+usage, Firestore database metadata, and current billing reports.
+
+For Firestore, inspect the database resource's actual `freeTier` metadata where available.
+Do not infer eligibility solely from whether the database ID is `(default)` or a named ID.
+Do not change, delete, or migrate a database merely to test eligibility.
+
+## 6. Staging smoke test
+
+After a separately approved staging deployment:
+
+1. Confirm `GET /api/health` returns HTTP 200 and `status: "ok"`.
+2. Sign in with a test account and verify authenticated API access.
+3. Confirm the jobs endpoint reports the intended persistence mode.
+4. Run a small preview using disposable test data.
+5. Verify Pending/Conflict classification, capacity limits, and dependency constraints.
+6. If explicitly approved, test Apply and Rollback on disposable test data.
+7. Restart or replace the staging instance and verify job recovery and lock behavior.
+8. Check logs for permission errors, persistence write failures, stale locks, and unexpected
+   background notification duplication.
+
+Do not run destructive tests against real user tasks or production data.
+
+## 7. Production release and rollback
+
+A production release requires explicit approval after staging evidence is reviewed.
+Record the source commit, deployed revision, configuration changes, smoke-test result,
+and rollback target.
+
+If a release fails, route traffic back to the last known-good revision using the hosting
+platform's supported revision controls. Do not delete Firestore data, rotate encryption
+keys, alter database IDs, or run migrations as an improvised rollback. Re-check
+`storePersistence` after rollback before re-enabling distribution mutations.
+
+## Current release blockers
+
+- The live hosting platform and its effective instance / volume / billing configuration
+  have not been independently verified.
+- The authenticated production `storePersistence` diagnostic has not yet been reviewed.
+- The actual Firestore database `freeTier` eligibility has not been confirmed.
+- No production deployment or production configuration change is authorized by this
+  runbook.
