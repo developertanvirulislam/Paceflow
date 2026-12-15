@@ -87,6 +87,8 @@ export interface NotificationQueueRecord {
   actionTaken?: 'start' | 'snooze_10' | 'reschedule' | 'dismiss_permanently';
   createdAtIso: string;
   updatedAtIso: string;
+  /** Internal fencing token used only by background dispatch workers. */
+  dispatchLeaseToken?: string;
 }
 
 export interface TaskSessionRecord {
@@ -365,6 +367,7 @@ export interface ProcessDueContext {
     job: NotificationQueueRecord,
     patch: Partial<NotificationQueueRecord>
   ) => Promise<void>;
+  claimJob?: (job: NotificationQueueRecord) => Promise<NotificationQueueRecord | null>;
   onDeactivateSubscription: (sub: PushSubscriptionRecord) => Promise<void>;
 }
 
@@ -391,11 +394,16 @@ export async function processDueNotificationsBatch(
     expiredSubscriptionsRemoved: 0,
   };
 
-  for (const job of ctx.jobs) {
-    if (job.status !== 'scheduled' && job.status !== 'snoozed') continue;
-    const triggerMs = Date.parse(job.triggerAtIso);
+  const claimedJobs: NotificationQueueRecord[] = [];
+  for (const candidate of ctx.jobs) {
+    if (candidate.status !== 'scheduled' && candidate.status !== 'snoozed') continue;
+    const triggerMs = Date.parse(candidate.triggerAtIso);
     if (!Number.isFinite(triggerMs) || triggerMs > nowMs) continue;
+    const claimed = ctx.claimJob ? await ctx.claimJob(candidate) : candidate;
+    if (claimed) claimedJobs.push(claimed);
+  }
 
+  for (const job of claimedJobs) {
     result.checked += 1;
 
     const prefs =

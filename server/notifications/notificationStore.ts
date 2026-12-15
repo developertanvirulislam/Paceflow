@@ -101,6 +101,7 @@ export interface NotificationStore {
   };
 
   // Background server dispatch helpers (across users with registered runtime queue)
+  claimBackgroundJob?(job: NotificationQueueRecord, workerId: string, now: Date, leaseMs: number): Promise<NotificationQueueRecord | null>;
   listDueDispatchSnapshot(): {
     jobs: NotificationQueueRecord[];
     subscriptionsByOwner: Map<string, PushSubscriptionRecord[]>;
@@ -475,6 +476,38 @@ export class InMemoryNotificationStore implements NotificationStore {
     };
   }
 
+  async claimBackgroundJob(
+    job: NotificationQueueRecord,
+    workerId: string,
+    now: Date,
+    leaseMs: number
+  ): Promise<NotificationQueueRecord | null> {
+    const list = this.data.queue[job.ownerId] ?? [];
+    const idx = list.findIndex((item) => item.id === job.id);
+    if (idx < 0) return null;
+    const current = list[idx] as NotificationQueueRecord & {
+      dispatchLeaseOwner?: string;
+      dispatchLeaseExpiresAtIso?: string;
+    };
+    if (current.status !== 'scheduled' && current.status !== 'snoozed') return null;
+    const triggerAt = Date.parse(current.triggerAtIso);
+    if (!Number.isFinite(triggerAt) || triggerAt > now.getTime()) return null;
+    const leaseExpiry = Date.parse(current.dispatchLeaseExpiresAtIso ?? '');
+    if (Number.isFinite(leaseExpiry) && leaseExpiry > now.getTime()) return null;
+
+    const token = crypto.randomUUID();
+    const expiresAtIso = new Date(now.getTime() + leaseMs).toISOString();
+    list[idx] = {
+      ...current,
+      dispatchLeaseOwner: workerId,
+      dispatchLeaseToken: token,
+      dispatchLeaseExpiresAtIso: expiresAtIso,
+    } as NotificationQueueRecord;
+    this.data.queue[job.ownerId] = list;
+    this.saveToDisk();
+    return { ...job, dispatchLeaseToken: token };
+  }
+
   listDueDispatchSnapshot() {
     const jobs: NotificationQueueRecord[] = [];
     const subscriptionsByOwner = new Map<string, PushSubscriptionRecord[]>();
@@ -519,11 +552,25 @@ export class InMemoryNotificationStore implements NotificationStore {
     const list = this.data.queue[job.ownerId] ?? [];
     const idx = list.findIndex((q) => q.id === job.id);
     if (idx >= 0) {
-      list[idx] = {
-        ...list[idx],
+      const current = list[idx] as NotificationQueueRecord & {
+        dispatchLeaseToken?: string;
+        dispatchLeaseOwner?: string;
+        dispatchLeaseExpiresAtIso?: string;
+      };
+      if (job.dispatchLeaseToken && current.dispatchLeaseToken !== job.dispatchLeaseToken) return;
+      const updated = {
+        ...current,
         ...patch,
         updatedAtIso: new Date().toISOString(),
+      } as NotificationQueueRecord & {
+        dispatchLeaseToken?: string;
+        dispatchLeaseOwner?: string;
+        dispatchLeaseExpiresAtIso?: string;
       };
+      delete updated.dispatchLeaseToken;
+      delete updated.dispatchLeaseOwner;
+      delete updated.dispatchLeaseExpiresAtIso;
+      list[idx] = updated;
       this.data.queue[job.ownerId] = list;
       this.saveToDisk();
     }
@@ -1188,6 +1235,46 @@ export class FirestoreNotificationStore implements NotificationStore {
     return this.runtimeMirror.getSuppressionContext(ownerId);
   }
 
+  async claimBackgroundJob(
+    job: NotificationQueueRecord,
+    workerId: string,
+    now: Date,
+    leaseMs: number
+  ): Promise<NotificationQueueRecord | null> {
+    if (!this.adminDb) {
+      return this.runtimeMirror.claimBackgroundJob(job, workerId, now, leaseMs);
+    }
+
+    const docRef = this.adminDb.doc(`users/${job.ownerId}/notificationQueue/${job.id}`);
+    const token = crypto.randomUUID();
+    const expiresAtIso = new Date(now.getTime() + leaseMs).toISOString();
+    return this.adminDb.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(docRef);
+      if (!snapshot.exists) return null;
+      const data = snapshot.data() as Record<string, unknown>;
+      if (data.status !== 'scheduled' && data.status !== 'snoozed') return null;
+
+      const triggerAt = Date.parse(String(data.triggerAtIso ?? ''));
+      if (!Number.isFinite(triggerAt) || triggerAt > now.getTime()) return null;
+      if (
+        data.idempotencyKey !== job.idempotencyKey ||
+        Number(data.scheduleRevision) !== job.scheduleRevision ||
+        String(data.triggerAtIso) !== job.triggerAtIso
+      ) return null;
+
+      const currentLeaseExpiry = Date.parse(String(data.dispatchLeaseExpiresAtIso ?? ''));
+      if (Number.isFinite(currentLeaseExpiry) && currentLeaseExpiry > now.getTime()) return null;
+
+      transaction.update(docRef, {
+        dispatchLeaseOwner: workerId,
+        dispatchLeaseToken: token,
+        dispatchLeaseExpiresAtIso: expiresAtIso,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return { ...job, dispatchLeaseToken: token };
+    });
+  }
+
   listDueDispatchSnapshot() {
     return this.runtimeMirror.listDueDispatchSnapshot();
   }
@@ -1196,7 +1283,31 @@ export class FirestoreNotificationStore implements NotificationStore {
     job: NotificationQueueRecord,
     patch: Partial<NotificationQueueRecord>
   ): Promise<void> {
-    await this.runtimeMirror.applyBackgroundJobUpdate(job, patch);
+    if (this.adminDb) {
+      if (!job.dispatchLeaseToken) return;
+      const docRef = this.adminDb.doc(`users/${job.ownerId}/notificationQueue/${job.id}`);
+      const updated = await this.adminDb.runTransaction(async (transaction) => {
+        const snapshot = await transaction.get(docRef);
+        if (!snapshot.exists) return false;
+        const data = snapshot.data() as Record<string, unknown>;
+        if (data.dispatchLeaseToken !== job.dispatchLeaseToken) return false;
+        if (data.status !== 'scheduled' && data.status !== 'snoozed') return false;
+
+        const firestorePatch: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(patch)) {
+          firestorePatch[key] = value === undefined ? FieldValue.delete() : value;
+        }
+        firestorePatch.dispatchLeaseOwner = FieldValue.delete();
+        firestorePatch.dispatchLeaseToken = FieldValue.delete();
+        firestorePatch.dispatchLeaseExpiresAtIso = FieldValue.delete();
+        firestorePatch.updatedAt = FieldValue.serverTimestamp();
+        transaction.update(docRef, firestorePatch);
+        return true;
+      });
+      if (!updated) return;
+    }
+    const mirrorJob = this.adminDb ? { ...job, dispatchLeaseToken: undefined } : job;
+    await this.runtimeMirror.applyBackgroundJobUpdate(mirrorJob, patch);
   }
 
   async deactivateBackgroundSubscription(sub: PushSubscriptionRecord): Promise<void> {

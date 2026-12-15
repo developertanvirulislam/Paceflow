@@ -1,4 +1,5 @@
 import express, { type Router } from 'express';
+import crypto from 'crypto';
 import { z } from 'zod';
 import {
   type BlockedTimeWindow,
@@ -140,6 +141,7 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
 
   const router = express.Router();
 
+  const dispatchWorkerId = `notification-worker-${process.pid}-${crypto.randomUUID()}`;
   const runDueProcessor = async (now = new Date()) => {
     const snap = store.listDueDispatchSnapshot();
     return processDueNotificationsBatch({
@@ -147,6 +149,9 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
       now,
       sender: webPushSender,
       onUpdateJob: (job, patch) => store.applyBackgroundJobUpdate(job, patch),
+      claimJob: (job) => store.claimBackgroundJob
+        ? store.claimBackgroundJob(job, dispatchWorkerId, now, 90_000)
+        : Promise.resolve(job),
       onDeactivateSubscription: (sub) => store.deactivateBackgroundSubscription(sub),
     });
   };
