@@ -1026,18 +1026,32 @@ export class FirestoreNotificationStore implements NotificationStore {
 
     try {
       const docs = await this.restQuerySubcollection(authUser, 'pushSubscriptions', 50);
-      if (docs.length > 0) {
-        for (const data of docs) {
-          const subscription = data as unknown as PushSubscriptionRecord;
-          if (subscription.endpoint && subscription.keys?.p256dh && subscription.keys?.auth && subscription.active !== false) {
-            await this.runtimeMirror.upsertSubscription(authUser, {
-              endpoint: subscription.endpoint,
-              keys: subscription.keys,
-              deviceLabel: subscription.deviceLabel || 'Device',
-              userAgent: subscription.userAgent || '',
-            });
-          }
+      const cachedSubscriptions = await this.runtimeMirror.listSubscriptions(authUser);
+      const locallyDeactivatedIds = new Set(
+        cachedSubscriptions.filter((subscription) => !subscription.active).map((subscription) => subscription.id)
+      );
+
+      for (const data of docs) {
+        const subscription = data as unknown as PushSubscriptionRecord;
+        if (!subscription.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) {
+          continue;
         }
+
+        // Firestore REST fallback cannot persist background deactivation without a
+        // user ID token. Keep remote-active records from reactivating a subscription
+        // already marked expired in the durable local runtime cache.
+        if (subscription.active === false) {
+          await this.runtimeMirror.deactivateBackgroundSubscription(subscription);
+          continue;
+        }
+        if (locallyDeactivatedIds.has(subscription.id)) continue;
+
+        await this.runtimeMirror.upsertSubscription(authUser, {
+          endpoint: subscription.endpoint,
+          keys: subscription.keys,
+          deviceLabel: subscription.deviceLabel || 'Device',
+          userAgent: subscription.userAgent || '',
+        });
       }
     } catch {
       // The Firestore REST fallback retains its single-instance local fallback.
