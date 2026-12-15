@@ -419,38 +419,47 @@ export async function processDueNotificationsBatch(
       continue;
     }
 
-    // Validate linked task state & schedule revision (prevents stale/completed notifications)
+    // Fail closed when the linked task is missing. The shared Firestore snapshot is
+    // authoritative in multi-instance mode, so absence means the task was deleted
+    // or the queue/task data is inconsistent and must not trigger a stale push.
     const taskKey = `${job.ownerId}::${job.taskId}`;
     const task = ctx.tasksByOwnerAndId.get(taskKey);
-    if (task) {
-      if (task.isDone || task.status === 'done' || task.status === 'cancelled') {
-        await ctx.onUpdateJob(job, {
-          status: 'cancelled',
-          suppressedReason: 'Task already completed or cancelled.',
-          lastError: 'Task already completed or cancelled.',
-        });
-        result.cancelled += 1;
-        continue;
-      }
-      if (task.alarmEnabled === false) {
-        await ctx.onUpdateJob(job, {
-          status: 'cancelled',
-          suppressedReason: 'Task alerts muted.',
-          lastError: 'Task alerts muted.',
-        });
-        result.cancelled += 1;
-        continue;
-      }
-      const currentRev = Math.max(1, Math.round(task.scheduleRevision || 1));
-      if (job.scheduleRevision !== currentRev) {
-        await ctx.onUpdateJob(job, {
-          status: 'cancelled',
-          suppressedReason: `Superseded by schedule revision ${currentRev}.`,
-          lastError: `Superseded by schedule revision ${currentRev}.`,
-        });
-        result.cancelled += 1;
-        continue;
-      }
+    if (!task) {
+      await ctx.onUpdateJob(job, {
+        status: 'cancelled',
+        suppressedReason: 'Linked task no longer exists.',
+        lastError: 'Linked task no longer exists.',
+      });
+      result.cancelled += 1;
+      continue;
+    }
+    if (task.isDone || task.status === 'done' || task.status === 'cancelled') {
+      await ctx.onUpdateJob(job, {
+        status: 'cancelled',
+        suppressedReason: 'Task already completed or cancelled.',
+        lastError: 'Task already completed or cancelled.',
+      });
+      result.cancelled += 1;
+      continue;
+    }
+    if (task.alarmEnabled === false) {
+      await ctx.onUpdateJob(job, {
+        status: 'cancelled',
+        suppressedReason: 'Task alerts muted.',
+        lastError: 'Task alerts muted.',
+      });
+      result.cancelled += 1;
+      continue;
+    }
+    const currentRev = Math.max(1, Math.round(task.scheduleRevision || 1));
+    if (job.scheduleRevision !== currentRev) {
+      await ctx.onUpdateJob(job, {
+        status: 'cancelled',
+        suppressedReason: `Superseded by schedule revision ${currentRev}.`,
+        lastError: `Superseded by schedule revision ${currentRev}.`,
+      });
+      result.cancelled += 1;
+      continue;
     }
 
     // Suppress if currently inside quiet hours or active class session (unless direct test push)
