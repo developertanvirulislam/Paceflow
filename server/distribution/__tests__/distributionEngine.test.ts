@@ -1336,4 +1336,63 @@ test('14. Capacity-based future deferrals do not become hard errors or increment
   );
 });
 
+test('15. Incomplete mandatory recurrence blocks dependent target work', () => {
+  const dailySub = makeSubcategory({
+    id: 'sub_daily_dependency',
+    categoryId: 'env_health',
+    name: 'Daily prerequisite',
+    slug: 'daily-prerequisite',
+    recurrenceType: 'daily',
+  });
 
+  const res = runDeterministicDistribution(
+    makeBaseRequest({
+      datesToPlan: ['2026-11-30', '2026-12-01'],
+      availableMinutes: 240,
+      dailyAvailabilityOverrides: {
+        '2026-11-30': 30,
+        '2026-12-01': 90,
+      },
+      subcategories: [dailySub],
+      targets: [
+        makeTarget({
+          id: 't_daily_prerequisite',
+          title: 'Complete daily prerequisite',
+          category: 'health',
+          environmentCategoryId: 'env_health',
+          subcategoryId: 'sub_daily_dependency',
+          defaultSessionMinutes: 60,
+          totalUnits: 2,
+          estimatedMinutesPerUnit: 1,
+          splittable: true,
+        }),
+        makeTarget({
+          id: 't_dependent_after_daily',
+          title: 'Dependent follow-up',
+          totalUnits: 30,
+          unitLabel: 'minutes',
+          estimatedMinutesPerUnit: 1,
+          schedulingPreferences: {
+            mustHappenAfterTargetId: 't_daily_prerequisite',
+          },
+        }),
+      ],
+    })
+  );
+
+  const prerequisiteSessions = res.tasks.filter((t) => t.targetId === 't_daily_prerequisite');
+  assert.deepEqual(
+    prerequisiteSessions.map((t) => [t.dayDate, t.estimatedMinutes]),
+    [['2026-11-30', 30], ['2026-12-01', 60]]
+  );
+  assert.equal(
+    res.tasks.some((t) => t.targetId === 't_dependent_after_daily'),
+    false,
+    'A partially allocated mandatory occurrence must not satisfy a target-level dependency.'
+  );
+  assert.ok(
+    res.unscheduledItems.some(
+      (u) => u.targetId === 't_dependent_after_daily' && u.conditionCode === 'DEPENDENCY_BLOCKED'
+    )
+  );
+});
