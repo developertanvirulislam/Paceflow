@@ -866,6 +866,7 @@ export class FirestoreNotificationStore implements NotificationStore {
         );
       }
     } catch (err) {
+      if (this.adminDb) throw err;
       console.warn('[Notifications] Firestore preferences sync skipped:', String(err));
     }
     return saved;
@@ -944,6 +945,7 @@ export class FirestoreNotificationStore implements NotificationStore {
         );
       }
     } catch (err) {
+      if (this.adminDb) throw err;
       console.warn('[Notifications] Firestore subscription sync skipped:', String(err));
     }
     return rec;
@@ -961,8 +963,9 @@ export class FirestoreNotificationStore implements NotificationStore {
       } else {
         await this.restDeleteDoc(authUser, `users/${authUser.uid}/pushSubscriptions/${safeId}`);
       }
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      if (this.adminDb) throw err;
+      // Non-fatal in the Firestore REST fallback.
     }
     return removed;
   }
@@ -1050,8 +1053,9 @@ export class FirestoreNotificationStore implements NotificationStore {
           );
         }
       }
-    } catch {
-      // Non-fatal: runtime mirror handles server delivery cleanly
+    } catch (err) {
+      if (this.adminDb) throw err;
+      // Non-fatal in the Firestore REST fallback.
     }
     return res;
   }
@@ -1116,8 +1120,9 @@ export class FirestoreNotificationStore implements NotificationStore {
           true
         );
       }
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      if (this.adminDb) throw err;
+      // Non-fatal in the Firestore REST fallback.
     }
     return saved;
   }
@@ -1127,7 +1132,28 @@ export class FirestoreNotificationStore implements NotificationStore {
     taskId: string,
     reason: string
   ): Promise<number> {
-    return this.runtimeMirror.cancelTaskNotifications(authUser, taskId, reason);
+    const cancelledCount = await this.runtimeMirror.cancelTaskNotifications(
+      authUser,
+      taskId,
+      reason
+    );
+    if (this.adminDb) {
+      const snapshot = await this.adminDb
+        .collection(`users/${authUser.uid}/notificationQueue`)
+        .where('ownerId', '==', authUser.uid)
+        .get();
+      const pending = snapshot.docs.filter((doc) => {
+        const data = doc.data();
+        return data.taskId === taskId &&
+          (data.status === 'scheduled' || data.status === 'snoozed');
+      });
+      await Promise.all(pending.map((doc) => doc.ref.update({
+        status: 'cancelled',
+        lastError: reason,
+        updatedAt: FieldValue.serverTimestamp(),
+      })));
+    }
+    return cancelledCount;
   }
 
   async getTask(
@@ -1204,6 +1230,7 @@ export class FirestoreNotificationStore implements NotificationStore {
         );
       }
     } catch (err) {
+      if (this.adminDb) throw err;
       console.warn('[Notifications] Firestore task patch skipped:', String(err));
     }
   }

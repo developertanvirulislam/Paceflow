@@ -95,19 +95,23 @@ Do not run destructive tests against real user tasks or production data.
 ## 7. Background notification dispatch topology
 
 The notification dispatcher currently uses a process-local 30-second interval.
-Atomic Firestore transaction claims and fenced terminal updates are implemented, with
-multi-worker race, lease-expiry recovery, and stale-worker tests covered by CI. PR #38
-adds a shared Firestore collection-group due-job snapshot, per-owner hydration of
-preferences, subscriptions, and tasks, and persisted class-session / sleep suppression
-context. This implementation still requires CI review and staging verification against
-the actual Firestore schema and indexes before it can be considered production-ready.
+Atomic Firestore transaction claims and fenced terminal updates are implemented,
+with multi-worker race, lease-expiry recovery, and stale-worker tests covered by CI.
+PR #38 merged the shared Firestore collection-group due-job snapshot, per-owner hydration
+of preferences, subscriptions, and tasks, and persisted class-session / sleep suppression
+context. PR #39 added deterministic clock handling and verified that independent workers
+discover the same due job from shared Firestore state. Both merged changes passed
+post-merge Application CI. PR #40 is adding fail-closed handling for Admin Firestore write
+failures and remains under CI review.
+
 The runtime mirror remains process-local and is not a multi-instance source of truth.
 The Firestore REST fallback cannot perform a cross-user collection-group query and remains
-single-instance only.
+single-instance only. The Admin SDK path still requires staging verification against the
+actual Firestore schema, collection-group query/index behavior, context freshness, and
+restart recovery before multi-instance dispatch can be considered production-ready.
 
-Until shared Firestore due-job snapshots and notification-context hydration are implemented
-and verified,
-production background dispatch is fail-closed by default. To enable it temporarily, the
+Until that staging verification is complete, production background dispatch is
+fail-closed by default. To enable it temporarily, the
 operator must verify the hosting service is configured for exactly one instance, mount a
 persistent volume for the notification runtime cache, and set both:
 
@@ -130,9 +134,8 @@ mode continues to run the local dispatcher for testing.
   directory, which must not be assumed to survive instance replacement.
 - Treat notification delivery after an instance restart as unverified until the staging
   restart test confirms pending queue recovery.
-- If the hosting platform cannot guarantee a single dispatcher and durable local cache,
-  keep scheduled push delivery disabled until shared Firestore due-job snapshots and
-  notification-context hydration are merged and verified.
+- Keep scheduled push delivery disabled in multi-instance mode until the Admin SDK
+  snapshot/context path has passed staging verification with two independent workers.
 
 This is a code-derived release limitation, not evidence that duplicate notifications are
 currently occurring in production. The live instance count and runtime storage configuration
