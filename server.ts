@@ -27,8 +27,11 @@ async function startServer() {
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
-    const vite = await createServerAppVite(createServerApp, createViteServer);
-    app.use(vite);
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
@@ -82,18 +85,6 @@ async function startServer() {
       }
     }, 30000);
   });
-}
-
-// Keep Vite middleware loading isolated from the production bundle path.
-async function createServerAppVite(
-  _createServerApp: typeof createServerApp,
-  createViteServer: typeof import('vite').createServer
-) {
-  const vite = await createViteServer({
-    server: { middlewareMode: true },
-    appType: 'spa',
-  });
-  return vite.middlewares;
 }
 
 startServer().catch((err) => {
