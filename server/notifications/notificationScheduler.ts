@@ -394,16 +394,14 @@ export async function processDueNotificationsBatch(
     expiredSubscriptionsRemoved: 0,
   };
 
-  const claimedJobs: NotificationQueueRecord[] = [];
+  // Claim each job immediately before processing it. Claiming the entire batch
+  // up front can let later jobs' leases expire while earlier pushes are being sent.
   for (const candidate of ctx.jobs) {
     if (candidate.status !== 'scheduled' && candidate.status !== 'snoozed') continue;
     const triggerMs = Date.parse(candidate.triggerAtIso);
     if (!Number.isFinite(triggerMs) || triggerMs > nowMs) continue;
-    const claimed = ctx.claimJob ? await ctx.claimJob(candidate) : candidate;
-    if (claimed) claimedJobs.push(claimed);
-  }
-
-  for (const job of claimedJobs) {
+    const job = ctx.claimJob ? await ctx.claimJob(candidate) : candidate;
+    if (!job) continue;
     result.checked += 1;
 
     const prefs =
