@@ -20,7 +20,17 @@ function createFailingStore(): FirestoreNotificationStore {
   const db = {
     doc() {
       return {
+        async get() {
+          throw new Error('Firestore unavailable');
+        },
         async set() {
+          throw new Error('Firestore unavailable');
+        },
+      };
+    },
+    collection() {
+      return {
+        async get() {
           throw new Error('Firestore unavailable');
         },
       };
@@ -63,4 +73,16 @@ test('Admin Firestore queue write failures are returned to the caller', async ()
     () => store.createOrUpdateQueueItem(authUser, item),
     /Firestore unavailable/
   );
+});
+
+test('Admin Firestore read failures do not fall back to stale local preferences', async () => {
+  const store = createFailingStore();
+  await assert.rejects(() => store.getPreferences(authUser), /Firestore unavailable/);
+});
+
+test('Admin Firestore read failures do not return stale local subscriptions or tasks', async () => {
+  const store = createFailingStore();
+  await assert.rejects(() => store.listSubscriptions(authUser), /Firestore unavailable/);
+  await assert.rejects(() => store.listTasks(authUser), /Firestore unavailable/);
+  await assert.rejects(() => store.getTask(authUser, 'task-1'), /Firestore unavailable/);
 });
