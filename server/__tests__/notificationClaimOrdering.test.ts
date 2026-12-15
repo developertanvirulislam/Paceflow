@@ -28,8 +28,9 @@ test('claims each due notification immediately before processing it', async () =
     createdAtIso: '2026-12-15T11:00:00.000Z',
     updatedAtIso: '2026-12-15T11:00:00.000Z',
   }));
-  const tasks = new Map<string, SchedulableNotificationTask>(
-    jobs.map((job, index) => [`${ownerId}::${job.taskId}`, {
+  const tasks = new Map<string, SchedulableNotificationTask>();
+  for (const job of jobs) {
+    tasks.set(`${ownerId}::${job.taskId}`, {
       id: job.taskId,
       ownerId,
       title: job.taskTitle,
@@ -39,8 +40,8 @@ test('claims each due notification immediately before processing it', async () =
       isDone: false,
       status: 'pending',
       scheduleRevision: 1,
-    }])
-  );
+    });
+  }
   const claimedIds: string[] = [];
   const subscription = {
     id: 'sub-1',
