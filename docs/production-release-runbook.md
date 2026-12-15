@@ -101,8 +101,10 @@ PR #38 merged the shared Firestore collection-group due-job snapshot, per-owner 
 of preferences, subscriptions, and tasks, and persisted class-session / sleep suppression
 context. PR #39 added deterministic clock handling and verified that independent workers
 discover the same due job from shared Firestore state. Both merged changes passed
-post-merge Application CI. PR #40 is adding fail-closed handling for Admin Firestore write
-failures and remains under CI review.
+post-merge Application CI. PR #40 added fail-closed handling for Admin Firestore write
+failures and passed PR plus post-merge Application CI. PR #41 addresses a
+queue-sync consistency issue discovered in review: obsolete jobs were cancelled
+in the local mirror without persisting those cancellations to Firestore.
 
 The runtime mirror remains process-local and is not a multi-instance source of truth.
 The Firestore REST fallback cannot perform a cross-user collection-group query and remains
@@ -158,6 +160,6 @@ keys, alter database IDs, or run migrations as an improvised rollback. Re-check
   have not been independently verified.
 - The authenticated production `storePersistence` diagnostic has not yet been reviewed.
 - The actual Firestore database `freeTier` eligibility has not been confirmed.
-- Shared Firestore due-job snapshots and notification-context hydration are not yet verified; see issue #33.
+- Shared Firestore due-job snapshots and notification-context hydration still require staging verification; see issue #33.
 - No production deployment or production configuration change is authorized by this
   runbook.
