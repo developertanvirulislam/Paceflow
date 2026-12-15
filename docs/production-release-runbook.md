@@ -96,11 +96,14 @@ Do not run destructive tests against real user tasks or production data.
 
 The notification dispatcher currently uses a process-local 30-second interval.
 Atomic Firestore transaction claims and fenced terminal updates are implemented, with
-multi-worker race, lease-expiry recovery, and stale-worker tests covered by CI. However,
-the background due-job snapshot and notification context hydration still need to be read
-from shared Firestore state on every worker. Class-session and sleep suppression context
-has only recently been added to the user sync flow and must be verified through shared
-reads. The runtime mirror remains process-local and is not a multi-instance source of truth.
+multi-worker race, lease-expiry recovery, and stale-worker tests covered by CI. PR #38
+adds a shared Firestore collection-group due-job snapshot, per-owner hydration of
+preferences, subscriptions, and tasks, and persisted class-session / sleep suppression
+context. This implementation still requires CI review and staging verification against
+the actual Firestore schema and indexes before it can be considered production-ready.
+The runtime mirror remains process-local and is not a multi-instance source of truth.
+The Firestore REST fallback cannot perform a cross-user collection-group query and remains
+single-instance only.
 
 Until shared Firestore due-job snapshots and notification-context hydration are implemented
 and verified,
@@ -128,7 +131,8 @@ mode continues to run the local dispatcher for testing.
 - Treat notification delivery after an instance restart as unverified until the staging
   restart test confirms pending queue recovery.
 - If the hosting platform cannot guarantee a single dispatcher and durable local cache,
-  keep scheduled push delivery disabled until shared dispatch claims are implemented.
+  keep scheduled push delivery disabled until shared Firestore due-job snapshots and
+  notification-context hydration are merged and verified.
 
 This is a code-derived release limitation, not evidence that duplicate notifications are
 currently occurring in production. The live instance count and runtime storage configuration
