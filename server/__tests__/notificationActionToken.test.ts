@@ -111,7 +111,9 @@ test('configured action-token secret verifies across separate OS processes', () 
   assert.deepEqual(JSON.parse(verified.stdout), {
     valid: true,
     payload: {
-      ...params,
+      ownerId: params.ownerId,
+      notificationId: params.notificationId,
+      taskId: params.taskId,
       exp: params.nowMs + params.ttlSeconds * 1000,
     },
   });
