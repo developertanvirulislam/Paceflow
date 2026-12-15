@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { Firestore } from 'firebase-admin/firestore';
+import {
+  FirestoreNotificationStore,
+  InMemoryNotificationStore,
+} from '../notifications/notificationStore.ts';
+
+type Row = { path: string; id: string; data: Record<string, unknown> };
+
+function createFakeFirestore(rows: Row[]) {
+  const matchesCollection = (row: Row, collectionPath: string) =>
+    row.path.startsWith(`${collectionPath}/`) &&
+    row.path.slice(collectionPath.length + 1).split('/').length === 1;
+
+  class Query {
+    private filters: Array<[string, string, unknown]> = [];
+    constructor(private readonly source: Row[]) {}
+    where(field: string, op: string, value: unknown) {
+      this.filters.push([field, op, value]);
+      return this;
+    }
+    async get() {
+      const docs = this.source.filter((row) => this.filters.every(([field, op, value]) => {
+        const actual = row.data[field];
+        if (op === '<=') return String(actual ?? '') <= String(value);
+        if (op === '==') return actual === value;
+        return false;
+      })).map((row) => ({
+        id: row.id,
+        data: () => ({ ...row.data }),
+      }));
+      return { docs };
+    }
+  }
+
+  const db = {
+    collectionGroup(name: string) {
+      return new Query(rows.filter((row) => row.path.split('/').at(-2) === name));
+    },
+    collection(path: string) {
+      return new Query(rows.filter((row) => matchesCollection(row, path)));
+    },
+    doc(path: string) {
+      const row = rows.find((item) => item.path === path);
+      return {
+        async get() {
+          return {
+            exists: Boolean(row),
+            data: () => row ? { ...row.data } : undefined,
+          };
+        },
+      };
+    },
+  };
+  return db as unknown as Firestore;
+}
+
+function makeStore(db: Firestore): FirestoreNotificationStore {
+  const store = Object.create(FirestoreNotificationStore.prototype) as FirestoreNotificationStore;
+  Object.defineProperty(store, 'adminDb', { value: db });
+  Object.defineProperty(store, 'runtimeMirror', { value: new InMemoryNotificationStore() });
+  return store;
+}
+
+test('Firestore dispatch snapshot hydrates due jobs and shared notification context for every owner', async () => {
+  const rows: Row[] = [
+    {
+      path: 'users/user-a/notificationQueue/job-due',
+      id: 'job-due',
+      data: {
+        ownerId: 'user-a',
+        taskId: 'task-1',
+        taskTitle: 'Due task',
+        type: 'task_starting',
+        idempotencyKey: 'due-key',
+        scheduleRevision: 2,
+        triggerAtIso: '2000-01-01T09:00:00.000Z',
+        status: 'scheduled',
+        attempts: 0,
+      },
+    },
+    {
+      path: 'users/user-a/notificationQueue/job-future',
+      id: 'job-future',
+      data: {
+        ownerId: 'user-a',
+        triggerAtIso: '2999-01-01T09:00:00.000Z',
+        status: 'scheduled',
+      },
+    },
+    {
+      path: 'users/user-a/notificationQueue/job-cancelled',
+      id: 'job-cancelled',
+      data: {
+        ownerId: 'user-a',
+        triggerAtIso: '2000-01-01T09:00:00.000Z',
+        status: 'cancelled',
+      },
+    },
+    {
+      path: 'users/user-a/pushSubscriptions/sub-1',
+      id: 'sub-1',
+      data: {
+        ownerId: 'user-a',
+        endpoint: 'https://push.example/endpoint',
+        keys: { p256dh: 'public-key', auth: 'auth-key' },
+        active: true,
+      },
+    },
+    {
+      path: 'users/user-a/tasks/task-1',
+      id: 'task-1',
+      data: {
+        ownerId: 'user-a',
+        title: 'Due task',
+        status: 'pending',
+        scheduleRevision: 2,
+      },
+    },
+    {
+      path: 'users/user-a/notificationPreferences/default',
+      id: 'default',
+      data: { ownerId: 'user-a', enabled: false, timezone: 'Asia/Dhaka' },
+    },
+    {
+      path: 'users/user-a/notificationDispatchContext/current',
+      id: 'current',
+      data: {
+        ownerId: 'user-a',
+        classSessions: [{ id: 'class-1' }],
+        sleepSchedules: [{ id: 'sleep-1' }],
+        sleepOverrides: [{ id: 'override-1' }],
+      },
+    },
+  ];
+
+  const snapshot = await makeStore(createFakeFirestore(rows)).listDueDispatchSnapshot();
+
+  assert.deepEqual(snapshot.jobs.map((job) => job.id), ['job-due']);
+  assert.equal(snapshot.preferencesByOwner.get('user-a')?.enabled, false);
+  assert.equal(snapshot.preferencesByOwner.get('user-a')?.timezone, 'Asia/Dhaka');
+  assert.equal(snapshot.subscriptionsByOwner.get('user-a')?.length, 1);
+  assert.equal(snapshot.tasksByOwnerAndId.get('user-a::task-1')?.title, 'Due task');
+  assert.equal(snapshot.classSessionsByOwner.get('user-a')?.length, 1);
+  assert.equal(snapshot.sleepSchedulesByOwner.get('user-a')?.length, 1);
+  assert.equal(snapshot.sleepOverridesByOwner.get('user-a')?.length, 1);
+});

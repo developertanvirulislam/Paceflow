@@ -71,7 +71,7 @@ async function startServer() {
 
     if (!shouldRunBackgroundNotificationDispatcher(process.env, isProd)) {
       console.warn(
-        '[Notifications] Background dispatch disabled: production requires an explicit single-instance acknowledgement until shared dispatch claims are available.'
+        '[Notifications] Background dispatch disabled: production requires an explicit single-instance acknowledgement until shared Firestore queue and context hydration are verified.'
       );
       return;
     }

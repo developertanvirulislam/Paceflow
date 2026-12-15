@@ -21,6 +21,16 @@ import {
   type TaskSessionRecord,
 } from './notificationScheduler.ts';
 
+export interface NotificationDispatchSnapshot {
+  jobs: NotificationQueueRecord[];
+  subscriptionsByOwner: Map<string, PushSubscriptionRecord[]>;
+  preferencesByOwner: Map<string, NotificationPreferencesRecord>;
+  tasksByOwnerAndId: Map<string, SchedulableNotificationTask>;
+  classSessionsByOwner: Map<string, EffectiveClassSession[]>;
+  sleepSchedulesByOwner: Map<string, SleepScheduleDay[]>;
+  sleepOverridesByOwner: Map<string, SleepOverride[]>;
+}
+
 export interface NotificationStore {
   getPreferences(authUser: AuthenticatedFirebaseUser): Promise<NotificationPreferencesRecord>;
   savePreferences(
@@ -102,15 +112,7 @@ export interface NotificationStore {
 
   // Background server dispatch helpers (across users with registered runtime queue)
   claimBackgroundJob?(job: NotificationQueueRecord, workerId: string, now: Date, leaseMs: number): Promise<NotificationQueueRecord | null>;
-  listDueDispatchSnapshot(): {
-    jobs: NotificationQueueRecord[];
-    subscriptionsByOwner: Map<string, PushSubscriptionRecord[]>;
-    preferencesByOwner: Map<string, NotificationPreferencesRecord>;
-    tasksByOwnerAndId: Map<string, SchedulableNotificationTask>;
-    classSessionsByOwner: Map<string, EffectiveClassSession[]>;
-    sleepSchedulesByOwner: Map<string, SleepScheduleDay[]>;
-    sleepOverridesByOwner: Map<string, SleepOverride[]>;
-  };
+  listDueDispatchSnapshot(): NotificationDispatchSnapshot | Promise<NotificationDispatchSnapshot>;
   applyBackgroundJobUpdate(
     job: NotificationQueueRecord,
     patch: Partial<NotificationQueueRecord>
@@ -979,6 +981,18 @@ export class FirestoreNotificationStore implements NotificationStore {
       sleepOverrides?: SleepOverride[];
     }
   ): Promise<{ scheduledCount: number; cancelledCount: number }> {
+    if (this.adminDb) {
+      await this.adminDb.doc(
+        `users/${authUser.uid}/notificationDispatchContext/current`
+      ).set({
+        ownerId: authUser.uid,
+        classSessions: activeClassSessions,
+        sleepSchedules: sleepContext?.sleepSchedules ?? [],
+        sleepOverrides: sleepContext?.sleepOverrides ?? [],
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    }
+
     const res = await this.runtimeMirror.syncQueueForUser(
       authUser,
       expectedItems,
@@ -989,10 +1003,10 @@ export class FirestoreNotificationStore implements NotificationStore {
     // Persist newly scheduled records to Firestore best-effort
     try {
       const mirrorQueue = await this.runtimeMirror.listQueue(authUser);
-      const pendingSlice = mirrorQueue
-        .filter((q) => q.status === 'scheduled' || q.status === 'snoozed')
-        .slice(0, 20);
-      for (const item of pendingSlice) {
+      const pendingItems = mirrorQueue.filter(
+        (q) => q.status === 'scheduled' || q.status === 'snoozed'
+      );
+      for (const item of pendingItems) {
         const payload = {
           ownerId: authUser.uid,
           taskId: item.taskId,
@@ -1275,8 +1289,95 @@ export class FirestoreNotificationStore implements NotificationStore {
     });
   }
 
-  listDueDispatchSnapshot() {
-    return this.runtimeMirror.listDueDispatchSnapshot();
+  async listDueDispatchSnapshot(): Promise<NotificationDispatchSnapshot> {
+    const db = this.adminDb;
+    if (!db) return this.runtimeMirror.listDueDispatchSnapshot();
+
+    const nowIso = new Date().toISOString();
+    const dueSnapshot = await db
+      .collectionGroup('notificationQueue')
+      .where('triggerAtIso', '<=', nowIso)
+      .get();
+
+    const jobs: NotificationQueueRecord[] = [];
+    const ownerIds = new Set<string>();
+    for (const doc of dueSnapshot.docs) {
+      const data = doc.data() as Record<string, unknown>;
+      const status = data.status;
+      const triggerAt = Date.parse(String(data.triggerAtIso ?? ''));
+      const ownerId = typeof data.ownerId === 'string' ? data.ownerId : '';
+      if (
+        !ownerId ||
+        (status !== 'scheduled' && status !== 'snoozed') ||
+        !Number.isFinite(triggerAt) ||
+        triggerAt > Date.now()
+      ) continue;
+
+      jobs.push({ ...data, id: doc.id } as unknown as NotificationQueueRecord);
+      ownerIds.add(ownerId);
+    }
+
+    const subscriptionsByOwner = new Map<string, PushSubscriptionRecord[]>();
+    const preferencesByOwner = new Map<string, NotificationPreferencesRecord>();
+    const tasksByOwnerAndId = new Map<string, SchedulableNotificationTask>();
+    const classSessionsByOwner = new Map<string, EffectiveClassSession[]>();
+    const sleepSchedulesByOwner = new Map<string, SleepScheduleDay[]>();
+    const sleepOverridesByOwner = new Map<string, SleepOverride[]>();
+
+    await Promise.all([...ownerIds].map(async (ownerId) => {
+      const [preferencesSnap, subscriptionsSnap, tasksSnap, contextSnap] = await Promise.all([
+        db.doc(`users/${ownerId}/notificationPreferences/default`).get(),
+        db.collection(`users/${ownerId}/pushSubscriptions`)
+          .where('ownerId', '==', ownerId).get(),
+        db.collection(`users/${ownerId}/tasks`)
+          .where('ownerId', '==', ownerId).get(),
+        db.doc(`users/${ownerId}/notificationDispatchContext/current`).get(),
+      ]);
+
+      const preferences = preferencesSnap.exists
+        ? {
+            ...createDefaultNotificationPreferences(ownerId),
+            ...(preferencesSnap.data() as Partial<NotificationPreferencesRecord>),
+            ownerId,
+          }
+        : createDefaultNotificationPreferences(ownerId);
+      preferencesByOwner.set(ownerId, preferences);
+
+      subscriptionsByOwner.set(ownerId, subscriptionsSnap.docs
+        .map((doc) => ({ id: doc.id, ...doc.data() }) as PushSubscriptionRecord)
+        .filter((sub) => sub.active !== false && Boolean(sub.endpoint && sub.keys?.p256dh && sub.keys?.auth)));
+
+      for (const taskDoc of tasksSnap.docs) {
+        const task = { id: taskDoc.id, ...taskDoc.data() } as SchedulableNotificationTask;
+        tasksByOwnerAndId.set(`${ownerId}::${task.id}`, task);
+      }
+
+      const context = contextSnap.exists
+        ? (contextSnap.data() as Record<string, unknown>)
+        : {};
+      classSessionsByOwner.set(
+        ownerId,
+        Array.isArray(context.classSessions) ? context.classSessions as EffectiveClassSession[] : []
+      );
+      sleepSchedulesByOwner.set(
+        ownerId,
+        Array.isArray(context.sleepSchedules) ? context.sleepSchedules as SleepScheduleDay[] : []
+      );
+      sleepOverridesByOwner.set(
+        ownerId,
+        Array.isArray(context.sleepOverrides) ? context.sleepOverrides as SleepOverride[] : []
+      );
+    }));
+
+    return {
+      jobs,
+      subscriptionsByOwner,
+      preferencesByOwner,
+      tasksByOwnerAndId,
+      classSessionsByOwner,
+      sleepSchedulesByOwner,
+      sleepOverridesByOwner,
+    };
   }
 
   async applyBackgroundJobUpdate(
@@ -1312,5 +1413,13 @@ export class FirestoreNotificationStore implements NotificationStore {
 
   async deactivateBackgroundSubscription(sub: PushSubscriptionRecord): Promise<void> {
     await this.runtimeMirror.deactivateBackgroundSubscription(sub);
+    if (this.adminDb) {
+      await this.adminDb.doc(
+        `users/${sub.ownerId}/pushSubscriptions/${sanitizeFirestoreId(sub.id)}`
+      ).set({
+        active: false,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+    }
   }
 }
