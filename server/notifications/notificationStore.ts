@@ -1373,7 +1373,7 @@ export class FirestoreNotificationStore implements NotificationStore {
         if (activeSessionSnapshot?.exists) {
           const activeSession = activeSessionSnapshot.data() as TaskSessionRecord;
           if (activeSession.status === 'active') {
-            return { id: activeSessionSnapshot.id, ...activeSession } as TaskSessionRecord;
+            return { ...activeSession, id: activeSessionSnapshot.id } as TaskSessionRecord;
           }
         }
 
