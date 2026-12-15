@@ -506,7 +506,7 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
         task: {
           ...task,
           status: 'in_progress',
-          actualStartTime: startedAtIso,
+          actualStartTime: session.startedAtIso,
         },
         session,
         deduplicated: Boolean(existingSession) || session.startedAtIso !== requestedStartedAtIso,
