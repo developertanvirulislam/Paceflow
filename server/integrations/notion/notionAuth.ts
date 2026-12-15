@@ -46,9 +46,16 @@ export function hasFirebaseServiceAccount(): boolean {
   return serviceAccountConfigured;
 }
 
+export function shouldUseFirebaseAdminFirestore(
+  env: Record<string, string | undefined>,
+  hasServiceAccount: boolean
+): boolean {
+  if (hasServiceAccount) return true;
+  return env.PACEFLOW_FIRESTORE_ADMIN_ADC?.trim().toLowerCase() === 'true';
+}
+
 export function isFirebaseAdminFirestoreEnabled(): boolean {
-  if (hasFirebaseServiceAccount()) return true;
-  return process.env.PACEFLOW_FIRESTORE_ADMIN_ADC?.trim().toLowerCase() === 'true';
+  return shouldUseFirebaseAdminFirestore(process.env, hasFirebaseServiceAccount());
 }
 
 export function getFirebaseAdminApp(): App {
