@@ -112,7 +112,7 @@ export interface NotificationStore {
 
   // Background server dispatch helpers (across users with registered runtime queue)
   claimBackgroundJob?(job: NotificationQueueRecord, workerId: string, now: Date, leaseMs: number): Promise<NotificationQueueRecord | null>;
-  listDueDispatchSnapshot(): NotificationDispatchSnapshot | Promise<NotificationDispatchSnapshot>;
+  listDueDispatchSnapshot(now?: Date): NotificationDispatchSnapshot | Promise<NotificationDispatchSnapshot>;
   applyBackgroundJobUpdate(
     job: NotificationQueueRecord,
     patch: Partial<NotificationQueueRecord>
@@ -982,15 +982,20 @@ export class FirestoreNotificationStore implements NotificationStore {
     }
   ): Promise<{ scheduledCount: number; cancelledCount: number }> {
     if (this.adminDb) {
-      await this.adminDb.doc(
-        `users/${authUser.uid}/notificationDispatchContext/current`
-      ).set({
+      const contextPayload: Record<string, unknown> = {
         ownerId: authUser.uid,
         classSessions: activeClassSessions,
-        sleepSchedules: sleepContext?.sleepSchedules ?? [],
-        sleepOverrides: sleepContext?.sleepOverrides ?? [],
         updatedAt: FieldValue.serverTimestamp(),
-      }, { merge: true });
+      };
+      if (sleepContext?.sleepSchedules !== undefined) {
+        contextPayload.sleepSchedules = sleepContext.sleepSchedules;
+      }
+      if (sleepContext?.sleepOverrides !== undefined) {
+        contextPayload.sleepOverrides = sleepContext.sleepOverrides;
+      }
+      await this.adminDb.doc(
+        `users/${authUser.uid}/notificationDispatchContext/current`
+      ).set(contextPayload, { merge: true });
     }
 
     const res = await this.runtimeMirror.syncQueueForUser(
@@ -1289,11 +1294,11 @@ export class FirestoreNotificationStore implements NotificationStore {
     });
   }
 
-  async listDueDispatchSnapshot(): Promise<NotificationDispatchSnapshot> {
+  async listDueDispatchSnapshot(now = new Date()): Promise<NotificationDispatchSnapshot> {
     const db = this.adminDb;
     if (!db) return this.runtimeMirror.listDueDispatchSnapshot();
 
-    const nowIso = new Date().toISOString();
+    const nowIso = now.toISOString();
     const dueSnapshot = await db
       .collectionGroup('notificationQueue')
       .where('triggerAtIso', '<=', nowIso)
@@ -1310,7 +1315,7 @@ export class FirestoreNotificationStore implements NotificationStore {
         !ownerId ||
         (status !== 'scheduled' && status !== 'snoozed') ||
         !Number.isFinite(triggerAt) ||
-        triggerAt > Date.now()
+        triggerAt > now.getTime()
       ) continue;
 
       jobs.push({ ...data, id: doc.id } as unknown as NotificationQueueRecord);
