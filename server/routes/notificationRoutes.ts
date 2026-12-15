@@ -845,7 +845,7 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
 
       const prefs = await store.getPreferences(ownerAuthUser);
       const task = ntf.taskId ? await store.getTask(ownerAuthUser, ntf.taskId) : null;
-      const suppCtx = store.getSuppressionContext(ownerAuthUser.uid);
+      const suppCtx = await store.getSuppressionContext(ownerAuthUser.uid);
 
       const evalRes = evaluateDismissalRetry({
         notification: ntf,

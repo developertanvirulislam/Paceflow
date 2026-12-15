@@ -108,7 +108,11 @@ export interface NotificationStore {
     classSessions: EffectiveClassSession[];
     sleepSchedules: SleepScheduleDay[];
     sleepOverrides: SleepOverride[];
-  };
+  } | Promise<{
+    classSessions: EffectiveClassSession[];
+    sleepSchedules: SleepScheduleDay[];
+    sleepOverrides: SleepOverride[];
+  }>;
 
   // Background server dispatch helpers (across users with registered runtime queue)
   claimBackgroundJob?(job: NotificationQueueRecord, workerId: string, now: Date, leaseMs: number): Promise<NotificationQueueRecord | null>;
@@ -128,6 +132,20 @@ export function makeSubscriptionId(endpoint: string): string {
 export function makeQueueDocId(idempotencyKey: string): string {
   const hash = crypto.createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 24);
   return `ntf_${hash}`;
+}
+
+function firestoreTimestampToIso(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value instanceof Date) return value.toISOString();
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toDate' in value &&
+    typeof (value as { toDate?: unknown }).toDate === 'function'
+  ) {
+    return (value as { toDate: () => Date }).toDate().toISOString();
+  }
+  return new Date(0).toISOString();
 }
 
 interface RuntimeCacheFileData {
@@ -971,6 +989,22 @@ export class FirestoreNotificationStore implements NotificationStore {
   }
 
   async listQueue(authUser: AuthenticatedFirebaseUser): Promise<NotificationQueueRecord[]> {
+    if (this.adminDb) {
+      const snapshot = await this.adminDb
+        .collection(`users/${authUser.uid}/notificationQueue`)
+        .get();
+      return snapshot.docs
+        .map((doc) => {
+          const data = doc.data();
+          return {
+            ...data,
+            id: doc.id,
+            createdAtIso: firestoreTimestampToIso(data.createdAtIso ?? data.createdAt),
+            updatedAtIso: firestoreTimestampToIso(data.updatedAtIso ?? data.updatedAt),
+          } as unknown as NotificationQueueRecord;
+        })
+        .sort((a, b) => b.triggerAtIso.localeCompare(a.triggerAtIso));
+    }
     return this.runtimeMirror.listQueue(authUser);
   }
 
@@ -1096,6 +1130,19 @@ export class FirestoreNotificationStore implements NotificationStore {
     authUser: AuthenticatedFirebaseUser,
     notificationId: string
   ): Promise<NotificationQueueRecord | null> {
+    if (this.adminDb) {
+      const snapshot = await this.adminDb
+        .doc(`users/${authUser.uid}/notificationQueue/${sanitizeFirestoreId(notificationId)}`)
+        .get();
+      if (!snapshot.exists) return null;
+      const data = snapshot.data()!;
+      return {
+        ...data,
+        id: snapshot.id,
+        createdAtIso: firestoreTimestampToIso(data.createdAtIso ?? data.createdAt),
+        updatedAtIso: firestoreTimestampToIso(data.updatedAtIso ?? data.updatedAt),
+      } as unknown as NotificationQueueRecord;
+    }
     return this.runtimeMirror.getNotificationById(authUser, notificationId);
   }
 
@@ -1309,7 +1356,24 @@ export class FirestoreNotificationStore implements NotificationStore {
     return created;
   }
 
-  getSuppressionContext(ownerId: string) {
+  async getSuppressionContext(ownerId: string) {
+    if (this.adminDb) {
+      const snapshot = await this.adminDb
+        .doc(`users/${ownerId}/notificationDispatchContext/current`)
+        .get();
+      const context = snapshot.exists ? snapshot.data() as Record<string, unknown> : {};
+      return {
+        classSessions: Array.isArray(context.classSessions)
+          ? context.classSessions as EffectiveClassSession[]
+          : [],
+        sleepSchedules: Array.isArray(context.sleepSchedules)
+          ? context.sleepSchedules as SleepScheduleDay[]
+          : [],
+        sleepOverrides: Array.isArray(context.sleepOverrides)
+          ? context.sleepOverrides as SleepOverride[]
+          : [],
+      };
+    }
     return this.runtimeMirror.getSuppressionContext(ownerId);
   }
 
