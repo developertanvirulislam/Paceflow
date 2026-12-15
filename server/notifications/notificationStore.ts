@@ -1344,23 +1344,32 @@ export class FirestoreNotificationStore implements NotificationStore {
 
       const safeTaskId = sanitizeFirestoreId(session.taskId);
       const taskRef = this.adminDb.doc(`users/${authUser.uid}/tasks/${safeTaskId}`);
-      // Each completed/abandoned session must not block a later start. The
-      // task document stores the current session pointer, and its transaction
-      // serializes concurrent starts for that task across server instances.
+      // Keep the per-task session pointer outside the task document because
+      // task synchronization may replace task fields. This lock document is
+      // the stable shared coordination point for concurrent session starts.
+      const sessionLockRef = this.adminDb.doc(
+        `users/${authUser.uid}/taskSessionLocks/${safeTaskId}`
+      );
       const sessionId = `ses_${crypto.randomUUID()}`;
       const sessionRef = this.adminDb.doc(
         `users/${authUser.uid}/taskSessions/${sessionId}`
       );
 
       return this.adminDb.runTransaction(async (transaction) => {
-        const taskSnapshot = await transaction.get(taskRef);
+        const [taskSnapshot, sessionLockSnapshot] = await Promise.all([
+          transaction.get(taskRef),
+          transaction.get(sessionLockRef),
+        ]);
         if (!taskSnapshot.exists) {
           throw new Error('Task not found while creating its active session.');
         }
 
         const taskData = taskSnapshot.data() ?? {};
+        const lockData = sessionLockSnapshot.exists
+          ? sessionLockSnapshot.data() ?? {}
+          : {};
         const activeSessionId =
-          typeof taskData.activeSessionId === 'string' ? taskData.activeSessionId : '';
+          typeof lockData.activeSessionId === 'string' ? lockData.activeSessionId : '';
         const activeSessionRef = activeSessionId
           ? this.adminDb!.doc(
               `users/${authUser.uid}/taskSessions/${sanitizeFirestoreId(activeSessionId)}`
@@ -1398,6 +1407,11 @@ export class FirestoreNotificationStore implements NotificationStore {
         transaction.update(taskRef, {
           status: 'in_progress',
           actualStartTime: created.startedAtIso,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        transaction.set(sessionLockRef, {
+          ownerId: authUser.uid,
+          taskId: created.taskId,
           activeSessionId: sessionId,
           updatedAt: FieldValue.serverTimestamp(),
         });
