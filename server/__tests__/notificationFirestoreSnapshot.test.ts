@@ -50,6 +50,10 @@ function createFakeFirestore(rows: Row[]) {
             data: () => row ? { ...row.data } : undefined,
           };
         },
+        async set(data: Record<string, unknown>) {
+          if (row) Object.assign(row.data, data);
+          else rows.push({ path, id: path.split('/').at(-1) ?? '', data: { ...data } });
+        },
       };
     },
   };
@@ -153,4 +157,51 @@ test('Firestore dispatch snapshot hydrates due jobs and shared notification cont
   assert.equal(snapshot.classSessionsByOwner.get('user-a')?.length, 1);
   assert.equal(snapshot.sleepSchedulesByOwner.get('user-a')?.length, 1);
   assert.equal(snapshot.sleepOverridesByOwner.get('user-a')?.length, 1);
+});
+
+test('queue sync persists cancellation of Firestore jobs removed from the expected schedule', async () => {
+  const rows: Row[] = [{
+    path: 'users/user-a/notificationQueue/job-stale',
+    id: 'job-stale',
+    data: {
+      ownerId: 'user-a',
+      taskId: 'task-1',
+      taskTitle: 'Completed task',
+      type: 'task_starting',
+      idempotencyKey: 'stale-key',
+      scheduleRevision: 1,
+      dayDate: '2026-12-15',
+      scheduledTime: '09:00',
+      triggerAtIso: '2026-12-15T03:00:00.000Z',
+      title: 'Start now: Completed task',
+      body: 'Scheduled',
+      status: 'scheduled',
+      attempts: 0,
+    },
+  }];
+  const store = makeStore(createFakeFirestore(rows));
+  const authUser = { uid: 'user-a', idToken: 'test-token' } as never;
+
+  const result = await store.syncQueueForUser(
+    authUser,
+    [],
+    [],
+    [{
+      id: 'task-1',
+      ownerId: 'user-a',
+      title: 'Completed task',
+      dayDate: '2026-12-15',
+      estimatedMinutes: 30,
+      isDone: true,
+      status: 'done',
+      scheduleRevision: 1,
+    }]
+  );
+
+  assert.equal(result.cancelledCount, 1);
+  assert.equal(rows.find((row) => row.id === 'job-stale')?.data.status, 'cancelled');
+  assert.equal(
+    rows.find((row) => row.id === 'job-stale')?.data.lastError,
+    'Schedule updated or task completed.'
+  );
 });

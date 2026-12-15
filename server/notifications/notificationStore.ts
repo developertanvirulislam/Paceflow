@@ -1001,6 +1001,28 @@ export class FirestoreNotificationStore implements NotificationStore {
       ).set(contextPayload, { merge: true });
     }
 
+    // Reconcile against the shared queue, not only this process's local mirror.
+    if (this.adminDb) {
+      const existingSnapshot = await this.adminDb
+        .collection(`users/${authUser.uid}/notificationQueue`)
+        .get();
+      for (const doc of existingSnapshot.docs) {
+        const data = doc.data() as Omit<NotificationQueueRecord, 'id' | 'createdAtIso' | 'updatedAtIso'>;
+        if (data.status !== 'scheduled' && data.status !== 'snoozed') continue;
+        await this.runtimeMirror.createOrUpdateQueueItem(authUser, {
+          ...data,
+          id: doc.id,
+        });
+      }
+    }
+
+    const beforeQueue = await this.runtimeMirror.listQueue(authUser);
+    const activeBeforeSync = new Set(
+      beforeQueue
+        .filter((item) => item.status === 'scheduled' || item.status === 'snoozed')
+        .map((item) => item.id)
+    );
+
     const res = await this.runtimeMirror.syncQueueForUser(
       authUser,
       expectedItems,
@@ -1008,13 +1030,18 @@ export class FirestoreNotificationStore implements NotificationStore {
       tasksSnapshot,
       sleepContext
     );
-    // Persist newly scheduled records to Firestore best-effort
+
+    // Persist active jobs and jobs this sync just cancelled. Previously, only active
+    // jobs were written, leaving obsolete Firestore jobs eligible for dispatch.
+    const mirrorQueue = await this.runtimeMirror.listQueue(authUser);
+    const changedQueueItems = mirrorQueue.filter((item) =>
+      item.status === 'scheduled' ||
+      item.status === 'snoozed' ||
+      (activeBeforeSync.has(item.id) && item.status === 'cancelled')
+    );
+
     try {
-      const mirrorQueue = await this.runtimeMirror.listQueue(authUser);
-      const pendingItems = mirrorQueue.filter(
-        (q) => q.status === 'scheduled' || q.status === 'snoozed'
-      );
-      for (const item of pendingItems) {
+      const persistItem = async (item: NotificationQueueRecord) => {
         const payload = {
           ownerId: authUser.uid,
           taskId: item.taskId,
@@ -1029,29 +1056,34 @@ export class FirestoreNotificationStore implements NotificationStore {
           body: item.body,
           status: item.status,
           attempts: item.attempts,
+          ...(item.retryAttempt !== undefined ? { retryAttempt: item.retryAttempt } : {}),
+          ...(item.dismissalCount !== undefined ? { dismissalCount: item.dismissalCount } : {}),
+          ...(item.permanentlyDismissed !== undefined
+            ? { permanentlyDismissed: item.permanentlyDismissed }
+            : {}),
+          ...(item.rootNotificationId ? { rootNotificationId: item.rootNotificationId } : {}),
+          ...(item.suppressedReason ? { suppressedReason: item.suppressedReason } : {}),
+          ...(item.lastError ? { lastError: item.lastError } : {}),
+          ...(item.sentAtIso ? { sentAtIso: item.sentAtIso } : {}),
+          ...(item.actionTaken ? { actionTaken: item.actionTaken } : {}),
         };
+        const docPath = `users/${authUser.uid}/notificationQueue/${item.id}`;
         if (this.adminDb) {
-          await this.adminDb.doc(`users/${authUser.uid}/notificationQueue/${item.id}`).set(
-            {
-              ...payload,
-              createdAt: FieldValue.serverTimestamp(),
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          );
+          await this.adminDb.doc(docPath).set({
+            ...payload,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          }, { merge: true });
         } else {
-          const existing = await this.restGetDoc(
-            authUser,
-            `users/${authUser.uid}/notificationQueue/${item.id}`
-          );
-          await this.restUpsertDoc(
-            authUser,
-            `users/${authUser.uid}/notificationQueue/${item.id}`,
-            payload,
-            !existing,
-            true
-          );
+          const existing = await this.restGetDoc(authUser, docPath);
+          await this.restUpsertDoc(authUser, docPath, payload, !existing, true);
         }
+      };
+
+      if (this.adminDb) {
+        await Promise.all(changedQueueItems.map(persistItem));
+      } else {
+        for (const item of changedQueueItems) await persistItem(item);
       }
     } catch (err) {
       if (this.adminDb) throw err;
@@ -1361,8 +1393,7 @@ export class FirestoreNotificationStore implements NotificationStore {
         db.doc(`users/${ownerId}/notificationPreferences/default`).get(),
         db.collection(`users/${ownerId}/pushSubscriptions`)
           .where('ownerId', '==', ownerId).get(),
-        db.collection(`users/${ownerId}/tasks`)
-          .where('ownerId', '==', ownerId).get(),
+        db.collection(`users/${ownerId}/tasks`).get(),
         db.doc(`users/${ownerId}/notificationDispatchContext/current`).get(),
       ]);
 
