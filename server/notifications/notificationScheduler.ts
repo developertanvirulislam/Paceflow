@@ -566,7 +566,7 @@ export async function processDueNotificationsBatch(
             .finally(() => {
               renewalInFlight = null;
             });
-        }, Math.max(1_000, ctx.leaseRenewIntervalMs ?? 30_000))
+        }, Math.max(10, ctx.leaseRenewIntervalMs ?? 30_000))
       : null;
 
     try {
