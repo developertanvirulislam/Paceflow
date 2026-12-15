@@ -368,6 +368,8 @@ export interface ProcessDueContext {
     patch: Partial<NotificationQueueRecord>
   ) => Promise<void>;
   claimJob?: (job: NotificationQueueRecord) => Promise<NotificationQueueRecord | null>;
+  renewJobLease?: (job: NotificationQueueRecord) => Promise<boolean>;
+  leaseRenewIntervalMs?: number;
   onDeactivateSubscription: (sub: PushSubscriptionRecord) => Promise<void>;
 }
 
@@ -549,8 +551,28 @@ export async function processDueNotificationsBatch(
       nowMs,
     });
 
-    for (const sub of subs) {
-      const sendRes = await ctx.sender(
+    let leaseLost = false;
+    let renewalInFlight: Promise<void> | null = null;
+    const leaseHeartbeat = ctx.renewJobLease
+      ? setInterval(() => {
+          if (renewalInFlight) return;
+          renewalInFlight = ctx.renewJobLease(job)
+            .then((renewed) => {
+              if (!renewed) leaseLost = true;
+            })
+            .catch(() => {
+              leaseLost = true;
+            })
+            .finally(() => {
+              renewalInFlight = null;
+            });
+        }, Math.max(1_000, ctx.leaseRenewIntervalMs ?? 30_000))
+      : null;
+
+    try {
+      for (const sub of subs) {
+        if (leaseLost) break;
+        const sendRes = await ctx.sender(
         { endpoint: sub.endpoint, keys: sub.keys },
         {
           title: job.title,
@@ -573,7 +595,14 @@ export async function processDueNotificationsBatch(
         transientFailure = true;
         lastErr = sendRes.errorMessage || `Push status ${sendRes.statusCode ?? 'unknown'}`;
       }
+    } finally {
+      if (leaseHeartbeat) clearInterval(leaseHeartbeat);
+      if (renewalInFlight) await renewalInFlight;
     }
+
+    // A worker that lost its lease must not continue sending to more devices or
+    // attempt a terminal update. The current token is fenced by the store as well.
+    if (leaseLost) continue;
 
     if (deliveredCount > 0) {
       await ctx.onUpdateJob(job, {
