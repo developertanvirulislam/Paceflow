@@ -367,7 +367,8 @@ export interface ProcessDueContext {
     job: NotificationQueueRecord,
     patch: Partial<NotificationQueueRecord>
   ) => Promise<void>;
-  claimJob?: (job: NotificationQueueRecord) => Promise<NotificationQueueRecord | null>;
+  getClaimTime?: () => Date;
+  claimJob?: (job: NotificationQueueRecord, claimNow: Date) => Promise<NotificationQueueRecord | null>;
   renewJobLease?: (job: NotificationQueueRecord) => Promise<boolean>;
   leaseRenewIntervalMs?: number;
   onDeactivateSubscription: (sub: PushSubscriptionRecord) => Promise<void>;
@@ -402,7 +403,8 @@ export async function processDueNotificationsBatch(
     if (candidate.status !== 'scheduled' && candidate.status !== 'snoozed') continue;
     const triggerMs = Date.parse(candidate.triggerAtIso);
     if (!Number.isFinite(triggerMs) || triggerMs > nowMs) continue;
-    const job = ctx.claimJob ? await ctx.claimJob(candidate) : candidate;
+    const claimNow = ctx.getClaimTime?.() ?? now;
+    const job = ctx.claimJob ? await ctx.claimJob(candidate, claimNow) : candidate;
     if (!job) continue;
     result.checked += 1;
 
