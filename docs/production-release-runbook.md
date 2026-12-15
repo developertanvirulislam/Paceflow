@@ -112,6 +112,15 @@ PR #43 passed PR and post-merge Application CI. PR #44 cancels a due task notifi
 when its linked task is absent from the shared dispatch snapshot, preventing a stale
 queued push after task deletion or queue/task inconsistency. Its regression test confirms
 that no push is sent for a missing task. PR #44 passed PR and post-merge Application CI.
+PR #45 moved active task-session lookup and creation onto shared Firestore transactions
+for Admin SDK persistence, with concurrent two-store coverage. PR #46 corrected the
+session lifecycle so a completed or abandoned session does not block a later start;
+concurrent starts are coordinated through a dedicated per-task
+`taskSessionLocks/{taskId}` document, separate from task documents that may be synced.
+PR #45 and #46 passed PR and post-merge Application CI.
+PR #47 aligned notification-store Admin SDK selection with the documented
+`PACEFLOW_FIRESTORE_ADMIN_ADC=true` option and added credential-selection tests.
+PR #47 passed PR Application CI; post-merge CI is tracked separately.
 
 The runtime mirror remains process-local and is not a multi-instance source of truth.
 The Firestore REST fallback cannot perform a cross-user collection-group query and remains
@@ -167,6 +176,12 @@ keys, alter database IDs, or run migrations as an improvised rollback. Re-check
   have not been independently verified.
 - The authenticated production `storePersistence` diagnostic has not yet been reviewed.
 - The actual Firestore database `freeTier` eligibility has not been confirmed.
-- Shared Firestore due-job snapshots and notification-context hydration still require staging verification; see issue #33.
+- Shared Firestore due-job snapshots, notification-context hydration, task-session lifecycle,
+  Admin ADC selection, actual indexes/IAM, two-worker claims, push delivery, and restart
+  recovery still require real staging verification; see issue #33 and
+  [Notification Staging Verification](./notification-staging-verification.md).
+- The repository does not currently configure a Firebase Emulator Suite test command or
+  a supported real-Firestore two-worker staging runner. Mocked Firestore tests are not
+  evidence of real Admin SDK/index/IAM behavior.
 - No production deployment or production configuration change is authorized by this
   runbook.
