@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  createDefaultNotificationPreferences,
+  processDueNotificationsBatch,
+  type NotificationQueueRecord,
+  type SchedulableNotificationTask,
+} from '../notifications/notificationScheduler.ts';
+
+test('claims each due notification immediately before processing it', async () => {
+  const now = new Date('2026-12-15T12:00:00.000Z');
+  const ownerId = 'claim-order-user';
+  const jobs: NotificationQueueRecord[] = ['job-1', 'job-2'].map((id, index) => ({
+    id,
+    ownerId,
+    taskId: `task-${index + 1}`,
+    taskTitle: `Task ${index + 1}`,
+    type: 'task_starting',
+    idempotencyKey: `key-${id}`,
+    scheduleRevision: 1,
+    dayDate: '2026-12-15',
+    scheduledTime: '12:00',
+    triggerAtIso: '2026-12-15T11:59:00.000Z',
+    title: `Start ${id}`,
+    body: 'Due notification',
+    status: 'scheduled',
+    attempts: 0,
+    createdAtIso: '2026-12-15T11:00:00.000Z',
+    updatedAtIso: '2026-12-15T11:00:00.000Z',
+  }));
+  const tasks = new Map<string, SchedulableNotificationTask>(
+    jobs.map((job, index) => [`${ownerId}::${job.taskId}`, {
+      id: job.taskId,
+      ownerId,
+      title: job.taskTitle,
+      dayDate: '2026-12-15',
+      scheduledTime: '12:00',
+      estimatedMinutes: 30,
+      isDone: false,
+      status: 'pending',
+      scheduleRevision: 1,
+    }])
+  );
+  const claimedIds: string[] = [];
+  const subscription = {
+    id: 'sub-1',
+    ownerId,
+    endpoint: 'https://push.example.invalid/sub-1',
+    keys: { p256dh: 'test-key', auth: 'test-auth' },
+    deviceLabel: 'Test',
+    userAgent: 'Test',
+    active: true,
+    createdAtIso: '2026-12-15T11:00:00.000Z',
+    updatedAtIso: '2026-12-15T11:00:00.000Z',
+  };
+
+  const result = await processDueNotificationsBatch({
+    jobs,
+    subscriptionsByOwner: new Map([[ownerId, [subscription]]]),
+    preferencesByOwner: new Map([[ownerId, {
+      ...createDefaultNotificationPreferences(ownerId),
+      timezone: 'UTC',
+      quietHoursEnabled: false,
+      weekendNotificationsEnabled: true,
+    }]]),
+    tasksByOwnerAndId: tasks,
+    classSessionsByOwner: new Map([[ownerId, []]]),
+    sleepSchedulesByOwner: new Map([[ownerId, []]]),
+    sleepOverridesByOwner: new Map([[ownerId, []]]),
+    now,
+    claimJob: async (job) => {
+      claimedIds.push(job.id);
+      return { ...job, dispatchLeaseToken: `lease-${job.id}` };
+    },
+    sender: async (_sub, payload) => {
+      const expectedClaims = payload.taskId === 'task-1' ? ['job-1'] : ['job-1', 'job-2'];
+      assert.deepEqual(claimedIds, expectedClaims);
+      return { ok: true, statusCode: 201 };
+    },
+    onUpdateJob: async () => {},
+    onDeactivateSubscription: async () => {},
+  });
+
+  assert.deepEqual(claimedIds, ['job-1', 'job-2']);
+  assert.equal(result.checked, 2);
+  assert.equal(result.sent, 2);
+});
