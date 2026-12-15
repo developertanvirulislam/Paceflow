@@ -44,6 +44,8 @@ test('claims each due notification immediately before processing it', async () =
   }
   const claimedIds: string[] = [];
   const claimedAt: number[] = [];
+  const actionTokenExpiries: number[] = [];
+  const updates: Array<{ jobId: string; patch: Partial<NotificationQueueRecord> }> = [];
   let claimClockMs = now.getTime();
   const subscription = {
     id: 'sub-1',
@@ -78,17 +80,28 @@ test('claims each due notification immediately before processing it', async () =
       return { ...job, dispatchLeaseToken: `lease-${job.id}` };
     },
     sender: async (_sub, payload) => {
-      if (payload.taskId === 'task-1') claimClockMs += 120_000;
+      const encodedPayload = payload.actionToken!.split('.')[0];
+      const decodedPayload = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as { exp: number };
+      actionTokenExpiries.push(decodedPayload.exp);
+      claimClockMs += payload.taskId === 'task-1' ? 120_000 : 30_000;
       const expectedClaims = payload.taskId === 'task-1' ? ['job-1'] : ['job-1', 'job-2'];
       assert.deepEqual(claimedIds, expectedClaims);
-      return { ok: true, statusCode: 201 };
+      return payload.taskId === 'task-1'
+        ? { ok: true, statusCode: 201 }
+        : { ok: false, statusCode: 503, errorMessage: 'temporary failure' };
     },
-    onUpdateJob: async () => {},
+    onUpdateJob: async (job, patch) => { updates.push({ jobId: job.id, patch }); },
     onDeactivateSubscription: async () => {},
   });
 
   assert.deepEqual(claimedIds, ['job-1', 'job-2']);
   assert.deepEqual(claimedAt, [now.getTime(), now.getTime() + 120_000]);
+  assert.deepEqual(actionTokenExpiries, [now.getTime() + 86_400_000, now.getTime() + 120_000 + 86_400_000]);
+  assert.deepEqual(updates.map(({ jobId, patch }) => [jobId, patch.sentAtIso ?? patch.triggerAtIso]), [
+    ['job-1', new Date(now.getTime() + 120_000).toISOString()],
+    ['job-2', new Date(now.getTime() + 270_000).toISOString()],
+  ]);
   assert.equal(result.checked, 2);
-  assert.equal(result.sent, 2);
+  assert.equal(result.sent, 1);
+  assert.equal(result.deferred, 1);
 });
