@@ -1317,6 +1317,18 @@ export class FirestoreNotificationStore implements NotificationStore {
     authUser: AuthenticatedFirebaseUser,
     taskId: string
   ): Promise<TaskSessionRecord | null> {
+    if (this.adminDb) {
+      const snapshot = await this.adminDb
+        .collection(`users/${authUser.uid}/taskSessions`)
+        .where('taskId', '==', taskId)
+        .where('status', '==', 'active')
+        .limit(1)
+        .get();
+      const active = snapshot.docs[0];
+      return active
+        ? { id: active.id, ...active.data() } as TaskSessionRecord
+        : null;
+    }
     return this.runtimeMirror.getActiveSessionForTask(authUser, taskId);
   }
 
@@ -1324,6 +1336,68 @@ export class FirestoreNotificationStore implements NotificationStore {
     authUser: AuthenticatedFirebaseUser,
     session: Omit<TaskSessionRecord, 'id'>
   ): Promise<TaskSessionRecord> {
+    if (this.adminDb) {
+      // Preserve sessions created by earlier versions before using the deterministic
+      // document ID for new sessions.
+      const existing = await this.getActiveSessionForTask(authUser, session.taskId);
+      if (existing) return existing;
+
+      const safeTaskId = sanitizeFirestoreId(session.taskId);
+      const taskRef = this.adminDb.doc(`users/${authUser.uid}/tasks/${safeTaskId}`);
+      const sessionId = `task_${crypto.createHash('sha256').update(session.taskId).digest('hex')}`;
+      const sessionRef = this.adminDb.doc(
+        `users/${authUser.uid}/taskSessions/${sessionId}`
+      );
+
+      return this.adminDb.runTransaction(async (transaction) => {
+        // All starts for one task contend on the same task document. The
+        // transaction retry then observes the session created by the winner.
+        const taskSnapshot = await transaction.get(taskRef);
+        const sessionSnapshot = await transaction.get(sessionRef);
+
+        if (sessionSnapshot.exists) {
+          return {
+            id: sessionSnapshot.id,
+            ...sessionSnapshot.data(),
+          } as TaskSessionRecord;
+        }
+        if (!taskSnapshot.exists) {
+          throw new Error('Task not found while creating its active session.');
+        }
+
+        const taskData = taskSnapshot.data() ?? {};
+        if (
+          taskData.isDone ||
+          taskData.status === 'done' ||
+          taskData.status === 'cancelled'
+        ) {
+          throw new Error('Completed or cancelled tasks cannot be started.');
+        }
+
+        const created: TaskSessionRecord = { ...session, id: sessionId };
+        const payload = {
+          ownerId: authUser.uid,
+          taskId: created.taskId,
+          taskTitle: created.taskTitle,
+          status: created.status,
+          startedAtIso: created.startedAtIso,
+          plannedMinutes: created.plannedMinutes,
+        };
+
+        transaction.update(taskRef, {
+          status: 'in_progress',
+          actualStartTime: created.startedAtIso,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        transaction.set(sessionRef, {
+          ...payload,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return created;
+      });
+    }
+
     const created = await this.runtimeMirror.createTaskSession(authUser, session);
     try {
       const payload = {
@@ -1334,23 +1408,15 @@ export class FirestoreNotificationStore implements NotificationStore {
         startedAtIso: created.startedAtIso,
         plannedMinutes: created.plannedMinutes,
       };
-      if (this.adminDb) {
-        await this.adminDb.doc(`users/${authUser.uid}/taskSessions/${created.id}`).set({
-          ...payload,
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-      } else {
-        await this.restUpsertDoc(
-          authUser,
-          `users/${authUser.uid}/taskSessions/${created.id}`,
-          payload,
-          true,
-          true
-        );
-      }
+      await this.restUpsertDoc(
+        authUser,
+        `users/${authUser.uid}/taskSessions/${created.id}`,
+        payload,
+        true,
+        true
+      );
     } catch {
-      // Non-fatal
+      // The single-instance REST fallback retains its existing local behavior.
     }
     return created;
   }
