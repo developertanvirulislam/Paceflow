@@ -27,6 +27,60 @@ Application CI covers Firestore behavior through mocked Firestore implementation
 These tests do not prove real Firestore Admin SDK behavior, deployed indexes, IAM permissions, database selection, or restart persistence.
 
 There is currently no dedicated Firebase Emulator Suite command in `package.json` or Application CI, and no supported real-Firestore two-worker staging runner. Do not treat the mocked tests as a substitute. Before a real two-worker dispatch test, add or approve a staging-only harness that invokes the actual Firestore store and notification processor with a controlled sender. Do not bypass the production dispatcher guard or add a public test endpoint.
+A guarded two-worker runner is now available through `notification:staging:prepare`
+and `notification:staging:worker`. It uses Firebase Admin ADC, requires an explicit
+staging acknowledgement, requires a project ID different from the checked-in applet
+project, and uses a Firestore audit stub instead of sending a network push. It verifies
+that two independent worker processes reach the same due-job snapshot barrier, only one
+claim reaches the controlled sender, and the queue record reaches `sent`.
+
+Use a fresh disposable staging account and a new run ID for every run. Set these common
+environment values in both terminals:
+
+```sh
+export PACEFLOW_NOTIFICATION_STAGING_ACK=I_CONFIRM_DISPOSABLE_STAGING_ONLY
+export PACEFLOW_NOTIFICATION_STAGING_PROJECT_ID=<staging-project-id>
+export PACEFLOW_NOTIFICATION_STAGING_DATABASE_ID=<staging-database-id>
+export PACEFLOW_NOTIFICATION_STAGING_UID=<fresh-staging-test-user-uid>
+export PACEFLOW_NOTIFICATION_STAGING_RUN_ID=notify-stage-20261215-a1
+```
+
+Prepare the disposable records once:
+
+```sh
+bun run notification:staging:prepare
+```
+
+Then start one worker in each of two separate terminals, close together in time:
+
+```sh
+export PACEFLOW_NOTIFICATION_STAGING_WORKER_ID=worker-a
+bun run notification:staging:worker
+```
+
+```sh
+export PACEFLOW_NOTIFICATION_STAGING_WORKER_ID=worker-b
+bun run notification:staging:worker
+```
+
+The workers wait at a Firestore barrier until both have captured the due-job snapshot.
+Each then attempts the real Firestore transaction claim. Both commands must complete and
+report `verifiedSenderAttemptCount: 1` and `verifiedQueueStatus: "sent"`. Inspect the
+run's `workers` and `sendAttempts` subcollections and the queue document for the same
+result. The fake subscription uses an `example.invalid` endpoint and the audit stub
+writes only a Firestore attempt record, so no external push request is sent.
+
+The runner creates disposable Firestore documents and does not delete them. Use a fresh
+staging UID and unique run ID; clean up only those exact staging records after review.
+It refuses `NODE_ENV=production`, requires the explicit acknowledgement above, and
+refuses to target the project ID in `firebase-applet-config.json`. Do not run it with
+production credentials or against production data.
+
+This runner verifies the real Firestore collection-group snapshot, transaction claim,
+fenced terminal update, and at-most-one controlled sender invocation. It does not verify
+real Web Push delivery, expired-lease recovery, delayed sends beyond the 90-second lease,
+or process-restart recovery. Those remain separate release gates requiring an approved
+staging test and evidence.
 
 ## Preflight
 
@@ -81,21 +135,15 @@ Expected result: one active session per task, concurrent starts reuse it, and a 
 
 ## Shared notification-dispatch checks
 
-These checks require a separately approved staging-only runner that uses the real Admin SDK Firestore store and the actual notification processor. The runner must not expose a public HTTP test endpoint and must use a controlled sender.
+The two-worker runner above covers shared due-job discovery, the claim race, fenced terminal update, and one controlled sender invocation. The remaining checks require additional separately approved staging exercises.
 
-1. Create one due notification for a disposable staging task and one staging-only push subscription.
-2. Start two independent worker processes with separate worker IDs and the same staging Firestore database.
-3. Confirm both workers can discover the due record from the shared collection-group snapshot.
-4. Race both workers to claim the same record.
-5. Confirm exactly one claim succeeds and the Firestore record contains one current lease owner/token/expiry.
-6. Confirm only the lease holder proceeds to the controlled sender.
-7. Confirm the terminal update is accepted only for the current lease token.
-8. Simulate an expired lease and confirm a second worker can recover it.
-9. Attempt a terminal update from the stale worker and confirm it cannot overwrite the newer worker's state.
-10. Repeat with a deliberately delayed sender that exceeds the 90-second lease. Confirm the documented retry/recovery behavior and verify there is no unbounded duplicate delivery.
-11. Verify queue cancellation, task deletion, quiet-hours, class-session, sleep-window, and schedule-revision suppression against the real staging documents.
+1. Verify real Web Push delivery only to a disposable staging browser/device subscription. This is separate from the runner, which deliberately sends no network request.
+2. Simulate an expired lease and confirm a second worker can recover it.
+3. Attempt a terminal update from the stale worker and confirm it cannot overwrite the newer worker's state.
+4. Repeat with a deliberately delayed sender that exceeds the 90-second lease. Confirm the documented retry/recovery behavior and verify there is no unbounded duplicate delivery.
+5. Verify queue cancellation, task deletion, quiet-hours, class-session, sleep-window, and schedule-revision suppression against the real staging documents.
 
-Expected result: at most one current lease holder per job, stale workers cannot mutate the job, and only the controlled staging destination receives a push.
+Expected result: at most one current lease holder per job, stale workers cannot mutate the job, and any real push is sent only to a disposable staging destination.
 
 ## Restart and recovery checks
 
