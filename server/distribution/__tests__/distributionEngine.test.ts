@@ -1396,3 +1396,68 @@ test('15. Incomplete mandatory recurrence blocks dependent target work', () => {
     )
   );
 });
+
+test('16. Daily session count and maximum duration are both respected without explicit max-session preference', () => {
+  const category: EnvironmentCategory = {
+    id: 'env_biz',
+    ownerId: 'u1',
+    name: 'Brand & Business',
+    slug: 'brand-business',
+    description: 'Brand execution and operations',
+    subcategories: [],
+    color: 'indigo',
+    icon: 'briefcase',
+    defaultSessionMinutes: 60,
+    defaultEnergyTier: 'deep_focus',
+    sortOrder: 1,
+    archived: false,
+  };
+
+  const res = runDeterministicDistribution(
+    makeBaseRequest({
+      datesToPlan: DATES_4,
+      availableMinutes: 300,
+      weekendMinutes: 300,
+      environmentCategories: [category],
+      targets: [
+        makeTarget({
+          id: 't_daily_session_limit',
+          title: 'Long-form project work',
+          category: 'business',
+          environmentCategoryId: 'env_biz',
+          totalUnits: 300,
+          unitLabel: 'minutes',
+          estimatedMinutesPerUnit: 1,
+          schedulingPreferences: {
+            maxSessionsPerDay: 2,
+          },
+        }),
+      ],
+    })
+  );
+
+  assert.equal(res.accounting.integrityPassed, true);
+  assert.equal(res.unscheduledItems.length, 0);
+  assert.equal(
+    res.tasks.reduce((total, task) => total + task.estimatedMinutes, 0),
+    300
+  );
+
+  const sessionsByDate = new Map<string, typeof res.tasks>();
+  for (const task of res.tasks) {
+    const daySessions = sessionsByDate.get(task.dayDate) ?? [];
+    daySessions.push(task);
+    sessionsByDate.set(task.dayDate, daySessions);
+  }
+
+  for (const daySessions of sessionsByDate.values()) {
+    assert.ok(
+      daySessions.length <= 2,
+      'A work item must not exceed maxSessionsPerDay.'
+    );
+    assert.ok(
+      daySessions.every((task) => task.estimatedMinutes <= 60),
+      'A session must not exceed the category default maximum session duration.'
+    );
+  }
+});
