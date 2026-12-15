@@ -1306,7 +1306,8 @@ export class FirestoreNotificationStore implements NotificationStore {
       });
       if (!updated) return;
     }
-    await this.runtimeMirror.applyBackgroundJobUpdate(job, patch);
+    const mirrorJob = this.adminDb ? { ...job, dispatchLeaseToken: undefined } : job;
+    await this.runtimeMirror.applyBackgroundJobUpdate(mirrorJob, patch);
   }
 
   async deactivateBackgroundSubscription(sub: PushSubscriptionRecord): Promise<void> {
