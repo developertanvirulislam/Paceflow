@@ -37,3 +37,5 @@ jobs:
         run: bun run build
       - name: Run distribution unit tests
         run: bun run test:distribution
+      - name: Run application unit and integration tests
+        run: bunx tsx --test server/__tests__/*.test.ts server/__tests__/*.test.tsx
