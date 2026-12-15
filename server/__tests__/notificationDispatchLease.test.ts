@@ -89,7 +89,7 @@ test('stale worker cannot overwrite state after a newer worker acquires the leas
   await store.applyBackgroundJobUpdate(stale, {
     status: 'sent',
     sentAtIso: new Date(now.getTime() + 2_000).toISOString(),
-  });
+  }, new Date(now.getTime() + 2_000));
   assert.equal(
     (await store.getNotificationById(authUser, job.id))?.status,
     'scheduled'
@@ -98,7 +98,7 @@ test('stale worker cannot overwrite state after a newer worker acquires the leas
   await store.applyBackgroundJobUpdate(current, {
     status: 'sent',
     sentAtIso: new Date(now.getTime() + 3_000).toISOString(),
-  });
+  }, new Date(now.getTime() + 3_000));
   assert.equal(
     (await store.getNotificationById(authUser, job.id))?.status,
     'sent'
