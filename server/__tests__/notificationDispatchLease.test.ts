@@ -104,3 +104,36 @@ test('stale worker cannot overwrite state after a newer worker acquires the leas
     'sent'
   );
 });
+
+test('expired in-memory lease cannot write a terminal update before another worker takes over', async () => {
+  const store = new InMemoryNotificationStore();
+  const now = new Date('2026-12-15T08:01:00.000Z');
+  await store.createOrUpdateQueueItem(authUser, createDueJob());
+
+  const expiredClaim = await store.claimBackgroundJob(
+    (await store.getNotificationById(authUser, 'ntf_dispatch_lease_test'))!,
+    'worker-a',
+    now,
+    1_000
+  );
+  assert.ok(expiredClaim);
+
+  await store.applyBackgroundJobUpdate(expiredClaim, {
+    status: 'sent',
+    sentAtIso: new Date(now.getTime() + 1_500).toISOString(),
+  }, new Date(now.getTime() + 1_001));
+
+  assert.equal(
+    (await store.getNotificationById(authUser, expiredClaim.id))?.status,
+    'scheduled'
+  );
+
+  const recoveredClaim = await store.claimBackgroundJob(
+    (await store.getNotificationById(authUser, expiredClaim.id))!,
+    'worker-b',
+    new Date(now.getTime() + 1_002),
+    90_000
+  );
+  assert.ok(recoveredClaim);
+  assert.notEqual(recoveredClaim.dispatchLeaseToken, expiredClaim.dispatchLeaseToken);
+});
