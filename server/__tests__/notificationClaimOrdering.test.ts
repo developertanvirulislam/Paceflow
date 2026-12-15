@@ -80,7 +80,7 @@ test('claims each due notification immediately before processing it', async () =
       return { ...job, dispatchLeaseToken: `lease-${job.id}` };
     },
     sender: async (_sub, payload) => {
-      const encodedPayload = payload.actionToken.split('.')[0];
+      const encodedPayload = payload.actionToken!.split('.')[0];
       const decodedPayload = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as { exp: number };
       actionTokenExpiries.push(decodedPayload.exp);
       claimClockMs += payload.taskId === 'task-1' ? 120_000 : 30_000;
