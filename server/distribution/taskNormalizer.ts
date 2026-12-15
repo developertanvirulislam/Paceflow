@@ -237,6 +237,11 @@ export function normalizeWorkItems(
       continue;
     }
 
+    // Register every unfinished existing task before horizon/preservation filters.
+    // A dependent must remain blocked when its prerequisite is outside the horizon,
+    // locked, or currently in progress instead of silently dropping that dependency.
+    existingTaskIdToWorkKey.set(task.id, `task:${task.id}`);
+
     // Preserve locked or actively running in_progress tasks unconditionally
     if (task.locked) {
       preservedLockedTasks.push(task);
@@ -332,7 +337,6 @@ export function normalizeWorkItems(
     );
 
     const workKey = `task:${task.id}`;
-    existingTaskIdToWorkKey.set(task.id, workKey);
     if (Array.isArray(task.dependsOnTaskIds) && task.dependsOnTaskIds.length > 0) {
       rawTaskDependencies.set(workKey, [...task.dependsOnTaskIds]);
     }

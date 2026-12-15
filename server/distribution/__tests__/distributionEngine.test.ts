@@ -1461,3 +1461,75 @@ test('16. Daily session count and maximum duration are both respected without ex
     );
   }
 });
+
+
+test('Existing-task dependencies remain blocking when prerequisites are outside the horizon or preserved as locked/in-progress', () => {
+  const scenarios = [
+    {
+      name: 'outside the planning horizon',
+      prerequisite: makeTask({
+        id: 'future_prerequisite',
+        targetId: 't_prerequisite',
+        dayDate: '2026-12-10',
+        estimatedMinutes: 30,
+        status: 'pending',
+      }),
+    },
+    {
+      name: 'preserved as locked',
+      prerequisite: makeTask({
+        id: 'locked_prerequisite',
+        targetId: 't_prerequisite',
+        dayDate: DATES_4[0],
+        estimatedMinutes: 30,
+        scheduledTime: '08:00',
+        locked: true,
+        status: 'pending',
+      }),
+    },
+    {
+      name: 'preserved as in progress',
+      prerequisite: makeTask({
+        id: 'active_prerequisite',
+        targetId: 't_prerequisite',
+        dayDate: DATES_4[0],
+        estimatedMinutes: 30,
+        scheduledTime: '08:00',
+        status: 'in_progress',
+      }),
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const prerequisiteId = scenario.prerequisite.id;
+    const dependent = makeTask({
+      id: `dependent_on_${prerequisiteId}`,
+      targetId: 't_dependent',
+      dayDate: DATES_4[0],
+      estimatedMinutes: 30,
+      dependsOnTaskIds: [prerequisiteId],
+    });
+
+    const res = runDeterministicDistribution(
+      makeBaseRequest({
+        datesToPlan: [DATES_4[0], DATES_4[1]],
+        existingTasks: [scenario.prerequisite, dependent],
+        targets: [],
+      })
+    );
+
+    assert.equal(
+      res.tasks.some((task) => task.sourceTaskId === dependent.id),
+      false,
+      `Dependent task must not be scheduled when prerequisite is ${scenario.name}`
+    );
+    assert.ok(
+      res.unscheduledItems.some(
+        (item) =>
+          item.sourceTaskId === dependent.id &&
+          item.reasonCode === 'DEPENDENCY_BLOCKED'
+      ),
+      `Dependent task must remain pending when prerequisite is ${scenario.name}`
+    );
+  }
+});
