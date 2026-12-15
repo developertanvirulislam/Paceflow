@@ -451,11 +451,21 @@ export function allocateByPriorityAndUrgency(params: {
       const dayCap = Math.min(day.remainingCapacityMinutes, clockFree);
       if (dayCap <= 0) continue;
 
-      // Respect maxSessionsPerDay * maxSessionMinutes ceiling if explicit bounds exist
-      const dailyItemCap =
-        item.explicitMaxSessionMinutes !== undefined
-          ? item.explicitMaxSessionMinutes * item.maxSessionsPerDay
-          : dayCap;
+      // Keep the allocated daily chunk within the same per-session ceiling used by
+      // session splitting, even when maxSessionMinutes comes from category defaults.
+      const maxContiguousGap = day.baseFreeIntervals.reduce(
+        (max, [start, end]) => Math.max(max, end - start),
+        0
+      );
+      const effectiveMinSession = Math.max(5, item.explicitMinSessionMinutes ?? 30);
+      const defaultMaxSession =
+        item.explicitMaxSessionMinutes ??
+        Math.max(40, item.matchedCategory?.defaultSessionMinutes ?? 60);
+      const effectiveMaxSession = Math.max(
+        effectiveMinSession,
+        Math.min(defaultMaxSession, maxContiguousGap || defaultMaxSession)
+      );
+      const dailyItemCap = effectiveMaxSession * item.maxSessionsPerDay;
 
       let take = Math.min(remainingMinutes, dayCap, dailyItemCap);
       if (take <= 0) continue;
