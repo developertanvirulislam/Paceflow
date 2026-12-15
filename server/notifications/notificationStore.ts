@@ -116,6 +116,12 @@ export interface NotificationStore {
 
   // Background server dispatch helpers (across users with registered runtime queue)
   claimBackgroundJob?(job: NotificationQueueRecord, workerId: string, now: Date, leaseMs: number): Promise<NotificationQueueRecord | null>;
+  renewBackgroundJobLease?(
+    job: NotificationQueueRecord,
+    workerId: string,
+    now: Date,
+    leaseMs: number
+  ): Promise<boolean>;
   listDueDispatchSnapshot(now?: Date): NotificationDispatchSnapshot | Promise<NotificationDispatchSnapshot>;
   applyBackgroundJobUpdate(
     job: NotificationQueueRecord,
@@ -526,6 +532,38 @@ export class InMemoryNotificationStore implements NotificationStore {
     this.data.queue[job.ownerId] = list;
     this.saveToDisk();
     return { ...job, dispatchLeaseToken: token };
+  }
+
+  async renewBackgroundJobLease(
+    job: NotificationQueueRecord,
+    workerId: string,
+    now: Date,
+    leaseMs: number
+  ): Promise<boolean> {
+    if (!job.dispatchLeaseToken) return false;
+    const list = this.data.queue[job.ownerId] ?? [];
+    const idx = list.findIndex((item) => item.id === job.id);
+    if (idx < 0) return false;
+    const current = list[idx] as NotificationQueueRecord & {
+      dispatchLeaseToken?: string;
+      dispatchLeaseOwner?: string;
+      dispatchLeaseExpiresAtIso?: string;
+    };
+    if (
+      current.dispatchLeaseToken !== job.dispatchLeaseToken ||
+      current.dispatchLeaseOwner !== workerId ||
+      (current.status !== 'scheduled' && current.status !== 'snoozed')
+    ) return false;
+    const currentExpiry = Date.parse(current.dispatchLeaseExpiresAtIso ?? '');
+    if (!Number.isFinite(currentExpiry) || currentExpiry <= now.getTime()) return false;
+
+    list[idx] = {
+      ...current,
+      dispatchLeaseExpiresAtIso: new Date(now.getTime() + leaseMs).toISOString(),
+    } as NotificationQueueRecord;
+    this.data.queue[job.ownerId] = list;
+    this.saveToDisk();
+    return true;
   }
 
   listDueDispatchSnapshot() {
@@ -1516,6 +1554,38 @@ export class FirestoreNotificationStore implements NotificationStore {
         updatedAt: FieldValue.serverTimestamp(),
       });
       return { ...job, dispatchLeaseToken: token };
+    });
+  }
+
+  async renewBackgroundJobLease(
+    job: NotificationQueueRecord,
+    workerId: string,
+    now: Date,
+    leaseMs: number
+  ): Promise<boolean> {
+    if (!this.adminDb) {
+      return this.runtimeMirror.renewBackgroundJobLease(job, workerId, now, leaseMs);
+    }
+    if (!job.dispatchLeaseToken) return false;
+
+    const docRef = this.adminDb.doc(`users/${job.ownerId}/notificationQueue/${job.id}`);
+    return this.adminDb.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(docRef);
+      if (!snapshot.exists) return false;
+      const data = snapshot.data() as Record<string, unknown>;
+      if (
+        data.dispatchLeaseToken !== job.dispatchLeaseToken ||
+        data.dispatchLeaseOwner !== workerId ||
+        (data.status !== 'scheduled' && data.status !== 'snoozed')
+      ) return false;
+      const currentExpiry = Date.parse(String(data.dispatchLeaseExpiresAtIso ?? ''));
+      if (!Number.isFinite(currentExpiry) || currentExpiry <= now.getTime()) return false;
+
+      transaction.update(docRef, {
+        dispatchLeaseExpiresAtIso: new Date(now.getTime() + leaseMs).toISOString(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return true;
     });
   }
 
