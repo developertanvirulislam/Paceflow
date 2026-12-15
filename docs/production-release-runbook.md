@@ -64,6 +64,12 @@ Never paste secret values into logs, pull requests, or support messages.
   encryption is used. Preserve the same key across revisions; rotating it without a
   migration plan can make stored credentials undecryptable.
 - Firebase project configuration file and runtime Firebase Admin identity.
+- `NOTIFICATION_ACTION_SECRET` when signed notification action links are used. Configure a
+  stable server-side value (for example, 32 random bytes encoded as hex) and preserve it
+  across restarts and every application instance. The code's random in-memory fallback is
+  process-local, so previously delivered push action tokens become invalid after a restart
+  when this setting is absent. Store the value in the hosting platform's secret manager;
+  never commit or expose it.
 - Optional integrations only when enabled, such as WhatsApp, VAPID, and Google OAuth.
 
 ## 5. Verify billing and free-tier assumptions
