@@ -806,38 +806,36 @@ export class FirestoreNotificationStore implements NotificationStore {
   }
 
   async getPreferences(authUser: AuthenticatedFirebaseUser): Promise<NotificationPreferencesRecord> {
+    if (this.adminDb) {
+      const snapshot = await this.adminDb
+        .doc(`users/${authUser.uid}/notificationPreferences/default`)
+        .get();
+      if (!snapshot.exists) return createDefaultNotificationPreferences(authUser.uid);
+      const preferences: NotificationPreferencesRecord = {
+        ...createDefaultNotificationPreferences(authUser.uid),
+        ...(snapshot.data() as Partial<NotificationPreferencesRecord>),
+        ownerId: authUser.uid,
+      };
+      await this.runtimeMirror.savePreferences(authUser, preferences);
+      return preferences;
+    }
+
     try {
-      if (this.adminDb) {
-        const snap = await this.adminDb
-          .doc(`users/${authUser.uid}/notificationPreferences/default`)
-          .get();
-        if (snap.exists) {
-          const d = snap.data()!;
-          const rec: NotificationPreferencesRecord = {
-            ...createDefaultNotificationPreferences(authUser.uid),
-            ...(d as Partial<NotificationPreferencesRecord>),
-            ownerId: authUser.uid,
-          };
-          await this.runtimeMirror.savePreferences(authUser, rec);
-          return rec;
-        }
-      } else {
-        const d = await this.restGetDoc(
-          authUser,
-          `users/${authUser.uid}/notificationPreferences/default`
-        );
-        if (d) {
-          const rec: NotificationPreferencesRecord = {
-            ...createDefaultNotificationPreferences(authUser.uid),
-            ...(d as Partial<NotificationPreferencesRecord>),
-            ownerId: authUser.uid,
-          };
-          await this.runtimeMirror.savePreferences(authUser, rec);
-          return rec;
-        }
+      const data = await this.restGetDoc(
+        authUser,
+        `users/${authUser.uid}/notificationPreferences/default`
+      );
+      if (data) {
+        const preferences: NotificationPreferencesRecord = {
+          ...createDefaultNotificationPreferences(authUser.uid),
+          ...(data as Partial<NotificationPreferencesRecord>),
+          ownerId: authUser.uid,
+        };
+        await this.runtimeMirror.savePreferences(authUser, preferences);
+        return preferences;
       }
     } catch {
-      // Fallback to runtime mirror if user profile doc doesn't exist yet in Firestore
+      // The Firestore REST fallback retains its single-instance local fallback.
     }
     return this.runtimeMirror.getPreferences(authUser);
   }
@@ -891,31 +889,35 @@ export class FirestoreNotificationStore implements NotificationStore {
   }
 
   async listSubscriptions(authUser: AuthenticatedFirebaseUser): Promise<PushSubscriptionRecord[]> {
-    try {
-      const docs = this.adminDb
-        ? (
-            await this.adminDb
-              .collection(`users/${authUser.uid}/pushSubscriptions`)
-              .where('ownerId', '==', authUser.uid)
-              .get()
-          ).docs.map((d) => ({ id: d.id, ...d.data() }))
-        : await this.restQuerySubcollection(authUser, 'pushSubscriptions', 50);
+    if (this.adminDb) {
+      const snapshot = await this.adminDb
+        .collection(`users/${authUser.uid}/pushSubscriptions`)
+        .get();
+      return snapshot.docs
+        .map((doc) => ({ id: doc.id, ...doc.data() }) as PushSubscriptionRecord)
+        .filter((subscription) =>
+          subscription.active !== false &&
+          Boolean(subscription.endpoint && subscription.keys?.p256dh && subscription.keys?.auth)
+        );
+    }
 
+    try {
+      const docs = await this.restQuerySubcollection(authUser, 'pushSubscriptions', 50);
       if (docs.length > 0) {
-        for (const d of docs) {
-          const rec = d as unknown as PushSubscriptionRecord;
-          if (rec.endpoint && rec.keys?.p256dh && rec.keys?.auth && rec.active !== false) {
+        for (const data of docs) {
+          const subscription = data as unknown as PushSubscriptionRecord;
+          if (subscription.endpoint && subscription.keys?.p256dh && subscription.keys?.auth && subscription.active !== false) {
             await this.runtimeMirror.upsertSubscription(authUser, {
-              endpoint: rec.endpoint,
-              keys: rec.keys,
-              deviceLabel: rec.deviceLabel || 'Device',
-              userAgent: rec.userAgent || '',
+              endpoint: subscription.endpoint,
+              keys: subscription.keys,
+              deviceLabel: subscription.deviceLabel || 'Device',
+              userAgent: subscription.userAgent || '',
             });
           }
         }
       }
     } catch {
-      // Fallback to mirror
+      // The Firestore REST fallback retains its single-instance local fallback.
     }
     return this.runtimeMirror.listSubscriptions(authUser);
   }
@@ -1239,40 +1241,37 @@ export class FirestoreNotificationStore implements NotificationStore {
     authUser: AuthenticatedFirebaseUser,
     taskId: string
   ): Promise<SchedulableNotificationTask | null> {
+    const docPath = `users/${authUser.uid}/tasks/${sanitizeFirestoreId(taskId)}`;
+    if (this.adminDb) {
+      const snapshot = await this.adminDb.doc(docPath).get();
+      return snapshot.exists
+        ? { id: snapshot.id, ...snapshot.data() } as SchedulableNotificationTask
+        : null;
+    }
     try {
-      const d = this.adminDb
-        ? await this.adminDb
-            .doc(`users/${authUser.uid}/tasks/${sanitizeFirestoreId(taskId)}`)
-            .get()
-            .then((s) => (s.exists ? { id: s.id, ...s.data() } : null))
-        : await this.restGetDoc(
-            authUser,
-            `users/${authUser.uid}/tasks/${sanitizeFirestoreId(taskId)}`
-          );
-      if (d) {
-        return d as unknown as SchedulableNotificationTask;
-      }
+      const data = await this.restGetDoc(authUser, docPath);
+      if (data) return data as unknown as SchedulableNotificationTask;
     } catch {
-      // Fallback to mirror
+      // The Firestore REST fallback retains its single-instance local fallback.
     }
     return this.runtimeMirror.getTask(authUser, taskId);
   }
 
   async listTasks(authUser: AuthenticatedFirebaseUser): Promise<SchedulableNotificationTask[]> {
+    if (this.adminDb) {
+      const snapshot = await this.adminDb
+        .collection(`users/${authUser.uid}/tasks`)
+        .get();
+      return snapshot.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data(),
+      })) as SchedulableNotificationTask[];
+    }
     try {
-      const docs = this.adminDb
-        ? (
-            await this.adminDb
-              .collection(`users/${authUser.uid}/tasks`)
-              .where('ownerId', '==', authUser.uid)
-              .get()
-          ).docs.map((d) => ({ id: d.id, ...d.data() }))
-        : await this.restQuerySubcollection(authUser, 'tasks', 250);
-      if (docs.length > 0) {
-        return docs as unknown as SchedulableNotificationTask[];
-      }
+      const docs = await this.restQuerySubcollection(authUser, 'tasks', 250);
+      if (docs.length > 0) return docs as unknown as SchedulableNotificationTask[];
     } catch {
-      // Fallback
+      // The Firestore REST fallback retains its single-instance local fallback.
     }
     return this.runtimeMirror.listTasks(authUser);
   }
