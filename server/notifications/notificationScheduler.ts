@@ -573,28 +573,28 @@ export async function processDueNotificationsBatch(
       for (const sub of subs) {
         if (leaseLost) break;
         const sendRes = await ctx.sender(
-        { endpoint: sub.endpoint, keys: sub.keys },
-        {
-          title: job.title,
-          body: job.body,
-          taskId: job.taskId,
-          notificationId: job.id,
-          type: job.type,
-          scheduledTime: job.scheduledTime,
-          url: `/?notificationAction=open&taskId=${encodeURIComponent(job.taskId)}&notificationId=${encodeURIComponent(job.id)}`,
-          actionToken,
-        }
-      );
+          { endpoint: sub.endpoint, keys: sub.keys },
+          {
+            title: job.title,
+            body: job.body,
+            taskId: job.taskId,
+            notificationId: job.id,
+            type: job.type,
+            scheduledTime: job.scheduledTime,
+            url: `/?notificationAction=open&taskId=${encodeURIComponent(job.taskId)}&notificationId=${encodeURIComponent(job.id)}`,
+            actionToken,
+          }
+        );
 
-      if (sendRes.ok) {
-        deliveredCount += 1;
-      } else if (sendRes.statusCode === 404 || sendRes.statusCode === 410) {
-        await ctx.onDeactivateSubscription(sub);
-        result.expiredSubscriptionsRemoved += 1;
-      } else {
-        transientFailure = true;
-        lastErr = sendRes.errorMessage || `Push status ${sendRes.statusCode ?? 'unknown'}`;
-      }
+        if (sendRes.ok) {
+          deliveredCount += 1;
+        } else if (sendRes.statusCode === 404 || sendRes.statusCode === 410) {
+          await ctx.onDeactivateSubscription(sub);
+          result.expiredSubscriptionsRemoved += 1;
+        } else {
+          transientFailure = true;
+          lastErr = sendRes.errorMessage || `Push status ${sendRes.statusCode ?? 'unknown'}`;
+        }
     } finally {
       if (leaseHeartbeat) clearInterval(leaseHeartbeat);
       if (renewalInFlight) await renewalInFlight;
