@@ -8,68 +8,14 @@ import {
 } from '../notificationScheduler.ts';
 import { FirestoreNotificationStore } from '../notificationStore.ts';
 import { getFirebaseAppletConfig } from '../../integrations/notion/notionAuth.ts';
+import {
+  readNotificationStagingConfig,
+  type NotificationStagingConfig,
+} from './notificationStagingConfig.ts';
 
 const EXPECTED_WORKERS = ['worker-a', 'worker-b'] as const;
-const REQUIRED_ACK = 'I_CONFIRM_DISPOSABLE_STAGING_ONLY';
 
-interface StagingRunnerConfig {
-  projectId: string;
-  databaseId: string;
-  uid: string;
-  runId: string;
-  workerId?: (typeof EXPECTED_WORKERS)[number];
-}
-
-function requiredEnv(name: string): string {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`Missing required environment variable: ${name}`);
-  return value;
-}
-
-function readConfig(mode: 'prepare' | 'worker'): StagingRunnerConfig {
-  if (process.env.PACEFLOW_NOTIFICATION_STAGING_ACK !== REQUIRED_ACK) {
-    throw new Error(
-      `Refusing to run without PACEFLOW_NOTIFICATION_STAGING_ACK=${REQUIRED_ACK}`
-    );
-  }
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('Run this staging-only tool outside NODE_ENV=production.');
-  }
-
-  const projectId = requiredEnv('PACEFLOW_NOTIFICATION_STAGING_PROJECT_ID');
-  const databaseId = requiredEnv('PACEFLOW_NOTIFICATION_STAGING_DATABASE_ID');
-  const uid = requiredEnv('PACEFLOW_NOTIFICATION_STAGING_UID');
-  const runId = requiredEnv('PACEFLOW_NOTIFICATION_STAGING_RUN_ID');
-  const configuredAppProjectId = getFirebaseAppletConfig().projectId;
-
-  if (projectId === configuredAppProjectId) {
-    throw new Error(
-      'The staging project must differ from the project in firebase-applet-config.json.'
-    );
-  }
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
-    throw new Error('Staging UID must contain only letters, numbers, underscores, or hyphens.');
-  }
-  if (!/^[a-zA-Z0-9_-]{6,48}$/.test(runId)) {
-    throw new Error('Staging run ID must be 6-48 letters, numbers, underscores, or hyphens.');
-  }
-
-  if (mode === 'prepare') return { projectId, databaseId, uid, runId };
-
-  const workerId = requiredEnv('PACEFLOW_NOTIFICATION_STAGING_WORKER_ID');
-  if (!EXPECTED_WORKERS.includes(workerId as (typeof EXPECTED_WORKERS)[number])) {
-    throw new Error('Worker ID must be exactly worker-a or worker-b.');
-  }
-  return {
-    projectId,
-    databaseId,
-    uid,
-    runId,
-    workerId: workerId as (typeof EXPECTED_WORKERS)[number],
-  };
-}
-
-function getRunPaths(config: StagingRunnerConfig) {
+function getRunPaths(config: NotificationStagingConfig) {
   const taskId = `staging_${config.runId}`;
   const jobId = `staging_${config.runId}`;
   const base = `users/${config.uid}`;
@@ -88,7 +34,7 @@ function getRunPaths(config: StagingRunnerConfig) {
 
 async function prepareRun(
   db: ReturnType<typeof getFirestore>,
-  config: StagingRunnerConfig
+  config: NotificationStagingConfig
 ) {
   const now = new Date();
   const nowIso = now.toISOString();
@@ -177,7 +123,7 @@ async function prepareRun(
 
 async function runWorker(
   db: ReturnType<typeof getFirestore>,
-  config: StagingRunnerConfig
+  config: NotificationStagingConfig
 ) {
   const workerId = config.workerId;
   if (!workerId) throw new Error('Worker ID is required.');
@@ -298,7 +244,11 @@ async function main() {
     throw new Error('Usage: notificationStagingRunner.ts prepare|worker');
   }
 
-  const config = readConfig(mode);
+  const config = readNotificationStagingConfig(
+    process.env,
+    mode,
+    getFirebaseAppletConfig().projectId
+  );
   const appName = `paceflow-notification-staging-${config.runId}-${mode}-${config.workerId ?? 'setup'}`;
   const app = initializeApp({
     credential: applicationDefault(),
