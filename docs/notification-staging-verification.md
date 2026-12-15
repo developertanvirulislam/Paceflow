@@ -26,9 +26,7 @@ Application CI covers Firestore behavior through mocked Firestore implementation
 
 These tests do not prove real Firestore Admin SDK behavior, deployed indexes, IAM permissions, database selection, or restart persistence.
 
-There is currently no dedicated Firebase Emulator Suite command in `package.json` or Application CI, and no supported real-Firestore two-worker staging runner. Do not treat the mocked tests as a substitute. Before a real two-worker dispatch test, add or approve a staging-only harness that invokes the actual Firestore store and notification processor with a controlled sender. Do not bypass the production dispatcher guard or add a public test endpoint.
-A guarded two-worker runner is now available through `notification:staging:prepare`
-and `notification:staging:worker`. It uses Firebase Admin ADC, requires an explicit
+There is currently no dedicated Firebase Emulator Suite command in `package.json` or Application CI. However, a guarded real-Firestore two-worker runner is available through `notification:staging:prepare` and `notification:staging:worker`. Do not treat mocked tests as a substitute for running this harness against an approved, dedicated staging project. Do not bypass the production dispatcher guard or add a public test endpoint. It uses Firebase Admin ADC, requires an explicit
 staging acknowledgement, requires a project ID different from the checked-in applet
 project, and uses a Firestore audit stub instead of sending a network push. It verifies
 that two independent worker processes reach the same due-job snapshot barrier, only one
