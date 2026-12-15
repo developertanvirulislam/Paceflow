@@ -43,6 +43,8 @@ test('claims each due notification immediately before processing it', async () =
     });
   }
   const claimedIds: string[] = [];
+  const claimedAt: number[] = [];
+  let claimClockMs = now.getTime();
   const subscription = {
     id: 'sub-1',
     ownerId,
@@ -69,11 +71,14 @@ test('claims each due notification immediately before processing it', async () =
     sleepSchedulesByOwner: new Map([[ownerId, []]]),
     sleepOverridesByOwner: new Map([[ownerId, []]]),
     now,
-    claimJob: async (job) => {
+    getClaimTime: () => new Date(claimClockMs),
+    claimJob: async (job, claimNow) => {
       claimedIds.push(job.id);
+      claimedAt.push(claimNow.getTime());
       return { ...job, dispatchLeaseToken: `lease-${job.id}` };
     },
     sender: async (_sub, payload) => {
+      if (payload.taskId === 'task-1') claimClockMs += 120_000;
       const expectedClaims = payload.taskId === 'task-1' ? ['job-1'] : ['job-1', 'job-2'];
       assert.deepEqual(claimedIds, expectedClaims);
       return { ok: true, statusCode: 201 };
@@ -83,6 +88,7 @@ test('claims each due notification immediately before processing it', async () =
   });
 
   assert.deepEqual(claimedIds, ['job-1', 'job-2']);
+  assert.deepEqual(claimedAt, [now.getTime(), now.getTime() + 120_000]);
   assert.equal(result.checked, 2);
   assert.equal(result.sent, 2);
 });
