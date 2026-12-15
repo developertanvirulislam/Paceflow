@@ -1344,28 +1344,39 @@ export class FirestoreNotificationStore implements NotificationStore {
 
       const safeTaskId = sanitizeFirestoreId(session.taskId);
       const taskRef = this.adminDb.doc(`users/${authUser.uid}/tasks/${safeTaskId}`);
-      const sessionId = `task_${crypto.createHash('sha256').update(session.taskId).digest('hex')}`;
+      // Each completed/abandoned session must not block a later start. The
+      // task document stores the current session pointer, and its transaction
+      // serializes concurrent starts for that task across server instances.
+      const sessionId = `ses_${crypto.randomUUID()}`;
       const sessionRef = this.adminDb.doc(
         `users/${authUser.uid}/taskSessions/${sessionId}`
       );
 
       return this.adminDb.runTransaction(async (transaction) => {
-        // All starts for one task contend on the same task document. The
-        // transaction retry then observes the session created by the winner.
         const taskSnapshot = await transaction.get(taskRef);
-        const sessionSnapshot = await transaction.get(sessionRef);
-
-        if (sessionSnapshot.exists) {
-          return {
-            id: sessionSnapshot.id,
-            ...sessionSnapshot.data(),
-          } as TaskSessionRecord;
-        }
         if (!taskSnapshot.exists) {
           throw new Error('Task not found while creating its active session.');
         }
 
         const taskData = taskSnapshot.data() ?? {};
+        const activeSessionId =
+          typeof taskData.activeSessionId === 'string' ? taskData.activeSessionId : '';
+        const activeSessionRef = activeSessionId
+          ? this.adminDb!.doc(
+              `users/${authUser.uid}/taskSessions/${sanitizeFirestoreId(activeSessionId)}`
+            )
+          : null;
+        const activeSessionSnapshot = activeSessionRef
+          ? await transaction.get(activeSessionRef)
+          : null;
+
+        if (activeSessionSnapshot?.exists) {
+          const activeSession = activeSessionSnapshot.data() as TaskSessionRecord;
+          if (activeSession.status === 'active') {
+            return { id: activeSessionSnapshot.id, ...activeSession } as TaskSessionRecord;
+          }
+        }
+
         if (
           taskData.isDone ||
           taskData.status === 'done' ||
@@ -1387,6 +1398,7 @@ export class FirestoreNotificationStore implements NotificationStore {
         transaction.update(taskRef, {
           status: 'in_progress',
           actualStartTime: created.startedAtIso,
+          activeSessionId: sessionId,
           updatedAt: FieldValue.serverTimestamp(),
         });
         transaction.set(sessionRef, {
