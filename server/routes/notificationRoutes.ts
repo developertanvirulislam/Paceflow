@@ -143,6 +143,7 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
 
   const dispatchWorkerId = `notification-worker-${process.pid}-${crypto.randomUUID()}`;
   const runDueProcessor = async (now = new Date()) => {
+    const processingStartedAtMs = Date.now();
     const snap = await store.listDueDispatchSnapshot(now);
     return processDueNotificationsBatch({
       ...snap,
@@ -151,7 +152,7 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
       onUpdateJob: (job, patch) => store.applyBackgroundJobUpdate(job, patch),
       // The batch's logical `now` is stable for deterministic due/suppression
       // decisions, but each lease must start when its job is actually claimed.
-      getClaimTime: () => new Date(),
+      getClaimTime: () => new Date(now.getTime() + (Date.now() - processingStartedAtMs)),
       claimJob: (job, claimNow) => store.claimBackgroundJob
         ? store.claimBackgroundJob(job, dispatchWorkerId, claimNow, 90_000)
         : Promise.resolve(job),
