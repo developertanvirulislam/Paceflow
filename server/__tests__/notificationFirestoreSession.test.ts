@@ -13,6 +13,12 @@ const authUser = {
   idToken: 'test-token',
 } as unknown as AuthenticatedFirebaseUser;
 
+type FakeSessionQuery = {
+  where(field: string, operator: string, value: unknown): FakeSessionQuery;
+  limit(value: number): FakeSessionQuery;
+  get(): Promise<{ docs: Array<{ id: string; data: () => Record<string, unknown> }> }>;
+};
+
 interface FakeDocumentReference {
   path: string;
   id: string;
@@ -29,7 +35,7 @@ function createSharedSessionFirestore(initial: Record<string, Record<string, unk
     collection(path: string) {
       const filters: Array<[string, unknown]> = [];
       let maxResults = Number.POSITIVE_INFINITY;
-      const query = {
+      const query: FakeSessionQuery = {
         where(field: string, _operator: string, value: unknown) {
           filters.push([field, value]);
           return query;
