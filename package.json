@@ -14,7 +14,9 @@
     "benchmark:distribution:firestore-io": "tsx server/distribution/firestoreIoBenchmark.ts",
     "test:distribution": "tsx --test server/distribution/__tests__/*.test.ts",
     "benchmark:distribution:stress": "tsx server/distribution/stressBenchmark.ts",
-    "benchmark:distribution:classification": "tsx server/distribution/classificationBenchmark.ts"
+    "benchmark:distribution:classification": "tsx server/distribution/classificationBenchmark.ts",
+    "notification:staging:prepare": "tsx server/notifications/staging/notificationStagingRunner.ts prepare",
+    "notification:staging:worker": "tsx server/notifications/staging/notificationStagingRunner.ts worker"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",

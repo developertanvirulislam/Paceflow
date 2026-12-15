@@ -686,6 +686,12 @@ const DEFAULT_RUNTIME_CACHE_PATH =
  * paired with a durable local runtime mirror so server-side interval push delivery works cleanly even on
  * Google-hosted Starter Tier projects without Service Account IAM.
  */
+export interface FirestoreNotificationStoreOptions {
+  adminDb?: Firestore;
+  projectId?: string;
+  databaseId?: string;
+}
+
 export class FirestoreNotificationStore implements NotificationStore {
   private readonly projectId: string;
   private readonly databaseId: string;
@@ -695,14 +701,19 @@ export class FirestoreNotificationStore implements NotificationStore {
   private adminDb: Firestore | null = null;
   private readonly runtimeMirror: InMemoryNotificationStore;
 
-  constructor(cachePath = DEFAULT_RUNTIME_CACHE_PATH) {
+  constructor(
+    cachePath = DEFAULT_RUNTIME_CACHE_PATH,
+    options: FirestoreNotificationStoreOptions = {}
+  ) {
     const cfg = getFirebaseAppletConfig();
-    this.projectId = cfg.projectId;
-    this.databaseId = cfg.firestoreDatabaseId;
+    this.projectId = options.projectId ?? cfg.projectId;
+    this.databaseId = options.databaseId ?? cfg.firestoreDatabaseId;
     this.baseDocPath = `projects/${this.projectId}/databases/${this.databaseId}/documents`;
     this.baseRestUrl = `https://firestore.googleapis.com/v1/${this.baseDocPath}`;
-    this.useAdminSdk = isFirebaseAdminFirestoreEnabled();
-    if (this.useAdminSdk) {
+    this.useAdminSdk = Boolean(options.adminDb) || isFirebaseAdminFirestoreEnabled();
+    if (options.adminDb) {
+      this.adminDb = options.adminDb;
+    } else if (this.useAdminSdk) {
       this.adminDb = getFirestore(getFirebaseAdminApp(), this.databaseId);
     }
     this.runtimeMirror = new InMemoryNotificationStore(cachePath);
