@@ -6,9 +6,10 @@ export function shouldRunBackgroundNotificationDispatcher(
 ): boolean {
   if (!isProduction) return true;
 
-  // Until shared Firestore claims are implemented, production dispatch must be
-  // explicitly opted into only after the operator verifies one instance and a
-  // persistent runtime-cache mount.
+  // Shared Firestore claims and lease fencing are implemented, but real
+  // multi-worker staging verification is still a release gate. Keep production
+  // dispatch fail-closed until that evidence is reviewed; this opt-in remains
+  // limited to an operator-verified single instance with a persistent cache.
   if (env.PACEFLOW_NOTIFICATION_DISPATCH_SINGLE_INSTANCE !== 'true') return false;
   if (!env.PACEFLOW_NOTIFICATION_RUNTIME_CACHE_PATH?.trim()) return false;
   if (env.PACEFLOW_MULTI_INSTANCE === 'true') return false;
