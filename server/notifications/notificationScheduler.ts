@@ -87,6 +87,8 @@ export interface NotificationQueueRecord {
   actionTaken?: 'start' | 'snooze_10' | 'reschedule' | 'dismiss_permanently';
   createdAtIso: string;
   updatedAtIso: string;
+  /** Internal fencing token used only by background dispatch workers. */
+  dispatchLeaseToken?: string;
 }
 
 export interface TaskSessionRecord {
