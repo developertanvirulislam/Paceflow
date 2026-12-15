@@ -104,10 +104,10 @@ discover the same due job from shared Firestore state. Both merged changes passe
 post-merge Application CI. PR #40 added fail-closed handling for Admin Firestore write
 failures and passed PR plus post-merge Application CI. PR #41 fixed a queue-sync
 consistency issue: obsolete jobs are now cancelled in Firestore as well as the local
-mirror. PR #41's PR and post-merge Application CI both passed. PR #42 is extending
-shared Firestore reads to notification history, dismissal actions, and suppression
-context so an action routed to a different instance does not depend on that instance's
-local mirror.
+mirror. PR #41's PR and post-merge Application CI both passed. PR #42 added shared Firestore reads for notification history, dismissal
+actions, and suppression context, and passed both PR and post-merge Application CI.
+PR #43 is making Admin SDK reads fail closed instead of falling back to stale process-local
+preferences, subscriptions, or task data when Firestore is unavailable.
 
 The runtime mirror remains process-local and is not a multi-instance source of truth.
 The Firestore REST fallback cannot perform a cross-user collection-group query and remains
