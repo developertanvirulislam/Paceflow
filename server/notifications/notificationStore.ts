@@ -610,7 +610,9 @@ function decodeDoc(doc: { name: string; fields?: Record<string, FirestoreVal> })
   return out;
 }
 
-const DEFAULT_RUNTIME_CACHE_PATH = path.join(os.tmpdir(), 'paceflow-notification-runtime-v1.json');
+const DEFAULT_RUNTIME_CACHE_PATH =
+  process.env.PACEFLOW_NOTIFICATION_RUNTIME_CACHE_PATH?.trim() ||
+  path.join(os.tmpdir(), 'paceflow-notification-runtime-v1.json');
 
 /**
  * Dual Firestore store (Admin SDK when configured, else Firestore REST API with user's Bearer token)

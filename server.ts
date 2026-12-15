@@ -6,6 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServerApp } from './server/app.ts';
+import { shouldRunBackgroundNotificationDispatcher } from './server/notifications/notificationDispatchConfig.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -67,7 +68,15 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`PaceFlow server listening on http://0.0.0.0:${PORT}`);
-    // Poll due notifications every 30s on running server instance
+
+    if (!shouldRunBackgroundNotificationDispatcher(process.env, isProd)) {
+      console.warn(
+        '[Notifications] Background dispatch disabled: production requires an explicit single-instance acknowledgement until shared dispatch claims are available.'
+      );
+      return;
+    }
+
+    // Poll due notifications every 30s on the verified single-instance runtime.
     setInterval(() => {
       if (runDueNotifications) {
         void runDueNotifications().catch((err) => {
