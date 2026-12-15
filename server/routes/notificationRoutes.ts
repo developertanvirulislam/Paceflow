@@ -466,15 +466,7 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
       }
 
       const existingSession = await store.getActiveSessionForTask(getAuthUser(req), task.id);
-      const startedAtIso = existingSession?.startedAtIso || new Date().toISOString();
-
-      if (!existingSession) {
-        await store.updateTaskFields(getAuthUser(req), task.id, {
-          status: 'in_progress',
-          actualStartTime: startedAtIso,
-        });
-      }
-
+      const requestedStartedAtIso = existingSession?.startedAtIso || new Date().toISOString();
       const session =
         existingSession ??
         (await store.createTaskSession(getAuthUser(req), {
@@ -482,9 +474,16 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
           taskId: task.id,
           taskTitle: task.title,
           status: 'active',
-          startedAtIso,
+          startedAtIso: requestedStartedAtIso,
           plannedMinutes: Math.max(5, task.estimatedMinutes || 30),
         }));
+
+      // Use the canonical session timestamp returned by the shared store. This
+      // keeps concurrent starts from overwriting each other's task start time.
+      await store.updateTaskFields(getAuthUser(req), task.id, {
+        status: 'in_progress',
+        actualStartTime: session.startedAtIso,
+      });
 
       if (parsed.data.notificationId) {
         const ntf = await store.getNotificationById(getAuthUser(req), parsed.data.notificationId);
@@ -510,7 +509,7 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
           actualStartTime: startedAtIso,
         },
         session,
-        deduplicated: Boolean(existingSession),
+        deduplicated: Boolean(existingSession) || session.startedAtIso !== requestedStartedAtIso,
       });
     } catch (err) {
       res.status(500).json({
