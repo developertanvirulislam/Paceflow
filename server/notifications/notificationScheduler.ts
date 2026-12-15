@@ -553,10 +553,11 @@ export async function processDueNotificationsBatch(
 
     let leaseLost = false;
     let renewalInFlight: Promise<void> | null = null;
-    const leaseHeartbeat = ctx.renewJobLease
+    const renewJobLease = ctx.renewJobLease;
+    const leaseHeartbeat = renewJobLease
       ? setInterval(() => {
           if (renewalInFlight) return;
-          renewalInFlight = ctx.renewJobLease(job)
+          renewalInFlight = renewJobLease(job)
             .then((renewed) => {
               if (!renewed) leaseLost = true;
             })
