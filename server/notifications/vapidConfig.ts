@@ -250,6 +250,10 @@ export function getPublicVapidStatus(): VapidConfigStatus {
   };
 }
 
+// Abort Web Push requests that stop receiving socket activity for too long.
+// This is a socket inactivity timeout, not a total request deadline.
+export const DEFAULT_WEB_PUSH_SOCKET_TIMEOUT_MS = 20_000;
+
 export interface WebPushSendPayload {
   title: string;
   body: string;
@@ -295,6 +299,7 @@ export const defaultWebPushSender: WebPushSender = async (subscription, payload)
       JSON.stringify(payload),
       {
         TTL: 300,
+        timeout: DEFAULT_WEB_PUSH_SOCKET_TIMEOUT_MS,
         vapidDetails: {
           subject: cfg.subject,
           publicKey: cfg.publicKey,
