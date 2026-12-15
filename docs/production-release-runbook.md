@@ -180,8 +180,9 @@ keys, alter database IDs, or run migrations as an improvised rollback. Re-check
   Admin ADC selection, actual indexes/IAM, two-worker claims, push delivery, and restart
   recovery still require real staging verification; see issue #33 and
   [Notification Staging Verification](./notification-staging-verification.md).
-- The repository does not currently configure a Firebase Emulator Suite test command or
-  a supported real-Firestore two-worker staging runner. Mocked Firestore tests are not
-  evidence of real Admin SDK/index/IAM behavior.
+- The repository does not currently configure a Firebase Emulator Suite test command.
+  A guarded real-Firestore two-worker runner is available, but it has not yet been executed
+  against an approved staging project. Mocked Firestore tests are not evidence of real
+  Admin SDK/index/IAM behavior; see the staging verification procedure.
 - No production deployment or production configuration change is authorized by this
   runbook.
