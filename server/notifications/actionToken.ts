@@ -92,7 +92,7 @@ export function verifyNotificationActionToken(
     if (parsed.notificationId !== expected.notificationId) {
       return { valid: false, reason: 'Action token notificationId mismatch.' };
     }
-    if (expected.taskId && parsed.taskId && parsed.taskId !== expected.taskId) {
+    if (expected.taskId !== undefined && parsed.taskId !== expected.taskId) {
       return { valid: false, reason: 'Action token taskId mismatch.' };
     }
     return {
