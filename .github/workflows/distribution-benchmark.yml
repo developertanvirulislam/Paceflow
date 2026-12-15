@@ -43,6 +43,8 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
       - name: TypeScript validation
         run: npm run lint
+      - name: Build production frontend
+        run: bun run build
       - name: Run distribution unit tests
         run: npm run test:distribution
       - name: Run deterministic distribution benchmark
