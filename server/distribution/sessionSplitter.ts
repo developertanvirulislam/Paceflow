@@ -118,10 +118,19 @@ export function splitIntoSchedulableSessions(params: {
         (explicitMax === undefined || explicitMax >= 30);
 
       const needsSplitForMaxOrGap = totalMin > effectiveMax || totalMin > maxContiguousGap;
-      const shouldUseFlexible30To40 =
+      const flexible30To40Candidate =
         thirtyFortyPermitted &&
         totalMin > 45 &&
-        (explicitMax === undefined ? totalMin > Math.max(45, item.matchedCategory?.defaultSessionMinutes ?? 45) || totalMin > maxContiguousGap : totalMin > explicitMax || (explicitMax <= 40 && totalMin > 40));
+        (explicitMax === undefined
+          ? totalMin > Math.max(45, item.matchedCategory?.defaultSessionMinutes ?? 45) ||
+            totalMin > maxContiguousGap
+          : totalMin > explicitMax || (explicitMax <= 40 && totalMin > 40));
+      const flexibleMaxSession = Math.min(effectiveMax, 40);
+      // Do not choose 30–40m chunks when that would require more sessions than
+      // the daily limit allows. In that case, use the regular maximum duration.
+      const shouldUseFlexible30To40 =
+        flexible30To40Candidate &&
+        Math.ceil(totalMin / flexibleMaxSession) <= item.maxSessionsPerDay;
 
       if (!needsSplitForMaxOrGap && !shouldUseFlexible30To40) {
         const sKey = `sess_${chunk.chunkKey}_1`;
