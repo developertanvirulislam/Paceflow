@@ -86,7 +86,9 @@ test('claims each due notification immediately before processing it', async () =
       claimClockMs += payload.taskId === 'task-1' ? 120_000 : 30_000;
       const expectedClaims = payload.taskId === 'task-1' ? ['job-1'] : ['job-1', 'job-2'];
       assert.deepEqual(claimedIds, expectedClaims);
-      return { ok: true, statusCode: 201 };
+      return payload.taskId === 'task-1'
+        ? { ok: true, statusCode: 201 }
+        : { ok: false, statusCode: 503, errorMessage: 'temporary failure' };
     },
     onUpdateJob: async (job, patch) => { updates.push({ jobId: job.id, patch }); },
     onDeactivateSubscription: async () => {},
@@ -95,10 +97,11 @@ test('claims each due notification immediately before processing it', async () =
   assert.deepEqual(claimedIds, ['job-1', 'job-2']);
   assert.deepEqual(claimedAt, [now.getTime(), now.getTime() + 120_000]);
   assert.deepEqual(actionTokenExpiries, [now.getTime() + 86_400_000, now.getTime() + 120_000 + 86_400_000]);
-  assert.deepEqual(updates.map(({ jobId, patch }) => [jobId, patch.sentAtIso]), [
+  assert.deepEqual(updates.map(({ jobId, patch }) => [jobId, patch.sentAtIso ?? patch.triggerAtIso]), [
     ['job-1', new Date(now.getTime() + 120_000).toISOString()],
-    ['job-2', new Date(now.getTime() + 150_000).toISOString()],
+    ['job-2', new Date(now.getTime() + 270_000).toISOString()],
   ]);
   assert.equal(result.checked, 2);
-  assert.equal(result.sent, 2);
+  assert.equal(result.sent, 1);
+  assert.equal(result.deferred, 1);
 });
