@@ -189,3 +189,53 @@ test('Firestore session lookup preserves active sessions created by earlier vers
     path.startsWith(`users/${authUser.uid}/taskSessions/`)
   ).length, 1);
 });
+
+test('a completed session does not block a later start of the same task', async () => {
+  const taskPath = `users/${authUser.uid}/tasks/task-42`;
+  const sessionLockPath = `users/${authUser.uid}/taskSessionLocks/task-42`;
+  const completedSessionPath = `users/${authUser.uid}/taskSessions/task_previous_session`;
+  const completedSession = {
+    ownerId: authUser.uid,
+    taskId: 'task-42',
+    taskTitle: 'Repeatable task',
+    status: 'completed',
+    startedAtIso: '2026-12-14T08:00:00.000Z',
+    endedAtIso: '2026-12-14T08:30:00.000Z',
+    plannedMinutes: 30,
+    actualMinutes: 30,
+  };
+  const { db, documents } = createSharedSessionFirestore({
+    [taskPath]: {
+      ownerId: authUser.uid,
+      id: 'task-42',
+      title: 'Repeatable task',
+      status: 'pending',
+      isDone: false,
+    },
+    [sessionLockPath]: {
+      ownerId: authUser.uid,
+      taskId: 'task-42',
+      activeSessionId: 'task_previous_session',
+    },
+    [completedSessionPath]: completedSession,
+  });
+  const store = createStore(db);
+
+  const nextSession = await store.createTaskSession(
+    authUser,
+    session('2026-12-15T08:00:00.000Z')
+  );
+
+  assert.notEqual(nextSession.id, 'task_previous_session');
+  assert.equal(nextSession.status, 'active');
+  assert.equal(nextSession.startedAtIso, '2026-12-15T08:00:00.000Z');
+  assert.equal(documents.get(sessionLockPath)?.activeSessionId, nextSession.id);
+  assert.equal(documents.get(taskPath)?.status, 'in_progress');
+  assert.equal(
+    [...documents.entries()].filter(([documentPath, data]) =>
+      documentPath.startsWith(`users/${authUser.uid}/taskSessions/`) &&
+      data.status === 'active'
+    ).length,
+    1
+  );
+});
