@@ -106,8 +106,12 @@ failures and passed PR plus post-merge Application CI. PR #41 fixed a queue-sync
 consistency issue: obsolete jobs are now cancelled in Firestore as well as the local
 mirror. PR #41's PR and post-merge Application CI both passed. PR #42 added shared Firestore reads for notification history, dismissal
 actions, and suppression context, and passed both PR and post-merge Application CI.
-PR #43 is making Admin SDK reads fail closed instead of falling back to stale process-local
-preferences, subscriptions, or task data when Firestore is unavailable.
+PR #43 made Admin SDK reads for preferences, subscriptions, and tasks fail closed
+instead of falling back to stale process-local data when Firestore is unavailable.
+PR #43 passed PR and post-merge Application CI. PR #44 cancels a due task notification
+when its linked task is absent from the shared dispatch snapshot, preventing a stale
+queued push after task deletion or queue/task inconsistency. Its regression test confirms
+that no push is sent for a missing task. PR #44 passed PR and post-merge Application CI.
 
 The runtime mirror remains process-local and is not a multi-instance source of truth.
 The Firestore REST fallback cannot perform a cross-user collection-group query and remains
