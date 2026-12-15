@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { Firestore } from 'firebase-admin/firestore';
+import {
+  FirestoreNotificationStore,
+  InMemoryNotificationStore,
+} from '../notifications/notificationStore.ts';
+import type { NotificationQueueRecord } from '../notifications/notificationScheduler.ts';
+
+interface FakeDocumentReference {
+  path: string;
+}
+
+function createSharedFakeFirestore(initial: Record<string, unknown>) {
+  const documents = new Map<string, Record<string, unknown>>([
+    [initial.path as string, initial.data as Record<string, unknown>],
+  ]);
+  let transactionTail = Promise.resolve();
+
+  const db = {
+    doc(path: string): FakeDocumentReference {
+      return { path };
+    },
+    async runTransaction<T>(
+      callback: (transaction: {
+        get: (ref: FakeDocumentReference) => Promise<{
+          exists: boolean;
+          data: () => Record<string, unknown> | undefined;
+        }>;
+        update: (ref: FakeDocumentReference, patch: Record<string, unknown>) => void;
+      }) => Promise<T>
+    ): Promise<T> {
+      const previous = transactionTail;
+      let release!: () => void;
+      transactionTail = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await previous;
+      try {
+        const transaction = {
+          get: async (ref: FakeDocumentReference) => {
+            const data = documents.get(ref.path);
+            return { exists: Boolean(data), data: () => data };
+          },
+          update: (ref: FakeDocumentReference, patch: Record<string, unknown>) => {
+            const current = documents.get(ref.path);
+            if (!current) throw new Error('Document does not exist');
+            documents.set(ref.path, { ...current, ...patch });
+          },
+        };
+        return await callback(transaction);
+      } finally {
+        release();
+      }
+    },
+  };
+
+  return { db: db as unknown as Firestore, documents };
+}
+
+function createStore(db: Firestore): FirestoreNotificationStore {
+  const store = Object.create(FirestoreNotificationStore.prototype) as FirestoreNotificationStore;
+  Object.defineProperty(store, 'adminDb', { value: db });
+  Object.defineProperty(store, 'runtimeMirror', { value: new InMemoryNotificationStore() });
+  return store;
+}
+
+const job: NotificationQueueRecord = {
+  id: 'ntf_shared_lease_test',
+  ownerId: 'shared-lease-user',
+  taskId: 'task-1',
+  taskTitle: 'Shared lease test',
+  type: 'task_starting',
+  idempotencyKey: 'shared-lease-idempotency',
+  scheduleRevision: 3,
+  dayDate: '2026-12-15',
+  scheduledTime: '09:00',
+  triggerAtIso: '2026-12-15T08:00:00.000Z',
+  title: 'Start task',
+  body: 'Test push',
+  status: 'scheduled',
+  attempts: 0,
+  createdAtIso: '2026-12-14T00:00:00.000Z',
+  updatedAtIso: '2026-12-14T00:00:00.000Z',
+};
+
+function createDatabase() {
+  return createSharedFakeFirestore({
+    path: `users/${job.ownerId}/notificationQueue/${job.id}`,
+    data: {
+      ownerId: job.ownerId,
+      taskId: job.taskId,
+      idempotencyKey: job.idempotencyKey,
+      scheduleRevision: job.scheduleRevision,
+      triggerAtIso: job.triggerAtIso,
+      status: job.status,
+      attempts: job.attempts,
+    },
+  });
+}
+
+test('separate Firestore-backed workers cannot both claim the same due notification', async () => {
+  const { db } = createDatabase();
+  const workerA = createStore(db);
+  const workerB = createStore(db);
+  const now = new Date('2026-12-15T08:01:00.000Z');
+
+  const claims = await Promise.all([
+    workerA.claimBackgroundJob(job, 'worker-a', now, 90_000),
+    workerB.claimBackgroundJob(job, 'worker-b', now, 90_000),
+  ]);
+
+  assert.equal(claims.filter(Boolean).length, 1);
+});
+
+test('Firestore-backed worker can recover an expired lease and fences the stale worker', async () => {
+  const { db, documents } = createDatabase();
+  const workerA = createStore(db);
+  const workerB = createStore(db);
+  const now = new Date('2026-12-15T08:01:00.000Z');
+
+  const staleClaim = await workerA.claimBackgroundJob(job, 'worker-a', now, 1_000);
+  assert.ok(staleClaim);
+
+  const currentClaim = await workerB.claimBackgroundJob(
+    job,
+    'worker-b',
+    new Date(now.getTime() + 1_001),
+    90_000
+  );
+  assert.ok(currentClaim);
+  assert.notEqual(currentClaim.dispatchLeaseToken, staleClaim.dispatchLeaseToken);
+
+  await workerA.applyBackgroundJobUpdate(staleClaim, {
+    status: 'sent',
+    sentAtIso: new Date(now.getTime() + 2_000).toISOString(),
+  });
+  const path = `users/${job.ownerId}/notificationQueue/${job.id}`;
+  assert.equal(documents.get(path)?.status, 'scheduled');
+
+  await workerB.applyBackgroundJobUpdate(currentClaim, {
+    status: 'sent',
+    sentAtIso: new Date(now.getTime() + 3_000).toISOString(),
+  });
+  assert.equal(documents.get(path)?.status, 'sent');
+});
