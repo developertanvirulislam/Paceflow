@@ -8,11 +8,14 @@ import {
 } from '../notificationScheduler.ts';
 import { FirestoreNotificationStore } from '../notificationStore.ts';
 import { getFirebaseAppletConfig } from '../../integrations/notion/notionAuth.ts';
-import { readNotificationStagingConfig } from './notificationStagingConfig.ts';
+import {
+  readNotificationStagingConfig,
+  type NotificationStagingConfig,
+} from './notificationStagingConfig.ts';
 
 const EXPECTED_WORKERS = ['worker-a', 'worker-b'] as const;
 
-function getRunPaths(config: StagingRunnerConfig) {
+function getRunPaths(config: NotificationStagingConfig) {
   const taskId = `staging_${config.runId}`;
   const jobId = `staging_${config.runId}`;
   const base = `users/${config.uid}`;
@@ -31,7 +34,7 @@ function getRunPaths(config: StagingRunnerConfig) {
 
 async function prepareRun(
   db: ReturnType<typeof getFirestore>,
-  config: StagingRunnerConfig
+  config: NotificationStagingConfig
 ) {
   const now = new Date();
   const nowIso = now.toISOString();
@@ -120,7 +123,7 @@ async function prepareRun(
 
 async function runWorker(
   db: ReturnType<typeof getFirestore>,
-  config: StagingRunnerConfig
+  config: NotificationStagingConfig
 ) {
   const workerId = config.workerId;
   if (!workerId) throw new Error('Worker ID is required.');
@@ -241,7 +244,11 @@ async function main() {
     throw new Error('Usage: notificationStagingRunner.ts prepare|worker');
   }
 
-  const config = readNotificationStagingConfig(process.env, mode, getFirebaseAppletConfig().projectId);
+  const config = readNotificationStagingConfig(
+    process.env,
+    mode,
+    getFirebaseAppletConfig().projectId
+  );
   const appName = `paceflow-notification-staging-${config.runId}-${mode}-${config.workerId ?? 'setup'}`;
   const app = initializeApp({
     credential: applicationDefault(),
