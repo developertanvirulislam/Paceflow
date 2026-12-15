@@ -13,7 +13,11 @@ function makeTempDirectory(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'paceflow-notification-cache-'));
 }
 
-const authUser = { uid: 'runtime-cache-test-user' } as AuthenticatedFirebaseUser;
+const authUser: AuthenticatedFirebaseUser = {
+  uid: 'runtime-cache-test-user',
+  emailVerified: true,
+  idToken: 'test-token',
+};
 
 test('notification runtime cache is atomically persisted and reloadable', async () => {
   const directory = makeTempDirectory();
