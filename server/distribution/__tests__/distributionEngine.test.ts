@@ -1383,7 +1383,7 @@ test('15. Incomplete mandatory recurrence blocks dependent target work', () => {
   const prerequisiteSessions = res.tasks.filter((t) => t.targetId === 't_daily_prerequisite');
   assert.deepEqual(
     prerequisiteSessions.map((t) => [t.dayDate, t.estimatedMinutes]),
-    [['2026-11-30', 30], ['2026-12-01', 60]]
+    [['2026-11-30', 30], ['2026-12-01', 30], ['2026-12-01', 30]]
   );
   assert.equal(
     res.tasks.some((t) => t.targetId === 't_dependent_after_daily'),
