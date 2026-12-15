@@ -94,12 +94,16 @@ Do not run destructive tests against real user tasks or production data.
 
 ## 7. Background notification dispatch topology
 
-The notification dispatcher currently uses a process-local 30-second interval. The
-Firestore notification store's background queue snapshot and status updates are backed by
-a local runtime mirror, not an atomic shared Firestore dispatch lease. User-triggered
-Firestore queue writes do not coordinate concurrent background workers across instances.
+The notification dispatcher currently uses a process-local 30-second interval.
+Atomic Firestore transaction claims and fenced terminal updates are implemented, with
+multi-worker race, lease-expiry recovery, and stale-worker tests covered by CI. However,
+the background due-job snapshot and notification context hydration still need to be read
+from shared Firestore state on every worker. Class-session and sleep suppression context
+has only recently been added to the user sync flow and must be verified through shared
+reads. The runtime mirror remains process-local and is not a multi-instance source of truth.
 
-Until issue #33 is implemented and its multi-instance concurrency/recovery tests pass,
+Until shared Firestore due-job snapshots and notification-context hydration are implemented
+and verified,
 production background dispatch is fail-closed by default. To enable it temporarily, the
 operator must verify the hosting service is configured for exactly one instance, mount a
 persistent volume for the notification runtime cache, and set both:
@@ -147,6 +151,6 @@ keys, alter database IDs, or run migrations as an improvised rollback. Re-check
   have not been independently verified.
 - The authenticated production `storePersistence` diagnostic has not yet been reviewed.
 - The actual Firestore database `freeTier` eligibility has not been confirmed.
-- Shared notification dispatch claims and multi-instance recovery are not implemented; see issue #33.
+- Shared Firestore due-job snapshots and notification-context hydration are not yet verified; see issue #33.
 - No production deployment or production configuration change is authorized by this
   runbook.
