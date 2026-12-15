@@ -120,7 +120,22 @@ concurrent starts are coordinated through a dedicated per-task
 PR #45 and #46 passed PR and post-merge Application CI.
 PR #47 aligned notification-store Admin SDK selection with the documented
 `PACEFLOW_FIRESTORE_ADMIN_ADC=true` option and added credential-selection tests.
-PR #47 passed PR and post-merge Application CI.
+PR #47 passed PR and post-merge Application CI. PR #48 added the staging
+verification procedure and release gates. PR #49 added a guarded real-Firestore
+two-worker runner that uses an audit sender stub, verifies shared due-job discovery
+and the transaction claim race, and does not send a network push; the runner has not
+been executed against an approved staging project. PR #50 changed dispatch to claim
+each due job immediately before processing it, avoiding lease time being consumed
+while earlier jobs in the batch are sent. PR #51 extracted and tested the runner's
+environment safety guards. PR #52 added fenced active-lease renewal during push
+delivery; if renewal is lost, the worker stops before sending to further devices and
+skips the terminal queue update. A push request already in flight cannot be cancelled
+by that lease-loss check, so this does not establish exactly-once delivery. PR #53
+sets a 20-second Web Push socket inactivity timeout; this is not a total request
+deadline. PR #54 reconciled the staging documentation to state that the guarded
+runner is available while preserving the requirement for separate staging approval
+and real staging evidence. PRs #48-54 passed their applicable PR and post-merge
+Application CI checks.
 
 The runtime mirror remains process-local and is not a multi-instance source of truth.
 The Firestore REST fallback cannot perform a cross-user collection-group query and remains
