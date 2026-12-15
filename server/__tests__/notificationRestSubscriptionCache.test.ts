@@ -27,14 +27,16 @@ const remoteSubscription = {
   updatedAtIso: '2026-12-15T00:00:00.000Z',
 };
 
-function createRestFallbackStore(cachePath: string, docs = [remoteSubscription]) {
+function createRestFallbackStore(
+  cachePath: string,
+  docs = [remoteSubscription],
+  runtimeMirror = new InMemoryNotificationStore(cachePath)
+) {
   const store = Object.create(
     FirestoreNotificationStore.prototype
   ) as FirestoreNotificationStore;
   Object.defineProperty(store, 'adminDb', { value: null });
-  Object.defineProperty(store, 'runtimeMirror', {
-    value: new InMemoryNotificationStore(cachePath),
-  });
+  Object.defineProperty(store, 'runtimeMirror', { value: runtimeMirror });
   Object.defineProperty(store, 'restQuerySubcollection', {
     value: async () => docs,
   });
@@ -70,10 +72,6 @@ test('REST fallback applies a remote inactive subscription to its local cache', 
     `paceflow-rest-subscriptions-inactive-${process.pid}-${Date.now()}.json`
   );
   try {
-    const store = createRestFallbackStore(cachePath, [{
-      ...remoteSubscription,
-      active: false,
-    }]);
     const mirror = new InMemoryNotificationStore(cachePath);
     await mirror.upsertSubscription(authUser, {
       endpoint,
@@ -81,7 +79,11 @@ test('REST fallback applies a remote inactive subscription to its local cache', 
       deviceLabel: remoteSubscription.deviceLabel,
       userAgent: remoteSubscription.userAgent,
     });
-    Object.defineProperty(store, 'runtimeMirror', { value: mirror });
+    const store = createRestFallbackStore(
+      cachePath,
+      [{ ...remoteSubscription, active: false }],
+      mirror
+    );
 
     const subscriptions = await store.listSubscriptions(authUser);
     assert.equal(subscriptions.length, 1);
