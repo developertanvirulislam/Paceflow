@@ -101,17 +101,20 @@ Firestore queue writes do not coordinate concurrent background workers across in
 
 Until issue #33 is implemented and its multi-instance concurrency/recovery tests pass,
 production background dispatch is fail-closed by default. To enable it temporarily, the
-operator must verify the hosting service is configured for exactly one instance and set:
+operator must verify the hosting service is configured for exactly one instance, mount a
+persistent volume for the notification runtime cache, and set both:
 
 - `PACEFLOW_NOTIFICATION_DISPATCH_SINGLE_INSTANCE=true`
+- `PACEFLOW_NOTIFICATION_RUNTIME_CACHE_PATH=/mounted/persistent/path/notification-runtime.json`
 
-If `PACEFLOW_MULTI_INSTANCE=true` or `PACEFLOW_MAX_INSTANCES` is configured above one
-(or is invalid), the dispatcher remains disabled even with the acknowledgement flag.
+The cache path must point to the mounted persistent volume, not the container temporary
+filesystem. If `PACEFLOW_MULTI_INSTANCE=true` or `PACEFLOW_MAX_INSTANCES` is configured
+above one (or is invalid), the dispatcher remains disabled even with both settings.
 When `PACEFLOW_MAX_INSTANCES` is set, it must be exactly `1`. An absent max-instance
 setting is accepted only because the explicit acknowledgement is an operator attestation
-that the hosting platform is constrained to one instance. Do not set this flag until that
-fact has been independently verified. Development mode continues to run the local
-dispatcher for testing.
+that the hosting platform is constrained to one instance. Do not set these values until
+the hosting limit and persistent mount have been independently verified. Development
+mode continues to run the local dispatcher for testing.
 
 - Do not treat the distribution scheduler's Firestore lock as protection for notification
   dispatch. They are separate subsystems.
