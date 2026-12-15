@@ -595,6 +595,7 @@ export async function processDueNotificationsBatch(
           transientFailure = true;
           lastErr = sendRes.errorMessage || `Push status ${sendRes.statusCode ?? 'unknown'}`;
         }
+      }
     } finally {
       if (leaseHeartbeat) clearInterval(leaseHeartbeat);
       if (renewalInFlight) await renewalInFlight;
