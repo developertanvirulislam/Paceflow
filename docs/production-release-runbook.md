@@ -102,9 +102,12 @@ of preferences, subscriptions, and tasks, and persisted class-session / sleep su
 context. PR #39 added deterministic clock handling and verified that independent workers
 discover the same due job from shared Firestore state. Both merged changes passed
 post-merge Application CI. PR #40 added fail-closed handling for Admin Firestore write
-failures and passed PR plus post-merge Application CI. PR #41 addresses a
-queue-sync consistency issue discovered in review: obsolete jobs were cancelled
-in the local mirror without persisting those cancellations to Firestore.
+failures and passed PR plus post-merge Application CI. PR #41 fixed a queue-sync
+consistency issue: obsolete jobs are now cancelled in Firestore as well as the local
+mirror. PR #41's PR and post-merge Application CI both passed. PR #42 is extending
+shared Firestore reads to notification history, dismissal actions, and suppression
+context so an action routed to a different instance does not depend on that instance's
+local mirror.
 
 The runtime mirror remains process-local and is not a multi-instance source of truth.
 The Firestore REST fallback cannot perform a cross-user collection-group query and remains
