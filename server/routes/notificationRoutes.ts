@@ -143,7 +143,7 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
 
   const dispatchWorkerId = `notification-worker-${process.pid}-${crypto.randomUUID()}`;
   const runDueProcessor = async (now = new Date()) => {
-    const snap = await store.listDueDispatchSnapshot();
+    const snap = await store.listDueDispatchSnapshot(now);
     return processDueNotificationsBatch({
       ...snap,
       now,

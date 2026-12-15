@@ -135,9 +135,17 @@ test('Firestore dispatch snapshot hydrates due jobs and shared notification cont
     },
   ];
 
-  const snapshot = await makeStore(createFakeFirestore(rows)).listDueDispatchSnapshot();
+  const sharedDb = createFakeFirestore(rows);
+  const workerA = makeStore(sharedDb);
+  const workerB = makeStore(sharedDb);
+  const now = new Date('2026-12-15T08:01:00.000Z');
+  const [snapshot, secondWorkerSnapshot] = await Promise.all([
+    workerA.listDueDispatchSnapshot(now),
+    workerB.listDueDispatchSnapshot(now),
+  ]);
 
   assert.deepEqual(snapshot.jobs.map((job) => job.id), ['job-due']);
+  assert.deepEqual(secondWorkerSnapshot.jobs.map((job) => job.id), ['job-due']);
   assert.equal(snapshot.preferencesByOwner.get('user-a')?.enabled, false);
   assert.equal(snapshot.preferencesByOwner.get('user-a')?.timezone, 'Asia/Dhaka');
   assert.equal(snapshot.subscriptionsByOwner.get('user-a')?.length, 1);
