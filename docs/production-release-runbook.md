@@ -94,16 +94,25 @@ Do not run destructive tests against real user tasks or production data.
 
 ## 7. Background notification dispatch topology
 
-The notification dispatcher currently runs from a process-local 30-second interval.
-Its due-job snapshot and background status updates are backed by a local runtime mirror,
-not an atomic shared Firestore dispatch lease. The Firestore queue writes performed by
-user-triggered synchronization do not by themselves coordinate concurrent background
-workers across server instances.
+The notification dispatcher currently uses a process-local 30-second interval. The
+Firestore notification store's background queue snapshot and status updates are backed by
+a local runtime mirror, not an atomic shared Firestore dispatch lease. User-triggered
+Firestore queue writes do not coordinate concurrent background workers across instances.
 
-Until issue #33 is implemented and its multi-instance concurrency/recovery tests pass:
+Until issue #33 is implemented and its multi-instance concurrency/recovery tests pass,
+production background dispatch is fail-closed by default. To enable it temporarily, the
+operator must verify the hosting service is configured for exactly one instance and set:
 
-- Do not run multiple PaceFlow server instances that can dispatch the same notification
-  queue concurrently.
+- `PACEFLOW_NOTIFICATION_DISPATCH_SINGLE_INSTANCE=true`
+
+If `PACEFLOW_MULTI_INSTANCE=true` or `PACEFLOW_MAX_INSTANCES` is configured above one
+(or is invalid), the dispatcher remains disabled even with the acknowledgement flag.
+When `PACEFLOW_MAX_INSTANCES` is set, it must be exactly `1`. An absent max-instance
+setting is accepted only because the explicit acknowledgement is an operator attestation
+that the hosting platform is constrained to one instance. Do not set this flag until that
+fact has been independently verified. Development mode continues to run the local
+dispatcher for testing.
+
 - Do not treat the distribution scheduler's Firestore lock as protection for notification
   dispatch. They are separate subsystems.
 - Verify the notification runtime cache's persistence and restart behavior on the actual
@@ -135,6 +144,6 @@ keys, alter database IDs, or run migrations as an improvised rollback. Re-check
   have not been independently verified.
 - The authenticated production `storePersistence` diagnostic has not yet been reviewed.
 - The actual Firestore database `freeTier` eligibility has not been confirmed.
-- Notification dispatch is not yet safe for multi-instance execution; see issue #33.
+- Shared notification dispatch claims and multi-instance recovery are not implemented; see issue #33.
 - No production deployment or production configuration change is authorized by this
   runbook.
