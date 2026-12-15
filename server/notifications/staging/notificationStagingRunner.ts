@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { applicationDefault, initializeApp } from 'firebase-admin/app';
+import { applicationDefault, deleteApp, initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import {
   createDefaultNotificationPreferences,
@@ -311,7 +311,7 @@ async function main() {
       : await runWorker(db, config);
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } finally {
-    await app.delete();
+    await deleteApp(app);
   }
 }
 
