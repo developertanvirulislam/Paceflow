@@ -101,6 +101,7 @@ export interface NotificationStore {
   };
 
   // Background server dispatch helpers (across users with registered runtime queue)
+  claimBackgroundJob?(job: NotificationQueueRecord, workerId: string, now: Date, leaseMs: number): Promise<NotificationQueueRecord | null>;
   listDueDispatchSnapshot(): {
     jobs: NotificationQueueRecord[];
     subscriptionsByOwner: Map<string, PushSubscriptionRecord[]>;
@@ -473,6 +474,38 @@ export class InMemoryNotificationStore implements NotificationStore {
       sleepSchedules: [...(this.data.sleepSchedules[ownerId] ?? [])],
       sleepOverrides: [...(this.data.sleepOverrides[ownerId] ?? [])],
     };
+  }
+
+  async claimBackgroundJob(
+    job: NotificationQueueRecord,
+    workerId: string,
+    now: Date,
+    leaseMs: number
+  ): Promise<NotificationQueueRecord | null> {
+    const list = this.data.queue[job.ownerId] ?? [];
+    const idx = list.findIndex((item) => item.id === job.id);
+    if (idx < 0) return null;
+    const current = list[idx] as NotificationQueueRecord & {
+      dispatchLeaseOwner?: string;
+      dispatchLeaseExpiresAtIso?: string;
+    };
+    if (current.status !== 'scheduled' && current.status !== 'snoozed') return null;
+    const triggerAt = Date.parse(current.triggerAtIso);
+    if (!Number.isFinite(triggerAt) || triggerAt > now.getTime()) return null;
+    const leaseExpiry = Date.parse(current.dispatchLeaseExpiresAtIso ?? '');
+    if (Number.isFinite(leaseExpiry) && leaseExpiry > now.getTime()) return null;
+
+    const token = crypto.randomUUID();
+    const expiresAtIso = new Date(now.getTime() + leaseMs).toISOString();
+    list[idx] = {
+      ...current,
+      dispatchLeaseOwner: workerId,
+      dispatchLeaseToken: token,
+      dispatchLeaseExpiresAtIso: expiresAtIso,
+    } as NotificationQueueRecord;
+    this.data.queue[job.ownerId] = list;
+    this.saveToDisk();
+    return { ...job, dispatchLeaseToken: token };
   }
 
   listDueDispatchSnapshot() {
