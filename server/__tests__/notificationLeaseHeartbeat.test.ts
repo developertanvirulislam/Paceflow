@@ -63,7 +63,7 @@ test('stops sending to additional devices when active lease renewal fails', asyn
       quietHoursEnabled: false,
       weekendNotificationsEnabled: true,
     }]]),
-    tasksByOwnerAndId: new Map([[\`\${ownerId}::\${job.taskId}\`, task]]),
+    tasksByOwnerAndId: new Map([[\`${ownerId}::${job.taskId}\`, task]]),
     classSessionsByOwner: new Map([[ownerId, []]]),
     sleepSchedulesByOwner: new Map([[ownerId, []]]),
     sleepOverridesByOwner: new Map([[ownerId, []]]),
