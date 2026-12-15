@@ -192,6 +192,7 @@ test('Firestore session lookup preserves active sessions created by earlier vers
 
 test('a completed session does not block a later start of the same task', async () => {
   const taskPath = `users/${authUser.uid}/tasks/task-42`;
+  const sessionLockPath = `users/${authUser.uid}/taskSessionLocks/task-42`;
   const completedSessionPath = `users/${authUser.uid}/taskSessions/task_previous_session`;
   const completedSession = {
     ownerId: authUser.uid,
@@ -210,6 +211,10 @@ test('a completed session does not block a later start of the same task', async 
       title: 'Repeatable task',
       status: 'pending',
       isDone: false,
+    },
+    [sessionLockPath]: {
+      ownerId: authUser.uid,
+      taskId: 'task-42',
       activeSessionId: 'task_previous_session',
     },
     [completedSessionPath]: completedSession,
@@ -224,7 +229,7 @@ test('a completed session does not block a later start of the same task', async 
   assert.notEqual(nextSession.id, 'task_previous_session');
   assert.equal(nextSession.status, 'active');
   assert.equal(nextSession.startedAtIso, '2026-12-15T08:00:00.000Z');
-  assert.equal(documents.get(taskPath)?.activeSessionId, nextSession.id);
+  assert.equal(documents.get(sessionLockPath)?.activeSessionId, nextSession.id);
   assert.equal(documents.get(taskPath)?.status, 'in_progress');
   assert.equal(
     [...documents.entries()].filter(([documentPath, data]) =>
