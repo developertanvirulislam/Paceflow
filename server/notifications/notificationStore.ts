@@ -104,7 +104,11 @@ export interface NotificationStore {
     session: Omit<TaskSessionRecord, 'id'>
   ): Promise<TaskSessionRecord>;
 
-  getSuppressionContext(ownerId: string): Promise<{
+  getSuppressionContext(ownerId: string): {
+    classSessions: EffectiveClassSession[];
+    sleepSchedules: SleepScheduleDay[];
+    sleepOverrides: SleepOverride[];
+  } | Promise<{
     classSessions: EffectiveClassSession[];
     sleepSchedules: SleepScheduleDay[];
     sleepOverrides: SleepOverride[];
