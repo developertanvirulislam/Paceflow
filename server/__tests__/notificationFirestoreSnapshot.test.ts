@@ -46,6 +46,7 @@ function createFakeFirestore(rows: Row[]) {
       return {
         async get() {
           return {
+            id: row?.id ?? path.split('/').at(-1) ?? '',
             exists: Boolean(row),
             data: () => row ? { ...row.data } : undefined,
           };
