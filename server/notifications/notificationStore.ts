@@ -8,7 +8,7 @@ import type { SleepOverride, SleepScheduleDay } from '../../shared/sleepSchedule
 import {
   getFirebaseAdminApp,
   getFirebaseAppletConfig,
-  hasFirebaseServiceAccount,
+  isFirebaseAdminFirestoreEnabled,
 } from '../integrations/notion/notionAuth.ts';
 import type { AuthenticatedFirebaseUser } from '../integrations/notion/notionTypes.ts';
 import { sanitizeFirestoreId } from '../integrations/notion/notionValidation.ts';
@@ -701,7 +701,7 @@ export class FirestoreNotificationStore implements NotificationStore {
     this.databaseId = cfg.firestoreDatabaseId;
     this.baseDocPath = `projects/${this.projectId}/databases/${this.databaseId}/documents`;
     this.baseRestUrl = `https://firestore.googleapis.com/v1/${this.baseDocPath}`;
-    this.useAdminSdk = hasFirebaseServiceAccount();
+    this.useAdminSdk = isFirebaseAdminFirestoreEnabled();
     if (this.useAdminSdk) {
       this.adminDb = getFirestore(getFirebaseAdminApp(), this.databaseId);
     }
