@@ -165,6 +165,36 @@ interface RuntimeCacheFileData {
   sessions: Record<string, TaskSessionRecord[]>;
 }
 
+function isRuntimeCacheRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readRuntimeCacheBucket<K extends keyof RuntimeCacheFileData>(
+  parsed: Record<string, unknown>,
+  key: K,
+  valueKind: 'record' | 'array-of-records'
+): RuntimeCacheFileData[K] {
+  const value = parsed[key];
+  if (value === undefined) return {} as RuntimeCacheFileData[K];
+  if (!isRuntimeCacheRecord(value)) {
+    throw new Error(`Runtime cache bucket "${key}" must be an object map.`);
+  }
+
+  for (const entry of Object.values(value)) {
+    if (valueKind === 'record') {
+      if (!isRuntimeCacheRecord(entry)) {
+        throw new Error(`Runtime cache bucket "${key}" contains an invalid record.`);
+      }
+      continue;
+    }
+    if (!Array.isArray(entry) || entry.some((item) => !isRuntimeCacheRecord(item))) {
+      throw new Error(`Runtime cache bucket "${key}" must contain arrays of records.`);
+    }
+  }
+
+  return value as RuntimeCacheFileData[K];
+}
+
 function emptyRuntimeData(): RuntimeCacheFileData {
   return {
     preferences: {},
@@ -209,14 +239,14 @@ export class InMemoryNotificationStore implements NotificationStore {
         throw new Error('Runtime cache root must be a JSON object.');
       }
       this.data = {
-        preferences: parsed.preferences ?? {},
-        subscriptions: parsed.subscriptions ?? {},
-        queue: parsed.queue ?? {},
-        tasks: parsed.tasks ?? {},
-        classSessions: parsed.classSessions ?? {},
-        sleepSchedules: parsed.sleepSchedules ?? {},
-        sleepOverrides: parsed.sleepOverrides ?? {},
-        sessions: parsed.sessions ?? {},
+        preferences: readRuntimeCacheBucket(parsed, 'preferences', 'record'),
+        subscriptions: readRuntimeCacheBucket(parsed, 'subscriptions', 'array-of-records'),
+        queue: readRuntimeCacheBucket(parsed, 'queue', 'array-of-records'),
+        tasks: readRuntimeCacheBucket(parsed, 'tasks', 'array-of-records'),
+        classSessions: readRuntimeCacheBucket(parsed, 'classSessions', 'array-of-records'),
+        sleepSchedules: readRuntimeCacheBucket(parsed, 'sleepSchedules', 'array-of-records'),
+        sleepOverrides: readRuntimeCacheBucket(parsed, 'sleepOverrides', 'array-of-records'),
+        sessions: readRuntimeCacheBucket(parsed, 'sessions', 'array-of-records'),
       };
     } catch (err) {
       throw new Error(

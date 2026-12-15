@@ -72,3 +72,25 @@ test('corrupt notification runtime cache fails startup instead of silently reset
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('notification runtime cache rejects malformed bucket shapes at startup', () => {
+  const malformedCaches = [
+    { subscriptions: { owner: { endpoint: 'not-an-array' } } },
+    { queue: { owner: [null] } },
+    { preferences: { owner: [] } },
+  ];
+
+  for (const malformed of malformedCaches) {
+    const directory = makeTempDirectory();
+    try {
+      const cachePath = path.join(directory, 'runtime.json');
+      fs.writeFileSync(cachePath, JSON.stringify(malformed));
+      assert.throws(
+        () => new InMemoryNotificationStore(cachePath),
+        /Refusing to start with empty notification state/
+      );
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  }
+});
