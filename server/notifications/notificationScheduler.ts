@@ -368,6 +368,8 @@ export interface ProcessDueContext {
     patch: Partial<NotificationQueueRecord>
   ) => Promise<void>;
   claimJob?: (job: NotificationQueueRecord) => Promise<NotificationQueueRecord | null>;
+  renewJobLease?: (job: NotificationQueueRecord) => Promise<boolean>;
+  leaseRenewIntervalMs?: number;
   onDeactivateSubscription: (sub: PushSubscriptionRecord) => Promise<void>;
 }
 
@@ -549,31 +551,60 @@ export async function processDueNotificationsBatch(
       nowMs,
     });
 
-    for (const sub of subs) {
-      const sendRes = await ctx.sender(
-        { endpoint: sub.endpoint, keys: sub.keys },
-        {
-          title: job.title,
-          body: job.body,
-          taskId: job.taskId,
-          notificationId: job.id,
-          type: job.type,
-          scheduledTime: job.scheduledTime,
-          url: `/?notificationAction=open&taskId=${encodeURIComponent(job.taskId)}&notificationId=${encodeURIComponent(job.id)}`,
-          actionToken,
-        }
-      );
+    let leaseLost = false;
+    let renewalInFlight: Promise<void> | null = null;
+    const renewJobLease = ctx.renewJobLease;
+    const leaseHeartbeat = renewJobLease
+      ? setInterval(() => {
+          if (renewalInFlight) return;
+          renewalInFlight = renewJobLease(job)
+            .then((renewed) => {
+              if (!renewed) leaseLost = true;
+            })
+            .catch(() => {
+              leaseLost = true;
+            })
+            .finally(() => {
+              renewalInFlight = null;
+            });
+        }, Math.max(10, ctx.leaseRenewIntervalMs ?? 30_000))
+      : null;
 
-      if (sendRes.ok) {
-        deliveredCount += 1;
-      } else if (sendRes.statusCode === 404 || sendRes.statusCode === 410) {
-        await ctx.onDeactivateSubscription(sub);
-        result.expiredSubscriptionsRemoved += 1;
-      } else {
-        transientFailure = true;
-        lastErr = sendRes.errorMessage || `Push status ${sendRes.statusCode ?? 'unknown'}`;
+    try {
+      for (const sub of subs) {
+        if (leaseLost) break;
+        const sendRes = await ctx.sender(
+          { endpoint: sub.endpoint, keys: sub.keys },
+          {
+            title: job.title,
+            body: job.body,
+            taskId: job.taskId,
+            notificationId: job.id,
+            type: job.type,
+            scheduledTime: job.scheduledTime,
+            url: `/?notificationAction=open&taskId=${encodeURIComponent(job.taskId)}&notificationId=${encodeURIComponent(job.id)}`,
+            actionToken,
+          }
+        );
+
+        if (sendRes.ok) {
+          deliveredCount += 1;
+        } else if (sendRes.statusCode === 404 || sendRes.statusCode === 410) {
+          await ctx.onDeactivateSubscription(sub);
+          result.expiredSubscriptionsRemoved += 1;
+        } else {
+          transientFailure = true;
+          lastErr = sendRes.errorMessage || `Push status ${sendRes.statusCode ?? 'unknown'}`;
+        }
       }
+    } finally {
+      if (leaseHeartbeat) clearInterval(leaseHeartbeat);
+      if (renewalInFlight) await renewalInFlight;
     }
+
+    // A worker that lost its lease must not continue sending to more devices or
+    // attempt a terminal update. The current token is fenced by the store as well.
+    if (leaseLost) continue;
 
     if (deliveredCount > 0) {
       await ctx.onUpdateJob(job, {

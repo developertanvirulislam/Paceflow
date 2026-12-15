@@ -144,3 +144,63 @@ test('Firestore-backed worker can recover an expired lease and fences the stale 
   });
   assert.equal(documents.get(path)?.status, 'sent');
 });
+
+
+test('active Firestore lease can be renewed and cannot be resurrected after expiry', async () => {
+  const { db, documents } = createDatabase();
+  const workerA = createStore(db);
+  const workerB = createStore(db);
+  const now = new Date('2026-12-15T08:01:00.000Z');
+  const claim = await workerA.claimBackgroundJob(job, 'worker-a', now, 1_000);
+  assert.ok(claim);
+
+  const renewedAt = new Date(now.getTime() + 500);
+  assert.equal(
+    await workerA.renewBackgroundJobLease(claim, 'worker-a', renewedAt, 90_000),
+    true
+  );
+
+  const path = `users/${job.ownerId}/notificationQueue/${job.id}`;
+  assert.equal(
+    Date.parse(String(documents.get(path)?.dispatchLeaseExpiresAtIso)),
+    renewedAt.getTime() + 90_000
+  );
+
+  const beforeRenewedExpiry = new Date(renewedAt.getTime() + 89_999);
+  assert.equal(
+    await workerB.claimBackgroundJob(job, 'worker-b', beforeRenewedExpiry, 90_000),
+    null
+  );
+
+  const afterRenewedExpiry = new Date(renewedAt.getTime() + 90_001);
+  assert.equal(
+    await workerA.renewBackgroundJobLease(claim, 'worker-a', afterRenewedExpiry, 90_000),
+    false
+  );
+  assert.ok(
+    await workerB.claimBackgroundJob(job, 'worker-b', afterRenewedExpiry, 90_000)
+  );
+});
+
+test('stale Firestore lease holder cannot renew after another worker takes over', async () => {
+  const { db } = createDatabase();
+  const workerA = createStore(db);
+  const workerB = createStore(db);
+  const now = new Date('2026-12-15T08:01:00.000Z');
+  const staleClaim = await workerA.claimBackgroundJob(job, 'worker-a', now, 1_000);
+  assert.ok(staleClaim);
+
+  const takeoverTime = new Date(now.getTime() + 1_001);
+  const currentClaim = await workerB.claimBackgroundJob(job, 'worker-b', takeoverTime, 90_000);
+  assert.ok(currentClaim);
+
+  assert.equal(
+    await workerA.renewBackgroundJobLease(
+      staleClaim,
+      'worker-a',
+      new Date(takeoverTime.getTime() + 100),
+      90_000
+    ),
+    false
+  );
+});
