@@ -1464,9 +1464,14 @@ test('16. Daily session count and maximum duration are both respected without ex
 
 
 test('Existing-task dependencies remain blocking when prerequisites are outside the horizon or preserved as locked/in-progress', () => {
-  const scenarios = [
+  const scenarios: Array<{
+    name: string;
+    prerequisite?: DistributionTaskInput;
+    prerequisiteId: string;
+  }> = [
     {
       name: 'outside the planning horizon',
+      prerequisiteId: 'future_prerequisite',
       prerequisite: makeTask({
         id: 'future_prerequisite',
         targetId: 't_prerequisite',
@@ -1477,6 +1482,7 @@ test('Existing-task dependencies remain blocking when prerequisites are outside 
     },
     {
       name: 'preserved as locked',
+      prerequisiteId: 'locked_prerequisite',
       prerequisite: makeTask({
         id: 'locked_prerequisite',
         targetId: 't_prerequisite',
@@ -1489,6 +1495,7 @@ test('Existing-task dependencies remain blocking when prerequisites are outside 
     },
     {
       name: 'preserved as in progress',
+      prerequisiteId: 'active_prerequisite',
       prerequisite: makeTask({
         id: 'active_prerequisite',
         targetId: 't_prerequisite',
@@ -1500,6 +1507,7 @@ test('Existing-task dependencies remain blocking when prerequisites are outside 
     },
     {
       name: 'cancelled',
+      prerequisiteId: 'cancelled_prerequisite',
       prerequisite: makeTask({
         id: 'cancelled_prerequisite',
         targetId: 't_prerequisite',
@@ -1515,7 +1523,7 @@ test('Existing-task dependencies remain blocking when prerequisites are outside 
   ];
 
   for (const scenario of scenarios) {
-    const prerequisiteId = scenario.prerequisite?.id ?? scenario.prerequisiteId!;
+    const prerequisiteId = scenario.prerequisiteId;
     const dependent = makeTask({
       id: `dependent_on_${prerequisiteId}`,
       targetId: 't_dependent',
