@@ -197,6 +197,32 @@ test('1. Recurrence resolution: daily, odd dates, weekly frequency, and inactive
   );
 });
 
+test('Task-level weekdays recurrence defaults to Monday through Friday', () => {
+  const res = runDeterministicDistribution(
+    makeBaseRequest({
+      todayDate: '2026-11-29',
+      datesToPlan: DATES_7,
+      existingTasks: [
+        makeTask({
+          id: 'task_weekdays',
+          dayDate: '2026-11-30',
+          recurrence: { frequency: 'weekdays' },
+        }),
+      ],
+    })
+  );
+
+  const scheduledDates = res.tasks
+    .filter((task) => task.sourceTaskId === 'task_weekdays')
+    .map((task) => task.dayDate)
+    .sort();
+
+  assert.deepEqual(
+    scheduledDates,
+    ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04']
+  );
+});
+
 test('2. Priority ordering: Regular Must first, then Critical -> High -> Normal(medium) -> Low', () => {
   // Single day with 90m usable capacity: Regular Must (30m) + Critical (30m) + High (30m) fit; Normal & Low do not fit
   const dailySub = makeSubcategory({

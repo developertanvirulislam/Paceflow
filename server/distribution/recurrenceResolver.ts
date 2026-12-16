@@ -44,7 +44,8 @@ function matchesTaskLevelRecurrence(
     case 'daily':
       return { matches: true, reason: `Daily task recurrence on ${dayDate}.` };
     case 'weekdays': {
-      const allowed = rec.daysOfWeek?.length ? rec.daysOfWeek : [0, 1, 2, 3, 4];
+      // JavaScript weekday numbering is Sunday=0, so the default workweek is Monday-Friday.
+      const allowed = rec.daysOfWeek?.length ? rec.daysOfWeek : [1, 2, 3, 4, 5];
       const matches = dow !== null && allowed.includes(dow);
       return {
         matches,
