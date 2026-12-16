@@ -717,15 +717,28 @@ export class InMemoryNotificationStore implements NotificationStore {
   async deactivateBackgroundSubscription(sub: PushSubscriptionRecord): Promise<void> {
     const list = this.data.subscriptions[sub.ownerId] ?? [];
     const idx = list.findIndex((s) => s.id === sub.id);
-    if (idx >= 0) {
-      list[idx] = {
-        ...list[idx],
-        active: false,
-        updatedAtIso: new Date().toISOString(),
-      };
-      this.data.subscriptions[sub.ownerId] = list;
-      this.saveToDisk();
+    if (idx < 0) return;
+
+    const current = list[idx];
+    // An expired response belongs to the exact subscription snapshot that was sent.
+    // Do not let it deactivate a newer registration for the same endpoint.
+    if (
+      current.active === false ||
+      current.endpoint !== sub.endpoint ||
+      current.keys?.p256dh !== sub.keys?.p256dh ||
+      current.keys?.auth !== sub.keys?.auth ||
+      current.updatedAtIso !== sub.updatedAtIso
+    ) {
+      return;
     }
+
+    list[idx] = {
+      ...current,
+      active: false,
+      updatedAtIso: new Date().toISOString(),
+    };
+    this.data.subscriptions[sub.ownerId] = list;
+    this.saveToDisk();
   }
 }
 
@@ -1023,7 +1036,15 @@ export class FirestoreNotificationStore implements NotificationStore {
         .collection(`users/${authUser.uid}/pushSubscriptions`)
         .get();
       return snapshot.docs
-        .map((doc) => ({ id: doc.id, ...doc.data() }) as PushSubscriptionRecord)
+        .map((doc) => {
+          const data = doc.data();
+          return {
+            ...data,
+            id: doc.id,
+            createdAtIso: firestoreTimestampToIso(data.createdAtIso ?? data.createdAt),
+            updatedAtIso: firestoreTimestampToIso(data.updatedAtIso ?? data.updatedAt),
+          } as PushSubscriptionRecord;
+        })
         .filter((subscription) =>
           subscription.active !== false &&
           Boolean(subscription.endpoint && subscription.keys?.p256dh && subscription.keys?.auth)
@@ -1819,14 +1840,42 @@ export class FirestoreNotificationStore implements NotificationStore {
   }
 
   async deactivateBackgroundSubscription(sub: PushSubscriptionRecord): Promise<void> {
-    await this.runtimeMirror.deactivateBackgroundSubscription(sub);
-    if (this.adminDb) {
-      await this.adminDb.doc(
-        `users/${sub.ownerId}/pushSubscriptions/${sanitizeFirestoreId(sub.id)}`
-      ).set({
+    if (!this.adminDb) {
+      await this.runtimeMirror.deactivateBackgroundSubscription(sub);
+      return;
+    }
+
+    const docRef = this.adminDb.doc(
+      `users/${sub.ownerId}/pushSubscriptions/${sanitizeFirestoreId(sub.id)}`
+    );
+    const deactivated = await this.adminDb.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(docRef);
+      if (!snapshot.exists) return false;
+
+      const current = snapshot.data() ?? {};
+      const currentUpdatedAtIso = firestoreTimestampToIso(
+        current.updatedAtIso ?? current.updatedAt
+      );
+      if (
+        current.active === false ||
+        current.endpoint !== sub.endpoint ||
+        current.keys?.p256dh !== sub.keys?.p256dh ||
+        current.keys?.auth !== sub.keys?.auth ||
+        currentUpdatedAtIso !== sub.updatedAtIso
+      ) {
+        return false;
+      }
+
+      transaction.update(docRef, {
         active: false,
         updatedAt: FieldValue.serverTimestamp(),
-      }, { merge: true });
+      });
+      return true;
+    });
+
+    // Keep the local mirror in step only when the Firestore compare-and-set won.
+    if (deactivated) {
+      await this.runtimeMirror.deactivateBackgroundSubscription(sub);
     }
   }
 }
