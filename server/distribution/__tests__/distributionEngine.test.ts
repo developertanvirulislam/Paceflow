@@ -1498,10 +1498,24 @@ test('Existing-task dependencies remain blocking when prerequisites are outside 
         status: 'in_progress',
       }),
     },
+    {
+      name: 'cancelled',
+      prerequisite: makeTask({
+        id: 'cancelled_prerequisite',
+        targetId: 't_prerequisite',
+        dayDate: DATES_4[0],
+        estimatedMinutes: 30,
+        status: 'cancelled',
+      }),
+    },
+    {
+      name: 'missing',
+      prerequisiteId: 'deleted_prerequisite',
+    },
   ];
 
   for (const scenario of scenarios) {
-    const prerequisiteId = scenario.prerequisite.id;
+    const prerequisiteId = scenario.prerequisite?.id ?? scenario.prerequisiteId!;
     const dependent = makeTask({
       id: `dependent_on_${prerequisiteId}`,
       targetId: 't_dependent',
@@ -1513,7 +1527,7 @@ test('Existing-task dependencies remain blocking when prerequisites are outside 
     const res = runDeterministicDistribution(
       makeBaseRequest({
         datesToPlan: [DATES_4[0], DATES_4[1]],
-        existingTasks: [scenario.prerequisite, dependent],
+        existingTasks: [...(scenario.prerequisite ? [scenario.prerequisite] : []), dependent],
         targets: [],
       })
     );
