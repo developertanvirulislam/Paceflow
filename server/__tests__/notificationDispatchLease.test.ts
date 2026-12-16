@@ -55,6 +55,36 @@ test('two workers racing for one due notification produce one successful claim',
   assert.equal(claims.filter(Boolean).length, 1);
 });
 
+test('in-memory claim rejects stale snapshots after the queued job is revised', async () => {
+  const staleFields = [
+    { field: 'idempotencyKey', value: 'revised-idempotency-key' },
+    { field: 'scheduleRevision', value: 2 },
+    { field: 'triggerAtIso', value: '2026-12-15T08:02:00.000Z' },
+  ] as const;
+
+  for (const change of staleFields) {
+    const store = new InMemoryNotificationStore();
+    const now = new Date('2026-12-15T08:03:00.000Z');
+    await store.createOrUpdateQueueItem(authUser, createDueJob());
+    const staleSnapshot = (await store.getNotificationById(authUser, 'ntf_dispatch_lease_test'))!;
+    await store.createOrUpdateQueueItem(authUser, {
+      ...staleSnapshot,
+      [change.field]: change.value,
+    });
+
+    const claim = await store.claimBackgroundJob(
+      staleSnapshot,
+      'worker-a',
+      now,
+      90_000
+    );
+
+    assert.equal(claim, null, `Expected stale ${change.field} snapshot to be rejected`);
+    const current = (await store.getNotificationById(authUser, staleSnapshot.id))!;
+    assert.equal(current.dispatchLeaseToken, undefined);
+  }
+});
+
 test('expired dispatch leases can be recovered by another worker', async () => {
   const store = new InMemoryNotificationStore();
   const now = new Date('2026-12-15T08:01:00.000Z');
