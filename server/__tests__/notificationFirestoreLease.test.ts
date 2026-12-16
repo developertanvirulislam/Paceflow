@@ -282,3 +282,53 @@ test('Firestore worker cannot overwrite a notification cancelled after it was cl
     'Task was cancelled while notification delivery was in progress.'
   );
 });
+
+test('expired push response cannot deactivate a newer Firestore subscription registration', async () => {
+  const ownerId = 'subscription-cleanup-user';
+  const subscriptionId = 'sub_cleanup_test';
+  const endpoint = 'https://push.example.test/current-device';
+  const currentUpdatedAt = new Date('2026-12-16T10:05:00.000Z');
+  const path = `users/${ownerId}/pushSubscriptions/${subscriptionId}`;
+  const { db, documents } = createSharedFakeFirestore({
+    path,
+    data: {
+      ownerId,
+      endpoint,
+      keys: { p256dh: 'same-p256dh-key', auth: 'same-auth-key' },
+      deviceLabel: 'Renamed device',
+      userAgent: 'test',
+      active: true,
+      updatedAt: currentUpdatedAt,
+    },
+  });
+  const store = createStore(db);
+  const staleSnapshot = {
+    id: subscriptionId,
+    ownerId,
+    endpoint,
+    keys: { p256dh: 'same-p256dh-key', auth: 'same-auth-key' },
+    deviceLabel: 'Old device label',
+    userAgent: 'test',
+    active: true,
+    createdAtIso: '2026-12-15T08:00:00.000Z',
+    updatedAtIso: '2026-12-15T08:00:00.000Z',
+  };
+
+  await store.deactivateBackgroundSubscription(staleSnapshot);
+  assert.equal(
+    documents.get(path)?.active,
+    true,
+    'An expired response from an older registration must not deactivate the current record'
+  );
+
+  await store.deactivateBackgroundSubscription({
+    ...staleSnapshot,
+    deviceLabel: 'Renamed device',
+    updatedAtIso: currentUpdatedAt.toISOString(),
+  });
+  assert.equal(
+    documents.get(path)?.active,
+    false,
+    'The matching current subscription snapshot can still be deactivated'
+  );
+});
