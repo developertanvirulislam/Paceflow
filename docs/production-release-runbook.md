@@ -17,16 +17,22 @@ configuration changes, database migrations, and billing changes require separate
 
 ### Recent scheduler release evidence
 
-As of 2026-12-16, PR #74 is merged on `main` at
-`1b35066a720f0d699ceb3c9d0ae54b499fef6d93`. It keeps cancelled and missing
-task prerequisites blocking their dependent tasks and adds end-to-end regression
-coverage for both cases. PR Application CI and Distribution Engine Benchmark passed.
-The post-merge Application CI run #107 and Distribution Engine Benchmark run #88
-also passed on the merge commit.
+As of 2026-12-16, PR #74 through PR #76 are merged on `main`.
 
-This confirms the automated code checks for the scheduler change only. It does not
-replace staging verification, hosting/persistence checks, billing review, or the
-separate approval required for deployment and production changes.
+- PR #74 (`1b35066a720f0d699ceb3c9d0ae54b499fef6d93`) keeps cancelled and
+  missing task prerequisites blocking their dependent tasks. Its post-merge
+  Application CI run #107 and Distribution Engine Benchmark run #88 passed.
+- PR #75 (`3a95a2adc22621e3e9c602778b5afd8fdbb1883c`) refreshes release
+  documentation through PR #74. Its post-merge Application CI run #109 passed.
+- PR #76 (`ebc1123da76ec12458067948ea7a5264185a0abc`) corrects the default
+  task-level `weekdays` recurrence to Monday-Friday using Sunday=0 weekday
+  numbering, with an end-to-end regression test. Its PR Application CI and
+  Distribution Engine Benchmark passed; post-merge Application CI run
+  #110 and Distribution Engine Benchmark run #90 also passed.
+
+These checks confirm automated code validation only. They do not replace staging
+verification, hosting/persistence checks, billing review, or the separate approval
+required for deployment and production changes.
 
 ## 2. Confirm the hosting configuration
 
