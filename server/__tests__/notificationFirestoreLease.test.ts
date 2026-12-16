@@ -113,6 +113,31 @@ test('separate Firestore-backed workers cannot both claim the same due notificat
   assert.equal(claims.filter(Boolean).length, 1);
 });
 
+test('Firestore claim returns current queue fields instead of a stale worker snapshot', async () => {
+  const { db, documents } = createDatabase();
+  const path = `users/${job.ownerId}/notificationQueue/${job.id}`;
+  documents.set(path, {
+    ...documents.get(path),
+    taskTitle: 'Current task title',
+    title: 'Current notification title',
+    body: 'Current notification body',
+  });
+  const worker = createStore(db);
+
+  const claim = await worker.claimBackgroundJob(
+    job,
+    'worker-a',
+    new Date('2026-12-15T08:01:00.000Z'),
+    90_000
+  );
+
+  assert.ok(claim);
+  assert.equal(claim.taskTitle, 'Current task title');
+  assert.equal(claim.title, 'Current notification title');
+  assert.equal(claim.body, 'Current notification body');
+  assert.ok(claim.dispatchLeaseToken);
+});
+
 test('Firestore-backed worker can recover an expired lease and fences the stale worker', async () => {
   const { db, documents } = createDatabase();
   const workerA = createStore(db);
