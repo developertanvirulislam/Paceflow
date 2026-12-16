@@ -581,6 +581,11 @@ export class InMemoryNotificationStore implements NotificationStore {
       dispatchLeaseExpiresAtIso?: string;
     };
     if (current.status !== 'scheduled' && current.status !== 'snoozed') return null;
+    if (
+      current.idempotencyKey !== job.idempotencyKey ||
+      current.scheduleRevision !== job.scheduleRevision ||
+      current.triggerAtIso !== job.triggerAtIso
+    ) return null;
     const triggerAt = Date.parse(current.triggerAtIso);
     if (!Number.isFinite(triggerAt) || triggerAt > now.getTime()) return null;
     const leaseExpiry = Date.parse(current.dispatchLeaseExpiresAtIso ?? '');
@@ -596,7 +601,7 @@ export class InMemoryNotificationStore implements NotificationStore {
     } as NotificationQueueRecord;
     this.data.queue[job.ownerId] = list;
     this.saveToDisk();
-    return { ...job, dispatchLeaseToken: token };
+    return { ...current, dispatchLeaseToken: token };
   }
 
   async renewBackgroundJobLease(
