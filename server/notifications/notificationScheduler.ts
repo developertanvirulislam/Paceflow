@@ -589,6 +589,11 @@ export async function processDueNotificationsBatch(
           }
         );
 
+        // A lease renewal may still be in flight when the sender resolves. Wait
+        // for that result before applying any subscription-side effects.
+        if (renewalInFlight) await renewalInFlight;
+        if (leaseLost) break;
+
         if (sendRes.ok) {
           deliveredCount += 1;
         } else if (sendRes.statusCode === 404 || sendRes.statusCode === 410) {
