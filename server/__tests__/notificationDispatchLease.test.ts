@@ -243,7 +243,6 @@ test('worker stops after lease loss during an in-flight push and skips terminal 
   assert.equal(result.deferred, 0);
 });
 
-
 test('worker treats a rejected lease heartbeat as lease loss', async () => {
   const now = new Date('2026-12-15T08:01:00.000Z');
   const job: NotificationQueueRecord = {
