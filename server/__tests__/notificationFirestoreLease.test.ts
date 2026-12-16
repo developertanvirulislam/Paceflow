@@ -229,3 +229,31 @@ test('stale Firestore lease holder cannot renew after another worker takes over'
     false
   );
 });
+
+test('Firestore worker cannot overwrite a notification cancelled after it was claimed', async () => {
+  const { db, documents } = createDatabase();
+  const worker = createStore(db);
+  const now = new Date('2026-12-15T08:01:00.000Z');
+  const claim = await worker.claimBackgroundJob(job, 'worker-a', now, 90_000);
+  assert.ok(claim);
+
+  const path = `users/${job.ownerId}/notificationQueue/${job.id}`;
+  const current = documents.get(path);
+  assert.ok(current);
+  documents.set(path, {
+    ...current,
+    status: 'cancelled',
+    lastError: 'Task was cancelled while notification delivery was in progress.',
+  });
+
+  await worker.applyBackgroundJobUpdate(claim, {
+    status: 'sent',
+    sentAtIso: new Date(now.getTime() + 1_000).toISOString(),
+  }, new Date(now.getTime() + 1_000));
+
+  assert.equal(documents.get(path)?.status, 'cancelled');
+  assert.equal(
+    documents.get(path)?.lastError,
+    'Task was cancelled while notification delivery was in progress.'
+  );
+});
