@@ -1853,14 +1853,15 @@ export class FirestoreNotificationStore implements NotificationStore {
       if (!snapshot.exists) return false;
 
       const current = snapshot.data() ?? {};
+      const currentKeys = current.keys as { p256dh?: string; auth?: string } | undefined;
       const currentUpdatedAtIso = firestoreTimestampToIso(
         current.updatedAtIso ?? current.updatedAt
       );
       if (
         current.active === false ||
         current.endpoint !== sub.endpoint ||
-        current.keys?.p256dh !== sub.keys?.p256dh ||
-        current.keys?.auth !== sub.keys?.auth ||
+        currentKeys?.p256dh !== sub.keys?.p256dh ||
+        currentKeys?.auth !== sub.keys?.auth ||
         currentUpdatedAtIso !== sub.updatedAtIso
       ) {
         return false;
