@@ -215,6 +215,7 @@ export function normalizeWorkItems(
   const preservedInProgressTasks: DistributionTaskInput[] = [];
   const replacedTaskIds: string[] = [];
   const completedSourceIds = new Set<string>();
+  const cancelledSourceIds = new Set<string>();
   const normalizationWarnings: string[] = [];
 
   const lockedOrInProgressUnitsByTarget = new Map<string, number>();
@@ -230,8 +231,16 @@ export function normalizeWorkItems(
   for (const task of existingTasks) {
     if (!task || !task.id) continue;
 
-    // Preserve completed and cancelled tasks unconditionally
-    if (task.isDone || task.status === 'done' || task.status === 'cancelled') {
+    // Preserve cancelled tasks, but do not treat them as satisfied prerequisites.
+    if (task.status === 'cancelled') {
+      preservedCompletedTasks.push(task);
+      completedSourceIds.add(task.id);
+      cancelledSourceIds.add(task.id);
+      continue;
+    }
+
+    // Only completed tasks satisfy dependencies.
+    if (task.isDone || task.status === 'done') {
       preservedCompletedTasks.push(task);
       completedSourceIds.add(task.id);
       continue;
@@ -401,13 +410,15 @@ export function normalizeWorkItems(
     });
   }
 
-  // Resolve existing task ID dependencies onto workKeys (ignore completed prerequisites since already satisfied)
+  // Resolve existing task ID dependencies onto workKeys.
+  // Only genuinely completed prerequisites are satisfied; cancelled or missing prerequisites
+  // receive an unresolved work key so downstream validation keeps the dependent blocked.
   for (const item of workItems) {
     const depIds = rawTaskDependencies.get(item.workKey) ?? [];
     for (const depId of depIds) {
-      if (completedSourceIds.has(depId)) continue;
-      const depWorkKey = existingTaskIdToWorkKey.get(depId);
-      if (depWorkKey && depWorkKey !== item.workKey) {
+      if (completedSourceIds.has(depId) && !cancelledSourceIds.has(depId)) continue;
+      const depWorkKey = existingTaskIdToWorkKey.get(depId) ?? `task:${depId}`;
+      if (!item.dependsOnWorkKeys.includes(depWorkKey)) {
         item.dependsOnWorkKeys.push(depWorkKey);
       }
     }
