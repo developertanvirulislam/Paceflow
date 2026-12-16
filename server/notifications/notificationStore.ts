@@ -1647,7 +1647,18 @@ export class FirestoreNotificationStore implements NotificationStore {
         dispatchLeaseExpiresAtIso: expiresAtIso,
         updatedAt: FieldValue.serverTimestamp(),
       });
-      return { ...job, dispatchLeaseToken: token };
+      return {
+        ...job,
+        ...data,
+        id: job.id,
+        ...(data.createdAtIso !== undefined || data.createdAt !== undefined
+          ? { createdAtIso: firestoreTimestampToIso(data.createdAtIso ?? data.createdAt) }
+          : {}),
+        ...(data.updatedAtIso !== undefined || data.updatedAt !== undefined
+          ? { updatedAtIso: firestoreTimestampToIso(data.updatedAtIso ?? data.updatedAt) }
+          : {}),
+        dispatchLeaseToken: token,
+      } as NotificationQueueRecord;
     });
   }
 
