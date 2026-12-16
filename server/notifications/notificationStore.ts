@@ -686,6 +686,7 @@ export class InMemoryNotificationStore implements NotificationStore {
         const leaseExpiry = Date.parse(current.dispatchLeaseExpiresAtIso ?? '');
         if (
           current.dispatchLeaseToken !== job.dispatchLeaseToken ||
+          (current.status !== 'scheduled' && current.status !== 'snoozed') ||
           !Number.isFinite(leaseExpiry) ||
           leaseExpiry <= now.getTime()
         ) return;
