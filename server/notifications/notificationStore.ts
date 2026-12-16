@@ -1068,7 +1068,19 @@ export class FirestoreNotificationStore implements NotificationStore {
         // user ID token. Keep remote-active records from reactivating a subscription
         // already marked expired in the durable local runtime cache.
         if (subscription.active === false) {
-          await this.runtimeMirror.deactivateBackgroundSubscription(subscription);
+          const cachedSnapshot = cachedSubscriptions.find(
+            (cached) =>
+              cached.id === subscription.id &&
+              cached.endpoint === subscription.endpoint &&
+              cached.keys?.p256dh === subscription.keys.p256dh &&
+              cached.keys?.auth === subscription.keys.auth
+          );
+          if (cachedSnapshot) {
+            // Apply the authoritative inactive state only to the exact local
+            // snapshot observed before this REST sync began. The mirror method
+            // rechecks its updatedAt value to fence concurrent local re-registration.
+            await this.runtimeMirror.deactivateBackgroundSubscription(cachedSnapshot);
+          }
           continue;
         }
         if (locallyDeactivatedIds.has(subscription.id)) continue;
