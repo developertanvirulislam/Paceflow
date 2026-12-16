@@ -15,6 +15,19 @@ configuration changes, database migrations, and billing changes require separate
 - For scheduler changes, also require the distribution benchmark workflow and its correctness gates.
 - Review the exact diff and confirm no secrets, credentials, or environment files were committed.
 
+### Recent scheduler release evidence
+
+As of 2026-12-16, PR #74 is merged on `main` at
+`1b35066a720f0d699ceb3c9d0ae54b499fef6d93`. It keeps cancelled and missing
+task prerequisites blocking their dependent tasks and adds end-to-end regression
+coverage for both cases. PR Application CI and Distribution Engine Benchmark passed.
+The post-merge Application CI run #107 and Distribution Engine Benchmark run #88
+also passed on the merge commit.
+
+This confirms the automated code checks for the scheduler change only. It does not
+replace staging verification, hosting/persistence checks, billing review, or the
+separate approval required for deployment and production changes.
+
 ## 2. Confirm the hosting configuration
 
 The repository's example environment describes an AI Studio / Cloud Run style deployment,
