@@ -242,3 +242,77 @@ test('worker stops after lease loss during an in-flight push and skips terminal 
   assert.equal(result.failed, 0);
   assert.equal(result.deferred, 0);
 });
+
+
+test('worker does not deactivate an expired subscription after losing its lease during an in-flight push', async () => {
+  const now = new Date('2026-12-15T08:01:00.000Z');
+  const job: NotificationQueueRecord = {
+    ...createDueJob(),
+    createdAtIso: new Date(now.getTime() - 60_000).toISOString(),
+    updatedAtIso: new Date(now.getTime() - 60_000).toISOString(),
+  };
+  const preferences = createDefaultNotificationPreferences(authUser.uid);
+  const subscriptions = ['device-a', 'device-b'].map((id) => ({
+    id,
+    ownerId: authUser.uid,
+    endpoint: `https://push.example.test/${id}`,
+    keys: { p256dh: 'test-p256dh-key', auth: 'test-auth-key' },
+    deviceLabel: id,
+    userAgent: 'test',
+    active: true,
+    createdAtIso: now.toISOString(),
+    updatedAtIso: now.toISOString(),
+  }));
+  let senderCalls = 0;
+  let renewalCalls = 0;
+  let deactivationCalls = 0;
+  const updates: Array<Partial<NotificationQueueRecord>> = [];
+
+  const result = await processDueNotificationsBatch({
+    jobs: [job],
+    subscriptionsByOwner: new Map([[authUser.uid, subscriptions]]),
+    preferencesByOwner: new Map([[authUser.uid, preferences]]),
+    tasksByOwnerAndId: new Map([[
+      `${authUser.uid}::${job.taskId}`,
+      {
+        id: job.taskId,
+        ownerId: authUser.uid,
+        title: job.taskTitle,
+        dayDate: job.dayDate,
+        scheduledTime: '09:00',
+        estimatedMinutes: 30,
+        isDone: false,
+        status: 'pending',
+        scheduleRevision: job.scheduleRevision,
+      },
+    ]]),
+    now,
+    claimJob: async (candidate) => ({ ...candidate, dispatchLeaseToken: 'test-lease-token' }),
+    renewJobLease: async () => {
+      renewalCalls += 1;
+      return false;
+    },
+    leaseRenewIntervalMs: 10,
+    sender: async () => {
+      senderCalls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return { ok: false, statusCode: 410 };
+    },
+    onUpdateJob: async (_updatedJob, patch) => {
+      updates.push(patch);
+    },
+    onDeactivateSubscription: async () => {
+      deactivationCalls += 1;
+    },
+  });
+
+  assert.ok(renewalCalls > 0, 'Expected the lease heartbeat to run during delivery');
+  assert.equal(senderCalls, 1, 'A worker that loses its lease must not send to later devices');
+  assert.equal(deactivationCalls, 0, 'A worker that loses its lease must not deactivate subscriptions');
+  assert.equal(updates.length, 0, 'A worker that loses its lease must skip terminal queue updates');
+  assert.equal(result.expiredSubscriptionsRemoved, 0);
+  assert.equal(result.checked, 1);
+  assert.equal(result.sent, 0);
+  assert.equal(result.failed, 0);
+  assert.equal(result.deferred, 0);
+});
