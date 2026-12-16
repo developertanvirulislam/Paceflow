@@ -137,3 +137,36 @@ test('expired in-memory lease cannot write a terminal update before another work
   assert.ok(recoveredClaim);
   assert.notEqual(recoveredClaim.dispatchLeaseToken, expiredClaim.dispatchLeaseToken);
 });
+
+test('claimed in-memory notification cannot be restored after task cancellation', async () => {
+  const store = new InMemoryNotificationStore();
+  const now = new Date('2026-12-15T08:01:00.000Z');
+  await store.createOrUpdateQueueItem(authUser, createDueJob());
+  const queued = (await store.getNotificationById(authUser, 'ntf_dispatch_lease_test'))!;
+
+  const claimed = await store.claimBackgroundJob(queued, 'worker-a', now, 90_000);
+  assert.ok(claimed);
+
+  const cancelledCount = await store.cancelTaskNotifications(
+    authUser,
+    queued.taskId,
+    'Task was cancelled while notification delivery was in progress.'
+  );
+  assert.equal(cancelledCount, 1);
+  assert.equal(
+    (await store.getNotificationById(authUser, queued.id))?.status,
+    'cancelled'
+  );
+
+  await store.applyBackgroundJobUpdate(claimed, {
+    status: 'sent',
+    sentAtIso: new Date(now.getTime() + 1_000).toISOString(),
+  }, new Date(now.getTime() + 1_000));
+
+  const afterStaleUpdate = await store.getNotificationById(authUser, queued.id);
+  assert.equal(afterStaleUpdate?.status, 'cancelled');
+  assert.equal(
+    afterStaleUpdate?.lastError,
+    'Task was cancelled while notification delivery was in progress.'
+  );
+});
