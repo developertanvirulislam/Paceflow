@@ -7,8 +7,9 @@ import {
   InMemoryNotificationStore,
 } from '../notifications/notificationStore.ts';
 
+const ownerId = 'notification-lease-restart-user';
 const authUser = {
-  uid: 'notification-lease-restart-user',
+  uid: ownerId,
   idToken: 'test-token',
 } as never;
 
@@ -24,7 +25,7 @@ test('expired notification lease can be reclaimed after restart and fences the s
     const firstProcessStore = new InMemoryNotificationStore(cachePath);
     const queueItem = await firstProcessStore.createOrUpdateQueueItem(authUser, {
       id: 'lease-restart-job',
-      ownerId: authUser.uid,
+      ownerId,
       taskId: 'lease-restart-task',
       taskTitle: 'Lease restart verification',
       type: 'task_starting',
