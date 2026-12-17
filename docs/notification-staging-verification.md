@@ -176,6 +176,22 @@ Record only non-secret evidence:
 
 Do not attach raw Firestore exports, authentication headers, push endpoints, service-account files, or private user data.
 
+## Recorded evidence
+
+### Two-worker claim race, 2026-12-18 (PASS)
+
+- **Revision:** `main` at `3140909` (PR #100).
+- **Database:** dedicated staging project `paceflow-staging`, database `(default)` (Firestore Native, asia-southeast1), created for this purpose; separate from production `hip-reach-1kpm1`. Owner approved the test writes and the index creation.
+- **Authentication:** the owner's Application Default Credentials on the operator's PC (`gcloud auth application-default login`); no service-account file.
+- **Query/index:** the first run (`notify-stage-20261218-a1`) failed in both workers before any claim with `FAILED_PRECONDITION`: the cross-user due query needed an undeclared collection-group index. Fixed in PR #100 (the query now filters `status in [scheduled, snoozed]`; `firestore.indexes.json` declares the composite index `status, triggerAtIso`). The index was created in staging and reached `READY`. Production needs the same index before Admin-mode dispatch.
+- **Setup note:** run `notify-stage-20261218-a2` stopped in `prepare` (`ALREADY_EXISTS` on the per-user preferences document), because the UID had been used by run a1; the batch is atomic, so nothing was written. Runs need a fresh UID.
+- **Passing run:** `notify-stage-20261218-a3`, synthetic UID `staging-two-worker-20261218-a3`, two worker processes started together on one machine.
+  - Both workers reached the snapshot barrier with `snapshotJobCount: 1`.
+  - worker-b: `checked 1, sent 1`; worker-a: `checked 0` (its claim found the job already leased).
+  - Both verified `verifiedSenderAttemptCount: 1`, `verifiedQueueStatus: "sent"`, and one ledger attempt `delivered`, `attemptNumber: 1`.
+  - Sender: Firestore audit stub; no external push request.
+- **Not covered by this run:** expired-lease recovery, process restart recovery, delayed sends beyond the 90-second lease, real Web Push delivery, and workers on separate hosts. These remain open checks ("Restart and recovery checks" above); the emulator CI job covers the same scenarios against Firestore Admin on the emulator, which is not the production service.
+
 ## Release gate
 
 Production notification dispatch is blocked in code: `PRODUCTION_DISPATCH_STAGING_EVIDENCE` in `server/notifications/notificationDispatchConfig.ts` is `null`, so neither the background dispatcher nor `POST /api/notifications/process-due` runs in production. Enabling it takes a reviewed change that records the evidence reference there, and the deployment must still acknowledge single-instance mode with a persistent runtime cache. Multi-instance production notification dispatch remains blocked until all real staging checks above pass and the evidence is reviewed. Passing Application CI alone is insufficient. Production deployment, production configuration changes, and production database changes each require separate explicit approval.
