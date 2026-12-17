@@ -124,11 +124,24 @@ test('unknown outcomes stay terminal and cannot be claimed again', async () => {
   const { store } = setup();
   await store.initializePendingAttempts(jobLease, ['device-a'], nowIso);
   await store.claimAttempt(jobLease, 'device-a', claim);
+  const nextLeaseToken = 'lease-next-worker';
+  documents.set(jobPath, {
+    ...documents.get(jobPath),
+    dispatchLeaseToken: nextLeaseToken,
+    dispatchLeaseExpiresAtIso: '2026-12-17T05:03:00.000Z',
+  });
+  const nextWorkerLease = { ownerId, id: jobId, dispatchLeaseToken: nextLeaseToken };
   const unknown = await store.expireAttempt(
-    jobLease, 'device-a', claim, '2026-12-17T05:00:20.000Z'
+    nextWorkerLease,
+    'device-a',
+    claim,
+    nextLeaseToken,
+    '2026-12-17T05:00:20.000Z'
   );
   assert.equal(unknown?.state, 'unknown');
   assert.equal(await store.claimAttempt(
-    jobLease, 'device-a', { ...claim, attemptToken: 'attempt-2', nowIso: '2026-12-17T05:00:21.000Z' }
+    nextWorkerLease,
+    'device-a',
+    { ...claim, leaseToken: nextLeaseToken, attemptToken: 'attempt-2', nowIso: '2026-12-17T05:00:21.000Z' }
   ), null);
 });
