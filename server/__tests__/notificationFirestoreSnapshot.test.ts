@@ -25,6 +25,7 @@ function createFakeFirestore(rows: Row[]) {
         const actual = row.data[field];
         if (op === '<=') return String(actual ?? '') <= String(value);
         if (op === '==') return actual === value;
+        if (op === 'in') return Array.isArray(value) && value.includes(actual);
         return false;
       })).map((row) => ({
         id: row.id,

@@ -2015,8 +2015,12 @@ export class FirestoreNotificationStore implements NotificationStore {
     if (!db) return this.runtimeMirror.listDueDispatchSnapshot();
 
     const nowIso = now.toISOString();
+    // Only reminders still waiting to be sent. Without the status filter every
+    // tick would read every reminder ever queued, for every user. Needs the
+    // collection-group index (status, triggerAtIso) in firestore.indexes.json.
     const dueSnapshot = await db
       .collectionGroup('notificationQueue')
+      .where('status', 'in', ['scheduled', 'snoozed'])
       .where('triggerAtIso', '<=', nowIso)
       .get();
 

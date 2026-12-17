@@ -150,7 +150,10 @@ test('isTaskOverdue and markOverdueTasks accurately classify tasks against wall-
 });
 
 test('TodayView renders overdue task rows with subtle red border and overdue icon', () => {
+  // A fixed mid-afternoon clock: with the real clock, runs just after midnight
+  // put the "one hour earlier" task on the previous day and the test failed.
   const now = new Date();
+  now.setHours(15, 0, 0, 0);
   const todayStr = formatLocalDate(now);
   // Pick a scheduled time guaranteed earlier than now (unless 00:00, in which case skip time assertion or use 00:00)
   const earlierDate = new Date(now.getTime() - 60 * 60 * 1000);
