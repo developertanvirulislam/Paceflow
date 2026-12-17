@@ -1,0 +1,235 @@
+import fs from 'node:fs';
+import { after, before, beforeEach, test } from 'node:test';
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  type RulesTestContext,
+  type RulesTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+} from 'firebase/firestore';
+import { EMULATOR_PROJECT_ID, firestoreEmulatorAddress, isFirestoreEmulatorConfigured } from '../support/firestoreEmulator.ts';
+
+// Executes firestore.rules in the Firestore emulator: the "Dirty Dozen"
+// payloads from security_spec.md (all denied), positive controls that prove
+// the app's real writes are still allowed (so a denial means the rule, not a
+// broken payload), and the server-only notification records that browsers
+// must never read or write. Runs only in the emulator CI job.
+
+const skip = !isFirestoreEmulatorConfigured() && 'needs the Firestore emulator (FIRESTORE_EMULATOR_HOST)';
+const rulesPath = new URL('../../../firestore.rules', import.meta.url);
+
+let env: RulesTestEnvironment;
+
+const owner = () => env.authenticatedContext('u1', { email_verified: true });
+const unverifiedOwner = () => env.authenticatedContext('u1', { email_verified: false });
+const otherUser = () => env.authenticatedContext('u2', { email_verified: true });
+const anonymous = () => env.unauthenticatedContext();
+const db = (context: RulesTestContext) => context.firestore();
+
+/** The profile the app creates on first sign-in (useWorkspaceData ensureUserProfile). */
+function newProfile(uid: string) {
+  return {
+    uid,
+    displayName: 'Test user',
+    dailyCapacityMinutes: 240,
+    weekendCapacityMinutes: 300,
+    availabilityMode: 'focus_budget',
+    activeMonth: '2026-12',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+/** A minimal monthly target the rules accept. */
+function newTarget(overrides: Record<string, unknown> = {}) {
+  return {
+    ownerId: 'u1',
+    monthKey: '2026-12',
+    title: 'Read two books',
+    category: 'reading',
+    unitLabel: 'pages',
+    totalUnits: 400,
+    completedUnits: 0,
+    priority: 'high',
+    paused: false,
+    notes: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...overrides,
+  };
+}
+
+const seededAt = Timestamp.fromDate(new Date('2026-12-01T00:00:00.000Z'));
+
+before(async () => {
+  if (skip) return;
+  const { host, port } = firestoreEmulatorAddress();
+  env = await initializeTestEnvironment({
+    projectId: EMULATOR_PROJECT_ID,
+    firestore: { host, port, rules: fs.readFileSync(rulesPath, 'utf8') },
+  });
+});
+
+after(async () => {
+  if (env) await env.cleanup();
+});
+
+beforeEach(async () => {
+  if (skip) return;
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (context) => {
+    const admin = db(context);
+    const profile = { ...newProfile('u1'), createdAt: seededAt, updatedAt: seededAt };
+    await setDoc(doc(admin, 'users/u1'), profile);
+    await setDoc(doc(admin, 'users/u2'), { ...profile, uid: 'u2' });
+    await setDoc(doc(admin, 'users/u1/targets/t1'), { ...newTarget(), createdAt: seededAt, updatedAt: seededAt });
+    await setDoc(doc(admin, 'users/u1/notionMappings/m1'), { ownerId: 'u1', createdAt: seededAt, updatedAt: seededAt });
+    await setDoc(doc(admin, 'users/u1/placeAlarms/pa1'), { userId: 'u1', createdAt: seededAt, updatedAt: seededAt });
+    await setDoc(doc(admin, 'users/u1/scheduleRevisions/rev1'), { ownerId: 'u1', createdAt: seededAt });
+    await setDoc(doc(admin, 'users/u1/notificationQueue/ntf_job'), {
+      ownerId: 'u1',
+      taskId: 'k1',
+      type: 'task_starting',
+      idempotencyKey: 'u1::k1::rev1::task_starting::2026-12-17::09:00',
+      scheduleRevision: 1,
+      triggerAtIso: '2026-12-17T09:00:00.000Z',
+      status: 'scheduled',
+      attempts: 0,
+      createdAt: seededAt,
+      updatedAt: seededAt,
+    });
+    await setDoc(
+      doc(admin, 'users/u1/notificationQueue/ntf_job/deliveryCycles/cycle-1/attempts/sub_a'),
+      { state: 'delivered', attemptNumber: 1 }
+    );
+    await setDoc(doc(admin, 'users/u1/notificationDispatchContext/current'), { ownerId: 'u1' });
+  });
+});
+
+// Positive controls: the app's own writes must keep working.
+
+test('owner can create their profile on first sign-in', { skip }, async () => {
+  await assertSucceeds(setDoc(doc(db(env.authenticatedContext('u3', { email_verified: true })), 'users/u3'), newProfile('u3')));
+});
+
+test('owner can create, read and log progress on a target', { skip }, async () => {
+  const store = db(owner());
+  await assertSucceeds(setDoc(doc(store, 'users/u1/targets/t2'), newTarget()));
+  await assertSucceeds(getDoc(doc(store, 'users/u1/targets/t1')));
+  await assertSucceeds(updateDoc(doc(store, 'users/u1/targets/t1'), { completedUnits: 25, updatedAt: serverTimestamp() }));
+});
+
+test('owner can change their language to Bangla', { skip }, async () => {
+  await assertSucceeds(updateDoc(doc(db(owner()), 'users/u1'), { preferredLanguage: 'bn', updatedAt: serverTimestamp() }));
+});
+
+test('owner can read and delete their notification queue documents (schedule reset)', { skip }, async () => {
+  const store = db(owner());
+  await assertSucceeds(getDoc(doc(store, 'users/u1/notificationQueue/ntf_job')));
+  await assertSucceeds(deleteDoc(doc(store, 'users/u1/notificationQueue/ntf_job')));
+});
+
+// The "Dirty Dozen" (security_spec.md section 2) and later additions.
+
+test('1. unauthenticated read is denied', { skip }, async () => {
+  await assertFails(getDoc(doc(db(anonymous()), 'users/u1/targets/t1')));
+});
+
+test('2. cross-user target read is denied', { skip }, async () => {
+  await assertFails(getDoc(doc(db(otherUser()), 'users/u1/targets/t1')));
+});
+
+test('3. cross-user list is denied', { skip }, async () => {
+  await assertFails(getDocs(collection(db(otherUser()), 'users/u1/notionOutbox')));
+  await assertFails(getDocs(collection(db(otherUser()), 'users/u1/tasks')));
+});
+
+test('4. creating a target owned by someone else is denied', { skip }, async () => {
+  await assertFails(setDoc(doc(db(owner()), 'users/u1/targets/t2'), newTarget({ ownerId: 'u2' })));
+});
+
+test('5. shadow field injection is denied', { skip }, async () => {
+  await assertFails(setDoc(doc(db(owner()), 'users/u1/targets/t2'), newTarget({ isAdmin: true })));
+  await assertFails(setDoc(doc(db(owner()), 'users/u1/integrations/notion'), { ownerId: 'u1', rawAccessToken: 'ntn_leak' }));
+});
+
+test('6. poisoned document ids are denied', { skip }, async () => {
+  await assertFails(setDoc(doc(db(owner()), 'users/u1/targets/bad$id!'), newTarget()));
+  await assertFails(setDoc(doc(db(owner()), `users/u1/targets/${'x'.repeat(129)}`), newTarget()));
+});
+
+test('7. writes without a verified email are denied', { skip }, async () => {
+  await assertFails(setDoc(doc(db(unverifiedOwner()), 'users/u1/targets/t2'), newTarget()));
+  await assertFails(setDoc(doc(db(unverifiedOwner()), 'users/u1/notionSecrets/default'), { ownerId: 'u1' }));
+});
+
+test('8. forged timestamps are denied', { skip }, async () => {
+  await assertFails(setDoc(doc(db(owner()), 'users/u1/targets/t2'), newTarget({ createdAt: seededAt })));
+});
+
+test('9. a task for a missing target is denied', { skip }, async () => {
+  await assertFails(
+    setDoc(doc(db(owner()), 'users/u1/tasks/k1'), { ownerId: 'u1', targetId: 'missingTarget', createdAt: serverTimestamp(), updatedAt: serverTimestamp() })
+  );
+});
+
+test('10. changing an owner on update is denied', { skip }, async () => {
+  await assertFails(updateDoc(doc(db(owner()), 'users/u1/targets/t1'), { ownerId: 'u2', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(db(owner()), 'users/u1/notionMappings/m1'), { ownerId: 'u2', updatedAt: serverTimestamp() }));
+});
+
+test('11. out-of-range values on update are denied', { skip }, async () => {
+  await assertFails(updateDoc(doc(db(owner()), 'users/u1/targets/t1'), { totalUnits: -10, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(db(owner()), 'users/u1'), { preferredLanguage: 'fr', updatedAt: serverTimestamp() }));
+});
+
+test('12. collections outside the rules are denied', { skip }, async () => {
+  await assertFails(getDoc(doc(db(owner()), 'unknownCollection/doc1')));
+  await assertFails(setDoc(doc(db(owner()), 'unknownCollection/doc1'), { a: 1 }));
+});
+
+test('13. cross-user place alarm read is denied', { skip }, async () => {
+  await assertFails(getDoc(doc(db(otherUser()), 'users/u1/placeAlarms/pa1')));
+});
+
+test('18. cross-user schedule revision delete is denied', { skip }, async () => {
+  await assertFails(deleteDoc(doc(db(otherUser()), 'users/u1/scheduleRevisions/rev1')));
+});
+
+test('profiles can never be deleted or listed by clients', { skip }, async () => {
+  await assertFails(deleteDoc(doc(db(owner()), 'users/u1')));
+  await assertFails(getDocs(collection(db(owner()), 'users')));
+});
+
+// Server-only notification records.
+
+test('browsers cannot read or write the per-device delivery ledger', { skip }, async () => {
+  const path = 'users/u1/notificationQueue/ntf_job/deliveryCycles/cycle-1/attempts/sub_a';
+  await assertFails(getDoc(doc(db(owner()), path)));
+  await assertFails(setDoc(doc(db(owner()), path), { state: 'pending', attemptNumber: 0 }));
+  await assertFails(deleteDoc(doc(db(owner()), path)));
+  await assertFails(getDocs(collection(db(owner()), 'users/u1/notificationQueue/ntf_job/deliveryCycles')));
+});
+
+test('browsers cannot set dispatch lease or delivery-cycle fields on a queue document', { skip }, async () => {
+  const ref = doc(db(owner()), 'users/u1/notificationQueue/ntf_job');
+  for (const field of ['dispatchLeaseToken', 'dispatchCycleId', 'dispatchGeneration', 'ledgerDispatchCycleId']) {
+    await assertFails(updateDoc(ref, { [field]: 'forged', updatedAt: serverTimestamp() }));
+  }
+});
+
+test('browsers cannot read the server dispatch context', { skip }, async () => {
+  await assertFails(getDoc(doc(db(owner()), 'users/u1/notificationDispatchContext/current')));
+});
+

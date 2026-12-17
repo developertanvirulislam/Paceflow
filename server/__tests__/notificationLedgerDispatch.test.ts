@@ -6,6 +6,8 @@ import test from 'node:test';
 import {
   createDefaultNotificationPreferences,
   processDueNotificationsBatch,
+  STALE_REMINDER_CUTOFF_MS,
+  STALE_REMINDER_REASON,
   type NotificationQueueRecord,
   type ProcessDueContext,
   type ProcessDueResult,
@@ -22,6 +24,7 @@ import { InMemoryNotificationDeliveryLedgerStore } from '../notifications/inMemo
 import { FirestoreNotificationStore, InMemoryNotificationStore } from '../notifications/notificationStore.ts';
 import type { AuthenticatedFirebaseUser } from '../integrations/notion/notionTypes.ts';
 import { createFakeFirestoreAdmin, createFirestoreStoreForTests } from './support/fakeFirestoreAdmin.ts';
+import { emulatorFirestore, isFirestoreEmulatorConfigured } from './support/firestoreEmulator.ts';
 
 // End-to-end dispatch through processDueNotificationsBatch with the real
 // queue stores and delivery ledgers: in-memory, Firestore Admin (over a fake
@@ -184,6 +187,67 @@ function firestoreBackend(): Backend {
   };
 }
 
+/**
+ * Firestore Admin against the Firestore emulator: real transactions, real
+ * contention and real retries. Each backend gets its own database, so tests
+ * never see each other's documents. Runs only when FIRESTORE_EMULATOR_HOST is
+ * set (the emulator CI job).
+ */
+function emulatorBackend(): Backend {
+  const db = emulatorFirestore();
+  const { store } = createFirestoreStoreForTests(db);
+  const jobRef = db.doc(`users/${OWNER}/notificationQueue/${JOB_ID}`);
+  const subscriptionRef = (id: string) => db.doc(`users/${OWNER}/pushSubscriptions/${id}`);
+  const stored = async () =>
+    ({ ...(await jobRef.get()).data(), id: JOB_ID, ownerId: OWNER }) as unknown as NotificationQueueRecord;
+  return {
+    store,
+    ledger: store.getDeliveryLedger(),
+    queue: (job) => store.createOrUpdateQueueItem(authUser, job),
+    stored,
+    async patchStored(patch) {
+      const next: Record<string, unknown> = { ...(await jobRef.get()).data() };
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === undefined) delete next[key];
+        else next[key] = value;
+      }
+      await jobRef.set(next);
+    },
+    async attempts() {
+      const job = await stored();
+      const snapshot = await jobRef.collection('deliveryCycles').doc(String(job.dispatchCycleId)).collection('attempts').get();
+      const out: Record<string, NotificationDeliveryAttempt> = {};
+      for (const doc of snapshot.docs) out[doc.id] = doc.data() as NotificationDeliveryAttempt;
+      return out;
+    },
+    async ledgerRecordCount() {
+      let total = 0;
+      for (const cycle of (await jobRef.collection('deliveryCycles').listDocuments())) {
+        total += (await cycle.collection('attempts').get()).size;
+      }
+      return total;
+    },
+    async addSubscription(label) {
+      const record: PushSubscriptionRecord = {
+        id: `sub_${label}`,
+        ownerId: OWNER,
+        endpoint: `https://push.example.test/${label}`,
+        keys: { p256dh: `p256dh-${label}`, auth: `auth-${label}` },
+        deviceLabel: label,
+        userAgent: 'test',
+        active: true,
+        createdAtIso: '2026-12-17T08:00:00.000Z',
+        updatedAtIso: '2026-12-17T08:00:00.000Z',
+      };
+      await subscriptionRef(record.id).set({ ...record });
+      return record;
+    },
+    async isSubscriptionActive(id) {
+      return (await subscriptionRef(id).get()).data()?.active === true;
+    },
+  };
+}
+
 function restBackend(): Backend {
   const { store, mirror } = createFirestoreStoreForTests(null);
   return memoryBackend(mirror, store);
@@ -284,9 +348,49 @@ const backends: Array<[string, () => Backend]> = [
   ['memory', () => memoryBackend()],
   ['firestore', firestoreBackend],
   ['rest', restBackend],
+  ...(isFirestoreEmulatorConfigured() ? [['emulator', emulatorBackend] as [string, () => Backend]] : []),
 ];
 
 for (const [name, makeBackend] of backends) {
+  test(`[${name}] a reminder more than 30 minutes late is cancelled without sending`, async () => {
+    const backend = makeBackend();
+    await backend.queue(dueJob());
+    const subs = byId([await backend.addSubscription('a')]);
+    const push = recordingSender(delivered);
+    const triggerMs = Date.parse(dueJob().triggerAtIso);
+
+    const run = await runWorker(backend, {
+      workerId: 'worker-a',
+      clockMs: triggerMs + STALE_REMINDER_CUTOFF_MS + 1_000,
+      subscriptions: subs,
+      sender: push.sender,
+    });
+    assert.equal(run.result.cancelled, 1);
+    assert.deepEqual(push.sends, []);
+    const stored = await backend.stored();
+    assert.equal(stored.status, 'cancelled');
+    assert.equal(stored.suppressedReason, STALE_REMINDER_REASON);
+    assert.equal(await backend.ledgerRecordCount(), 0);
+  });
+
+  test(`[${name}] a reminder just inside the 30-minute window is still sent`, async () => {
+    const backend = makeBackend();
+    await backend.queue(dueJob());
+    const subs = byId([await backend.addSubscription('a')]);
+    const push = recordingSender(delivered);
+    const triggerMs = Date.parse(dueJob().triggerAtIso);
+
+    const run = await runWorker(backend, {
+      workerId: 'worker-a',
+      clockMs: triggerMs + STALE_REMINDER_CUTOFF_MS - 1_000,
+      subscriptions: subs,
+      sender: push.sender,
+    });
+    assert.equal(run.result.sent, 1);
+    assert.deepEqual(push.sends, subs.map((sub) => sub.endpoint));
+    assert.equal((await backend.stored()).status, 'sent');
+  });
+
   test(`[${name}] sends once per device and finalizes the job from the ledger`, async () => {
     const backend = makeBackend();
     await backend.queue(dueJob());
