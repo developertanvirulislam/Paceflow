@@ -6,6 +6,8 @@ import test from 'node:test';
 import {
   createDefaultNotificationPreferences,
   processDueNotificationsBatch,
+  STALE_REMINDER_CUTOFF_MS,
+  STALE_REMINDER_REASON,
   type NotificationQueueRecord,
   type ProcessDueContext,
   type ProcessDueResult,
@@ -350,6 +352,45 @@ const backends: Array<[string, () => Backend]> = [
 ];
 
 for (const [name, makeBackend] of backends) {
+  test(`[${name}] a reminder more than 30 minutes late is cancelled without sending`, async () => {
+    const backend = makeBackend();
+    await backend.queue(dueJob());
+    const subs = byId([await backend.addSubscription('a')]);
+    const push = recordingSender(delivered);
+    const triggerMs = Date.parse(dueJob().triggerAtIso);
+
+    const run = await runWorker(backend, {
+      workerId: 'worker-a',
+      clockMs: triggerMs + STALE_REMINDER_CUTOFF_MS + 1_000,
+      subscriptions: subs,
+      sender: push.sender,
+    });
+    assert.equal(run.result.cancelled, 1);
+    assert.deepEqual(push.sends, []);
+    const stored = await backend.stored();
+    assert.equal(stored.status, 'cancelled');
+    assert.equal(stored.suppressedReason, STALE_REMINDER_REASON);
+    assert.equal(await backend.ledgerRecordCount(), 0);
+  });
+
+  test(`[${name}] a reminder just inside the 30-minute window is still sent`, async () => {
+    const backend = makeBackend();
+    await backend.queue(dueJob());
+    const subs = byId([await backend.addSubscription('a')]);
+    const push = recordingSender(delivered);
+    const triggerMs = Date.parse(dueJob().triggerAtIso);
+
+    const run = await runWorker(backend, {
+      workerId: 'worker-a',
+      clockMs: triggerMs + STALE_REMINDER_CUTOFF_MS - 1_000,
+      subscriptions: subs,
+      sender: push.sender,
+    });
+    assert.equal(run.result.sent, 1);
+    assert.deepEqual(push.sends, subs.map((sub) => sub.endpoint));
+    assert.equal((await backend.stored()).status, 'sent');
+  });
+
   test(`[${name}] sends once per device and finalizes the job from the ledger`, async () => {
     const backend = makeBackend();
     await backend.queue(dueJob());

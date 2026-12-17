@@ -430,6 +430,14 @@ export interface ProcessDueResult {
 
 const RETRY_BACKOFF_STEP_MS = 2 * 60 * 1000;
 
+/**
+ * A reminder more than this late is not sent. It would arrive out of context,
+ * and after an outage or a pause in dispatch every overdue reminder would
+ * otherwise arrive at once.
+ */
+export const STALE_REMINDER_CUTOFF_MS = 30 * 60 * 1000;
+export const STALE_REMINDER_REASON = 'Not sent: more than 30 minutes late.';
+
 const LEGACY_JOB_REASON =
   'Not sent: queued before per-device delivery tracking. Reschedule or snooze it to send it again.';
 const FOREIGN_CLAIM_REASON =
@@ -772,6 +780,17 @@ export async function processDueNotificationsBatch(
     const job = await ctx.claimJob(candidate, claimNow);
     if (!job) continue;
     result.checked += 1;
+
+    const lateMs = claimNow.getTime() - Date.parse(job.triggerAtIso);
+    if (!Number.isFinite(lateMs) || lateMs > STALE_REMINDER_CUTOFF_MS) {
+      await ctx.onUpdateJob(job, {
+        status: 'cancelled',
+        suppressedReason: STALE_REMINDER_REASON,
+        lastError: STALE_REMINDER_REASON,
+      });
+      result.cancelled += 1;
+      continue;
+    }
 
     const prefs =
       ctx.preferencesByOwner.get(job.ownerId) ?? createDefaultNotificationPreferences(job.ownerId);
