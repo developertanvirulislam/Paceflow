@@ -89,6 +89,25 @@ export interface NotificationQueueRecord {
   updatedAtIso: string;
   /** Internal fencing token used only by background dispatch workers. */
   dispatchLeaseToken?: string;
+  /**
+   * Delivery-cycle counter owned by the queue stores (see
+   * nextDispatchGeneration). Starts at 1 for new jobs, increases when a rewrite
+   * starts a new cycle, and is preserved by retries. Missing means a legacy job
+   * created before per-device delivery tracking.
+   */
+  dispatchGeneration?: number;
+  /**
+   * Random id of the current delivery cycle, replaced whenever a new cycle
+   * starts (including when a document is created or recreated). Ledger records
+   * are stored per cycle id, so orphaned records of a deleted document are
+   * never read as the new document's history. Missing means a legacy job.
+   */
+  dispatchCycleId?: string;
+  /**
+   * Cycle id the non-ledger dispatcher claimed. The ledger never takes over a
+   * cycle with this marker, since it may already have been sent.
+   */
+  nonLedgerDispatchCycleId?: string;
 }
 
 export interface TaskSessionRecord {

@@ -20,6 +20,59 @@ import {
   type SchedulableNotificationTask,
   type TaskSessionRecord,
 } from './notificationScheduler.ts';
+import {
+  isSameDispatchCycle,
+  NON_LEDGER_DISPATCH_FIELD,
+  nextDispatchCycle,
+  readDispatchCycleId,
+  readDispatchGeneration,
+  type DispatchCycleDecision,
+} from './notificationDeliveryLedger.ts';
+
+type CycleFields = Pick<DispatchCycleDecision, 'dispatchGeneration' | 'dispatchCycleId'>;
+
+const DISPATCH_LEASE_FIELDS = [
+  'dispatchLeaseOwner',
+  'dispatchLeaseToken',
+  'dispatchLeaseExpiresAtIso',
+] as const;
+
+/** The committed cycle fields of a stored record (undefined for legacy jobs). */
+function readCycleFields(stored: Record<string, unknown> | undefined): CycleFields {
+  return {
+    dispatchGeneration: readDispatchGeneration(stored?.dispatchGeneration),
+    dispatchCycleId: readDispatchCycleId(stored?.dispatchCycleId),
+  };
+}
+
+/**
+ * Set or clear the cycle fields without leaving undefined fields behind. When a
+ * new cycle starts, any dispatch lease left from the previous cycle is dropped:
+ * its worker is fenced out by cycle identity and must not delay the new cycle.
+ */
+function withDispatchCycle(
+  record: NotificationQueueRecord,
+  cycle: CycleFields & { startsNewCycle?: boolean },
+  existing?: NotificationQueueRecord
+): NotificationQueueRecord {
+  const {
+    dispatchGeneration: _g,
+    dispatchCycleId: _c,
+    nonLedgerDispatchCycleId: _m,
+    ...rest
+  } = record;
+  const out: Record<string, unknown> = { ...rest };
+  if (cycle.startsNewCycle) {
+    for (const field of DISPATCH_LEASE_FIELDS) delete out[field];
+  }
+  // The non-ledger claim marker is owned by claimBackgroundJob: a rewrite never
+  // sets or clears it, so a caller spreading an older record cannot erase it.
+  const marker = existing?.nonLedgerDispatchCycleId;
+  if (marker !== undefined) out.nonLedgerDispatchCycleId = marker;
+  if (cycle.dispatchGeneration !== undefined) out.dispatchGeneration = cycle.dispatchGeneration;
+  if (cycle.dispatchCycleId !== undefined) out.dispatchCycleId = cycle.dispatchCycleId;
+  return out as unknown as NotificationQueueRecord;
+}
 
 export interface NotificationDispatchSnapshot {
   jobs: NotificationQueueRecord[];
@@ -435,12 +488,12 @@ export class InMemoryNotificationStore implements NotificationStore {
         continue;
       }
       const id = makeQueueDocId(exp.idempotencyKey);
-      list.push({
+      list.push(withDispatchCycle({
         ...exp,
         id,
         createdAtIso: now,
         updatedAtIso: now,
-      });
+      }, nextDispatchCycle(undefined, exp, 'sync')));
       scheduledCount += 1;
     }
 
@@ -466,17 +519,86 @@ export class InMemoryNotificationStore implements NotificationStore {
     const idx = list.findIndex(
       (q) => q.id === item.id || q.idempotencyKey === item.idempotencyKey
     );
-    const full: NotificationQueueRecord = {
-      ...item,
-      ownerId: authUser.uid,
-      createdAtIso: idx >= 0 ? list[idx].createdAtIso : now,
-      updatedAtIso: now,
-    };
+    const existing = idx >= 0 ? list[idx] : undefined;
+    // The store owns the cycle: a caller spreading an older record must not
+    // carry its generation or cycle id into what may be a new delivery cycle.
+    const full = withDispatchCycle(
+      {
+        ...item,
+        ownerId: authUser.uid,
+        createdAtIso: existing ? existing.createdAtIso : now,
+        updatedAtIso: now,
+      },
+      nextDispatchCycle(existing, item, 'upsert'),
+      existing
+    );
     if (idx >= 0) list[idx] = full;
     else list.push(full);
     this.data.queue[authUser.uid] = list;
     this.saveToDisk();
     return full;
+  }
+
+  /**
+   * Mirror a queue record whose dispatch cycle was already committed by the
+   * shared (Firestore) store. Unlike createOrUpdateQueueItem, this never
+   * derives a cycle from the local copy: it stores exactly `cycle`.
+   */
+  async mirrorQueueItem(
+    authUser: AuthenticatedFirebaseUser,
+    item: Omit<NotificationQueueRecord, 'createdAtIso' | 'updatedAtIso'>,
+    cycle: CycleFields
+  ): Promise<NotificationQueueRecord> {
+    const now = new Date().toISOString();
+    const list = this.data.queue[authUser.uid] ?? [];
+    const idx = list.findIndex((q) => q.id === item.id || q.idempotencyKey === item.idempotencyKey);
+    const existing = idx >= 0 ? list[idx] : undefined;
+    const mirrored = withDispatchCycle(
+      {
+        ...item,
+        ownerId: authUser.uid,
+        createdAtIso: existing ? existing.createdAtIso : now,
+        updatedAtIso: now,
+      },
+      cycle,
+      existing
+    );
+    if (idx >= 0) list[idx] = mirrored;
+    else list.push(mirrored);
+    this.data.queue[authUser.uid] = list;
+    this.saveToDisk();
+    return mirrored;
+  }
+
+  /** A copy of the record createOrUpdateQueueItem(item) would replace, if any. */
+  async findQueueItem(
+    authUser: AuthenticatedFirebaseUser,
+    item: Pick<NotificationQueueRecord, 'id' | 'idempotencyKey'>
+  ): Promise<NotificationQueueRecord | undefined> {
+    const list = this.data.queue[authUser.uid] ?? [];
+    const found = list.find((q) => q.id === item.id || q.idempotencyKey === item.idempotencyKey);
+    return found ? { ...found } : undefined;
+  }
+
+  /**
+   * Undo a local createOrUpdateQueueItem whose shared write failed: put back
+   * `previous` (from findQueueItem), or remove the record if there was none.
+   */
+  async restoreQueueItem(
+    authUser: AuthenticatedFirebaseUser,
+    item: Pick<NotificationQueueRecord, 'id' | 'idempotencyKey'>,
+    previous: NotificationQueueRecord | undefined
+  ): Promise<void> {
+    const list = this.data.queue[authUser.uid] ?? [];
+    const idx = list.findIndex((q) => q.id === item.id || q.idempotencyKey === item.idempotencyKey);
+    if (idx >= 0) {
+      if (previous) list[idx] = previous;
+      else list.splice(idx, 1);
+    } else if (previous) {
+      list.push(previous);
+    }
+    this.data.queue[authUser.uid] = list;
+    this.saveToDisk();
   }
 
   async cancelTaskNotifications(
@@ -586,7 +708,8 @@ export class InMemoryNotificationStore implements NotificationStore {
     if (
       current.idempotencyKey !== job.idempotencyKey ||
       current.scheduleRevision !== job.scheduleRevision ||
-      current.triggerAtIso !== job.triggerAtIso
+      current.triggerAtIso !== job.triggerAtIso ||
+      !isSameDispatchCycle(current as unknown as Record<string, unknown>, job)
     ) return null;
     const triggerAt = Date.parse(current.triggerAtIso);
     if (!Number.isFinite(triggerAt) || triggerAt > now.getTime()) return null;
@@ -595,11 +718,15 @@ export class InMemoryNotificationStore implements NotificationStore {
 
     const token = crypto.randomUUID();
     const expiresAtIso = new Date(now.getTime() + leaseMs).toISOString();
+    const cycleId = readDispatchCycleId(current.dispatchCycleId);
     list[idx] = {
       ...current,
       dispatchLeaseOwner: workerId,
       dispatchLeaseToken: token,
       dispatchLeaseExpiresAtIso: expiresAtIso,
+      // This is the non-ledger dispatch path: the ledger must never take over
+      // a cycle it claimed (see wasClaimedOutsideLedger).
+      ...(cycleId ? { [NON_LEDGER_DISPATCH_FIELD]: cycleId } : {}),
     } as NotificationQueueRecord;
     this.data.queue[job.ownerId] = list;
     this.saveToDisk();
@@ -624,7 +751,10 @@ export class InMemoryNotificationStore implements NotificationStore {
     if (
       current.dispatchLeaseToken !== job.dispatchLeaseToken ||
       current.dispatchLeaseOwner !== workerId ||
-      (current.status !== 'scheduled' && current.status !== 'snoozed')
+      (current.status !== 'scheduled' && current.status !== 'snoozed') ||
+      // A worker from an earlier cycle, revision or recreated document must
+      // never extend a lease on the current one.
+      !isSameDispatchCycle(current as unknown as Record<string, unknown>, job)
     ) return false;
     const currentExpiry = Date.parse(current.dispatchLeaseExpiresAtIso ?? '');
     if (!Number.isFinite(currentExpiry) || currentExpiry <= now.getTime()) return false;
@@ -689,6 +819,9 @@ export class InMemoryNotificationStore implements NotificationStore {
         dispatchLeaseOwner?: string;
         dispatchLeaseExpiresAtIso?: string;
       };
+      // Every dispatch update (a worker's, or a Firestore-confirmed mirror
+      // update) applies only to the same cycle of the same logical job.
+      if (!isSameDispatchCycle(current as unknown as Record<string, unknown>, job)) return;
       if (job.dispatchLeaseToken) {
         const leaseExpiry = Date.parse(current.dispatchLeaseExpiresAtIso ?? '');
         if (
@@ -698,9 +831,17 @@ export class InMemoryNotificationStore implements NotificationStore {
           leaseExpiry <= now.getTime()
         ) return;
       }
+      // Dispatch updates (sent, failed, retry) stay in the current delivery
+      // cycle: only create/rewrite paths may change the generation or cycle id.
+      const {
+        dispatchGeneration: _ignoredGeneration,
+        dispatchCycleId: _ignoredCycleId,
+        nonLedgerDispatchCycleId: _ignoredMarker,
+        ...cyclePatch
+      } = patch;
       const updated = {
         ...current,
-        ...patch,
+        ...cyclePatch,
         updatedAtIso: new Date().toISOString(),
       } as NotificationQueueRecord & {
         dispatchLeaseToken?: string;
@@ -1223,10 +1364,11 @@ export class FirestoreNotificationStore implements NotificationStore {
       for (const doc of existingSnapshot.docs) {
         const data = doc.data() as Omit<NotificationQueueRecord, 'id' | 'createdAtIso' | 'updatedAtIso'>;
         if (data.status !== 'scheduled' && data.status !== 'snoozed') continue;
-        await this.runtimeMirror.createOrUpdateQueueItem(authUser, {
-          ...data,
-          id: doc.id,
-        });
+        await this.runtimeMirror.mirrorQueueItem(
+          authUser,
+          { ...data, id: doc.id },
+          readCycleFields(data as Record<string, unknown>)
+        );
       }
     }
 
@@ -1283,13 +1425,33 @@ export class FirestoreNotificationStore implements NotificationStore {
         };
         const docPath = `users/${authUser.uid}/notificationQueue/${item.id}`;
         if (this.adminDb) {
-          await this.adminDb.doc(docPath).set({
-            ...payload,
-            createdAt: FieldValue.serverTimestamp(),
-            updatedAt: FieldValue.serverTimestamp(),
-          }, { merge: true });
+          const adminDb = this.adminDb;
+          const docRef = adminDb.doc(docPath);
+          // Sync never starts a new delivery cycle on an existing document,
+          // which keeps whatever cycle it has (or none). Only a document that
+          // does not exist yet (including one deleted and recreated) starts a
+          // cycle, always with a fresh random cycle id.
+          const committed = await adminDb.runTransaction(async (transaction) => {
+            const snapshot = await transaction.get(docRef);
+            const stored = snapshot.exists ? (snapshot.data() as Record<string, unknown>) : undefined;
+            const next = stored ? readCycleFields(stored) : nextDispatchCycle(undefined, item, 'sync');
+            transaction.set(docRef, {
+              ...payload,
+              ...(stored
+                ? {}
+                : { dispatchGeneration: next.dispatchGeneration, dispatchCycleId: next.dispatchCycleId }),
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            }, { merge: true });
+            return { dispatchGeneration: next.dispatchGeneration, dispatchCycleId: next.dispatchCycleId };
+          });
+          // Always mirror the committed cycle, never the local guess.
+          await this.runtimeMirror.mirrorQueueItem(authUser, item, committed);
         } else {
           const existing = await this.restGetDoc(authUser, docPath);
+          // dispatchGeneration and dispatchCycleId are Admin-only, like the
+          // dispatch lease fields: the rules' allowed-field list rejects them,
+          // and REST mode has no transactional ledger, so its jobs stay legacy.
           await this.restUpsertDoc(authUser, docPath, payload, !existing, true);
         }
       };
@@ -1330,6 +1492,7 @@ export class FirestoreNotificationStore implements NotificationStore {
     authUser: AuthenticatedFirebaseUser,
     item: Omit<NotificationQueueRecord, 'createdAtIso' | 'updatedAtIso'>
   ): Promise<NotificationQueueRecord> {
+    const previousMirror = await this.runtimeMirror.findQueueItem(authUser, item);
     const saved = await this.runtimeMirror.createOrUpdateQueueItem(authUser, item);
     try {
       const payload = {
@@ -1358,14 +1521,48 @@ export class FirestoreNotificationStore implements NotificationStore {
         ...(saved.actionTaken ? { actionTaken: saved.actionTaken } : {}),
       };
       if (this.adminDb) {
-        await this.adminDb.doc(`users/${authUser.uid}/notificationQueue/${saved.id}`).set(
-          {
-            ...payload,
-            createdAt: FieldValue.serverTimestamp(),
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
+        const docRef = this.adminDb.doc(`users/${authUser.uid}/notificationQueue/${saved.id}`);
+        // Decide the cycle against the shared document, not the local
+        // mirror, which may be stale or missing this job. A document that is
+        // missing (new, or deleted and recreated) always gets a fresh cycle id.
+        let committed: CycleFields;
+        try {
+          committed = await this.adminDb.runTransaction(async (transaction) => {
+            const snapshot = await transaction.get(docRef);
+            const stored = snapshot.exists ? (snapshot.data() as Record<string, unknown>) : undefined;
+            const next = nextDispatchCycle(stored, saved, 'upsert');
+            transaction.set(
+              docRef,
+              {
+                ...payload,
+                ...(next.dispatchGeneration !== undefined
+                  ? { dispatchGeneration: next.dispatchGeneration }
+                  : {}),
+                ...(next.dispatchCycleId !== undefined ? { dispatchCycleId: next.dispatchCycleId } : {}),
+                // A new cycle drops any lease left from the previous cycle; its
+                // worker is already fenced out by cycle identity.
+                ...(next.startsNewCycle
+                  ? {
+                      dispatchLeaseOwner: FieldValue.delete(),
+                      dispatchLeaseToken: FieldValue.delete(),
+                      dispatchLeaseExpiresAtIso: FieldValue.delete(),
+                    }
+                  : {}),
+                createdAt: FieldValue.serverTimestamp(),
+                updatedAt: FieldValue.serverTimestamp(),
+              },
+              { merge: true }
+            );
+            return { dispatchGeneration: next.dispatchGeneration, dispatchCycleId: next.dispatchCycleId };
+          });
+        } catch (error) {
+          // Nothing was committed: put the mirror back to its previous copy so
+          // it never shows a cycle the shared store does not have.
+          await this.runtimeMirror.restoreQueueItem(authUser, saved, previousMirror);
+          throw error;
+        }
+        // Always mirror the committed cycle, never the local guess.
+        return this.runtimeMirror.mirrorQueueItem(authUser, saved, committed);
       } else {
         const existing = await this.restGetDoc(
           authUser,
@@ -1374,6 +1571,7 @@ export class FirestoreNotificationStore implements NotificationStore {
         await this.restUpsertDoc(
           authUser,
           `users/${authUser.uid}/notificationQueue/${saved.id}`,
+          // dispatchGeneration is Admin-only (see syncQueueForUser).
           payload,
           !existing,
           true
@@ -1670,16 +1868,20 @@ export class FirestoreNotificationStore implements NotificationStore {
       if (
         data.idempotencyKey !== job.idempotencyKey ||
         Number(data.scheduleRevision) !== job.scheduleRevision ||
-        String(data.triggerAtIso) !== job.triggerAtIso
+        String(data.triggerAtIso) !== job.triggerAtIso ||
+        !isSameDispatchCycle(data, job)
       ) return null;
 
       const currentLeaseExpiry = Date.parse(String(data.dispatchLeaseExpiresAtIso ?? ''));
       if (Number.isFinite(currentLeaseExpiry) && currentLeaseExpiry > now.getTime()) return null;
 
+      const cycleId = readDispatchCycleId(data.dispatchCycleId);
       transaction.update(docRef, {
         dispatchLeaseOwner: workerId,
         dispatchLeaseToken: token,
         dispatchLeaseExpiresAtIso: expiresAtIso,
+        // Non-ledger dispatch path: see wasClaimedOutsideLedger.
+        ...(cycleId ? { [NON_LEDGER_DISPATCH_FIELD]: cycleId } : {}),
         updatedAt: FieldValue.serverTimestamp(),
       });
       return {
@@ -1716,7 +1918,8 @@ export class FirestoreNotificationStore implements NotificationStore {
       if (
         data.dispatchLeaseToken !== job.dispatchLeaseToken ||
         data.dispatchLeaseOwner !== workerId ||
-        (data.status !== 'scheduled' && data.status !== 'snoozed')
+        (data.status !== 'scheduled' && data.status !== 'snoozed') ||
+        !isSameDispatchCycle(data, job)
       ) return false;
       const currentExpiry = Date.parse(String(data.dispatchLeaseExpiresAtIso ?? ''));
       if (!Number.isFinite(currentExpiry) || currentExpiry <= now.getTime()) return false;
@@ -1833,11 +2036,18 @@ export class FirestoreNotificationStore implements NotificationStore {
         const data = snapshot.data() as Record<string, unknown>;
         if (data.dispatchLeaseToken !== job.dispatchLeaseToken) return false;
         if (data.status !== 'scheduled' && data.status !== 'snoozed') return false;
+        if (!isSameDispatchCycle(data, job)) return false;
         const leaseExpiry = Date.parse(String(data.dispatchLeaseExpiresAtIso ?? ''));
         if (!Number.isFinite(leaseExpiry) || leaseExpiry <= now.getTime()) return false;
 
         const firestorePatch: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(patch)) {
+          // The delivery cycle never changes through a dispatch update.
+          if (
+            key === 'dispatchGeneration' ||
+            key === 'dispatchCycleId' ||
+            key === NON_LEDGER_DISPATCH_FIELD
+          ) continue;
           firestorePatch[key] = value === undefined ? FieldValue.delete() : value;
         }
         firestorePatch.dispatchLeaseOwner = FieldValue.delete();

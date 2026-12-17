@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed design only. This document does not implement or enable notification dispatch behavior. Multi-instance dispatch remains fail-closed pending the real staging verification in issue #33.
+Partly implemented, not wired into dispatch. The shared ledger contract, the Firestore Admin and in-memory ledger stores, and the queue's dispatch cycle identity exist. The scheduler does not use the ledger yet (Phase 3). Multi-instance dispatch remains fail-closed pending the real staging verification in issue #33.
 
 ## Problem
 
@@ -12,9 +12,22 @@ The Web Push transport's configured socket inactivity timeout is not a hard end-
 
 ## Proposed storage model
 
-Keep device attempt state outside the queue document, in a per-job subcollection:
+Keep device attempt state outside the queue document, in a subcollection per delivery cycle:
 
-`users/{ownerId}/notificationQueue/{jobId}/deliveryAttempts/{subscriptionId}`
+`users/{ownerId}/notificationQueue/{jobId}/deliveryCycles/{dispatchCycleId}/attempts/{subscriptionId}`
+
+(An earlier draft used `deliveryAttempts/{subscriptionId}`. No code ever wrote that path; nothing reads or migrates it.)
+
+### Delivery cycle identity
+
+The queue stores own two fields on every queue document, written only through the Firestore Admin SDK (the rules' field allowlist rejects them on REST writes, so REST jobs stay legacy):
+
+- `dispatchGeneration`: 1 for a new document, +1 whenever a rewrite starts a new cycle: making a terminal job dispatchable again, or moving a dispatchable job to a new trigger time (same-document snooze or reschedule). Retries, action markers, dismissal counts, cancellation and queue sync keep it.
+- `dispatchCycleId`: a random UUID, replaced every time a new cycle starts, including when a document is created. A queue document that is deleted (which Firestore allows the owner to do) and recreated under the same id starts again at generation 1 but with a new cycle id, so it never reads the old document's orphaned `deliveryCycles` records as its own.
+
+Each record's `deliveryKey` is `{idempotencyKey}#r{scheduleRevision}#g{dispatchGeneration}#c{dispatchCycleId}`, and every ledger operation checks it. Older cycles' records are kept and never overwritten or read as current. A job with no generation or cycle id (legacy), or with only one of them, or a malformed one, fails closed on every ledger operation.
+
+Every dispatch-side queue mutation (claim, lease renewal, terminal update) checks the same identity, so a worker from an earlier cycle, revision or recreated document cannot renew, update or finalize the current one. Starting a new cycle also drops any lease left from the previous cycle.
 
 A record should contain only bounded, operationally necessary fields:
 
@@ -77,6 +90,16 @@ Existing jobs have no per-device ledger. Do not blindly replay an existing job i
 
 The migration/initialization path must be idempotent and lease-fenced.
 
+### A stamped cycle is not proof of no delivery
+
+Until the scheduler dispatches through the ledger, every send goes through the current non-ledger path. A job created by ledger-era code may still be sent, or half-sent before a crash, by that path, and `attempts === 0` does not prove otherwise. So:
+
+- The non-ledger claim (`claimBackgroundJob`) writes `nonLedgerDispatchCycleId` with the cycle id it claimed.
+- Every ledger operation refuses a cycle with that marker, permanently. A malformed marker is treated as a claim.
+- Rewrites never set or clear the marker. A new cycle (snooze, reschedule) gets a new cycle id that the old marker does not match, so it can start a ledger normally.
+
+Phase 3 must add a separate, ledger-only claim that does not write the marker, and must ship together with this change set. Phase 1 must not be released on its own as a ledger-enabled build, and production dispatch stays disabled until the complete integration and a separate two-worker staging verification are approved.
+
 ## Required regression tests
 
 1. Two workers race to claim the same endpoint, only one can enter `in_flight`.
@@ -89,10 +112,15 @@ The migration/initialization path must be idempotent and lease-fenced.
 8. Admin, REST (where transaction semantics permit), and in-memory paths have matching state-transition tests.
 9. Legacy jobs are initialized only under the explicit compatibility rule.
 10. Bounded record size and retention/cleanup behavior are tested.
+11. A stale worker from an earlier cycle cannot renew, update or finalize the current cycle.
+12. A deleted and recreated queue document never reads the old document's ledger records.
+13. A cycle claimed by the non-ledger dispatcher never starts a ledger.
 
 ## Rollout gates
 
 - Implement and test the shared contract without enabling multi-instance dispatch.
+- Ship the cycle identity (Phase 1) and the scheduler's ledger integration (Phase 3) together.
+- Define a retention policy for old `deliveryCycles`; nothing deletes them today.
 - Verify the Firestore Admin transaction path against the actual staging project, including indexes/IAM and two independent workers.
 - Verify process restart and lease expiry with an ambiguous in-flight request.
 - Review the operational treatment of unknown outcomes and any manual reconciliation path.

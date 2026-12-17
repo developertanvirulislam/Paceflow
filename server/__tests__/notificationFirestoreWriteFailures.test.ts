@@ -35,6 +35,9 @@ function createFailingStore(): FirestoreNotificationStore {
         },
       };
     },
+    async runTransaction() {
+      throw new Error('Firestore unavailable');
+    },
   };
   const store = Object.create(FirestoreNotificationStore.prototype) as FirestoreNotificationStore;
   Object.defineProperty(store, 'adminDb', { value: db as unknown as Firestore });
