@@ -204,11 +204,8 @@ test('claimed in-memory notification cannot be restored after task cancellation'
 
 test('worker stops after lease loss during an in-flight push and skips terminal update', async () => {
   const now = new Date('2026-12-15T08:01:00.000Z');
-  const job: NotificationQueueRecord = {
-    ...createDueJob(),
-    createdAtIso: new Date(now.getTime() - 60_000).toISOString(),
-    updatedAtIso: new Date(now.getTime() - 60_000).toISOString(),
-  };
+  const store = new InMemoryNotificationStore();
+  const job = await store.createOrUpdateQueueItem(authUser, createDueJob());
   const preferences = createDefaultNotificationPreferences(authUser.uid);
   const subscriptions = ['device-a', 'device-b'].map((id) => ({
     id,
@@ -244,7 +241,8 @@ test('worker stops after lease loss during an in-flight push and skips terminal 
       },
     ]]),
     now,
-    claimJob: async (candidate) => ({ ...candidate, dispatchLeaseToken: 'test-lease-token' }),
+    claimJob: (candidate, claimNow) => store.claimBackgroundJob(candidate, 'worker-a', claimNow, 90_000),
+    ledger: store.getDeliveryLedger(),
     renewJobLease: async () => {
       renewalCalls += 1;
       return false;
@@ -272,11 +270,8 @@ test('worker stops after lease loss during an in-flight push and skips terminal 
 
 test('worker treats a rejected lease heartbeat as lease loss', async () => {
   const now = new Date('2026-12-15T08:01:00.000Z');
-  const job: NotificationQueueRecord = {
-    ...createDueJob(),
-    createdAtIso: new Date(now.getTime() - 60_000).toISOString(),
-    updatedAtIso: new Date(now.getTime() - 60_000).toISOString(),
-  };
+  const store = new InMemoryNotificationStore();
+  const job = await store.createOrUpdateQueueItem(authUser, createDueJob());
   const preferences = createDefaultNotificationPreferences(authUser.uid);
   const subscriptions = ['device-a', 'device-b'].map((id) => ({
     id,
@@ -312,7 +307,8 @@ test('worker treats a rejected lease heartbeat as lease loss', async () => {
       },
     ]]),
     now,
-    claimJob: async (candidate) => ({ ...candidate, dispatchLeaseToken: 'test-lease-token' }),
+    claimJob: (candidate, claimNow) => store.claimBackgroundJob(candidate, 'worker-a', claimNow, 90_000),
+    ledger: store.getDeliveryLedger(),
     renewJobLease: async () => {
       renewalCalls += 1;
       throw new Error('Firestore lease renewal unavailable');
@@ -340,11 +336,8 @@ test('worker treats a rejected lease heartbeat as lease loss', async () => {
 
 test('worker does not deactivate an expired subscription after losing its lease during an in-flight push', async () => {
   const now = new Date('2026-12-15T08:01:00.000Z');
-  const job: NotificationQueueRecord = {
-    ...createDueJob(),
-    createdAtIso: new Date(now.getTime() - 60_000).toISOString(),
-    updatedAtIso: new Date(now.getTime() - 60_000).toISOString(),
-  };
+  const store = new InMemoryNotificationStore();
+  const job = await store.createOrUpdateQueueItem(authUser, createDueJob());
   const preferences = createDefaultNotificationPreferences(authUser.uid);
   const subscriptions = ['device-a', 'device-b'].map((id) => ({
     id,
@@ -381,7 +374,8 @@ test('worker does not deactivate an expired subscription after losing its lease 
       },
     ]]),
     now,
-    claimJob: async (candidate) => ({ ...candidate, dispatchLeaseToken: 'test-lease-token' }),
+    claimJob: (candidate, claimNow) => store.claimBackgroundJob(candidate, 'worker-a', claimNow, 90_000),
+    ledger: store.getDeliveryLedger(),
     renewJobLease: async () => {
       renewalCalls += 1;
       return false;

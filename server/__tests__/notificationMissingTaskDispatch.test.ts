@@ -6,6 +6,7 @@ import {
   type NotificationQueueRecord,
   type PushSubscriptionRecord,
 } from '../notifications/notificationScheduler.ts';
+import type { NotificationDeliveryLedgerPort } from '../notifications/notificationDeliveryLedger.ts';
 
 const ownerId = 'missing-task-dispatch-user';
 
@@ -49,6 +50,15 @@ test('due notification for a missing linked task is cancelled without sending pu
     weekendNotificationsEnabled: true,
   };
 
+  // Suppression must decide before any delivery ledger step.
+  const ledgerCalls: string[] = [];
+  const unusedLedger = new Proxy({} as NotificationDeliveryLedgerPort, {
+    get: (_target, property) => async () => {
+      ledgerCalls.push(String(property));
+      throw new Error('The delivery ledger must not be used for a suppressed job.');
+    },
+  });
+
   const result = await processDueNotificationsBatch({
     jobs: [job],
     subscriptionsByOwner: new Map([[ownerId, [subscription]]]),
@@ -66,10 +76,12 @@ test('due notification for a missing linked task is cancelled without sending pu
       ...candidate,
       dispatchLeaseToken: 'test-lease-token',
     }),
+    ledger: unusedLedger,
     onDeactivateSubscription: async () => {},
   });
 
   assert.equal(sendCount, 0);
+  assert.deepEqual(ledgerCalls, []);
   assert.equal(result.checked, 1);
   assert.equal(result.cancelled, 1);
   assert.equal(result.sent, 0);

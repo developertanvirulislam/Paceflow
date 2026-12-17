@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed design only. This document does not implement or enable notification dispatch behavior. Multi-instance dispatch remains fail-closed pending the real staging verification in issue #33.
+Implemented and wired into dispatch on branch `feat/delivery-ledger-port-phase1` (Phases 1, 1.1, 2 and 3), not yet merged or deployed. Every send now goes through the per-device ledger; the old send loop is gone. Production dispatch is blocked in code (`PRODUCTION_DISPATCH_STAGING_EVIDENCE = null` in `notificationDispatchConfig.ts`) until the two-worker staging verification in issue #33 passes against a real Firestore project. The tests use in-memory stores and a fake Firestore Admin client; real Firestore contention is still unverified.
 
 ## Problem
 
@@ -12,9 +12,22 @@ The Web Push transport's configured socket inactivity timeout is not a hard end-
 
 ## Proposed storage model
 
-Keep device attempt state outside the queue document, in a per-job subcollection:
+Keep device attempt state outside the queue document, in a subcollection per delivery cycle:
 
-`users/{ownerId}/notificationQueue/{jobId}/deliveryAttempts/{subscriptionId}`
+`users/{ownerId}/notificationQueue/{jobId}/deliveryCycles/{dispatchCycleId}/attempts/{subscriptionId}`
+
+(An earlier draft used `deliveryAttempts/{subscriptionId}`. No code ever wrote that path; nothing reads or migrates it.)
+
+### Delivery cycle identity
+
+The queue stores own two fields on every queue document, written only through the Firestore Admin SDK (the rules' field allowlist rejects them on REST writes, so REST jobs stay legacy):
+
+- `dispatchGeneration`: 1 for a new document, +1 whenever a rewrite starts a new cycle: making a terminal job dispatchable again, or moving a dispatchable job to a new trigger time (same-document snooze or reschedule). Retries, action markers, dismissal counts, cancellation and queue sync keep it.
+- `dispatchCycleId`: a random UUID, replaced every time a new cycle starts, including when a document is created. A queue document that is deleted (which Firestore allows the owner to do) and recreated under the same id starts again at generation 1 but with a new cycle id, so it never reads the old document's orphaned `deliveryCycles` records as its own.
+
+Each record's `deliveryKey` is `{idempotencyKey}#r{scheduleRevision}#g{dispatchGeneration}#c{dispatchCycleId}`, and every ledger operation checks it. Older cycles' records are kept and never overwritten or read as current. A job with no generation or cycle id (legacy), or with only one of them, or a malformed one, fails closed on every ledger operation.
+
+Every dispatch-side queue mutation (claim, lease renewal, terminal update) checks the same identity, so a worker from an earlier cycle, revision or recreated document cannot renew, update or finalize the current one. Starting a new cycle also drops any lease left from the previous cycle.
 
 A record should contain only bounded, operationally necessary fields:
 
@@ -77,6 +90,35 @@ Existing jobs have no per-device ledger. Do not blindly replay an existing job i
 
 The migration/initialization path must be idempotent and lease-fenced.
 
+### Only a ledger claim makes a cycle eligible
+
+A stamped cycle (`dispatchGeneration`, `dispatchCycleId`) is not proof that nothing was sent: a build without the ledger could have claimed and sent it. So eligibility is a positive marker written only by the ledger claim:
+
+- `claimBackgroundJob` writes `ledgerDispatchCycleId` (the claimed cycle id) in the same transaction as the lease, but only when the cycle is eligible (`isLedgerEligibleCycle`): it has a valid generation and cycle id, and either has no lease fields at all or already carries this cycle's marker.
+- A cycle that has lease fields without its marker was claimed by a dispatcher that keeps no per-device record. It is still leased, so exactly one worker finalizes it, but it is never marked and never sent.
+- Every ledger operation requires the stored marker to equal the stored cycle id (`isDeliveryLeaseValid` → `isLedgerClaimedCycle`). A missing, foreign or malformed marker fails closed.
+- Rewrites never set or clear the marker; a caller cannot plant it. A new cycle (snooze, reschedule) keeps the old marker, which no longer matches, until the ledger claims the new cycle.
+
+The earlier negative marker (`nonLedgerDispatchCycleId`) never shipped and is gone.
+
+Mixed versions are not supported: a build without the ledger dispatching beside a ledger build cannot be fully detected. Deploy with dispatch disabled, then enable it.
+
+## Dispatch flow (Phase 3)
+
+`processDueNotificationsBatch` refuses to run without both a lease claim and a ledger. Per due job:
+
+1. Claim the job (lease plus marker). Suppression checks (preferences, missing or finished task, superseded revision, quiet hours, sleep, class) run first and cancel without touching the ledger.
+2. A job without a valid cycle (legacy) is cancelled without sending. A cycle without this lease's marker is failed without sending. A job with `attempts > 0` and no ledger records is failed without sending (its history is unknown).
+3. First run: record a `pending` attempt per active device before any request. No active device: failed.
+4. Recovery run: an `in_flight` attempt left by an earlier lease becomes `unknown` and is never resent. Devices registered since join the cycle only while no device has the reminder.
+5. Targets: `pending` attempts, plus retryable rejections while no device has the reminder (partial delivery is final).
+6. Per target: persist `in_flight` (refused: stop, nothing sent), send with the hard deadline, record the classified outcome under the lease (refused: stop; a late answer changes nothing). A device that went inactive since the cycle started is recorded as rejected (`subscription_inactive`) without a request.
+7. A subscription is deactivated only after its permanent rejection is committed and no heartbeat has reported the lease lost; the store's compare-and-set keeps a re-registered device active.
+8. Lease loss or any refused or failed ledger step stops the job with no terminal update; the next lease owner recovers it.
+9. The job status comes from the ledger (`decideLedgerJobUpdate`): `sent` if any device has it; otherwise `scheduled` with a 2-minute × attempts backoff while a device is retryable and fewer than 3 attempts were made; otherwise `failed` (all rejected, retries exhausted, or outcome unknown).
+
+REST mode (no Firestore Admin) dispatches entirely on the process-local runtime mirror: claims, leases and the ledger share one process, so they are atomic there. That is only safe for a single instance, which the production gate requires.
+
 ## Required regression tests
 
 1. Two workers race to claim the same endpoint, only one can enter `in_flight`.
@@ -89,10 +131,17 @@ The migration/initialization path must be idempotent and lease-fenced.
 8. Admin, REST (where transaction semantics permit), and in-memory paths have matching state-transition tests.
 9. Legacy jobs are initialized only under the explicit compatibility rule.
 10. Bounded record size and retention/cleanup behavior are tested.
+11. A stale worker from an earlier cycle cannot renew, update or finalize the current cycle.
+12. A deleted and recreated queue document never reads the old document's ledger records.
+13. A cycle claimed by a dispatcher without the ledger never starts a ledger.
+
+Coverage: items 1–9 and 11–13 have tests in `notificationDeliveryLedgerStores.test.ts`, `notificationDispatchGeneration.test.ts`, `notificationLedgerDispatch.test.ts` (each scenario on the in-memory, Firestore Admin and REST-mirror stores), `notificationDispatchLease.test.ts` and `notificationProcessDueRoute.test.ts`. Item 10 (record size, retention) is open: nothing deletes old `deliveryCycles` yet.
 
 ## Rollout gates
 
 - Implement and test the shared contract without enabling multi-instance dispatch.
+- Ship the cycle identity (Phase 1) and the scheduler's ledger integration (Phase 3) together. Both are on the same branch and go in one PR.
+- Define a retention policy for old `deliveryCycles`; nothing deletes them today.
 - Verify the Firestore Admin transaction path against the actual staging project, including indexes/IAM and two independent workers.
 - Verify process restart and lease expiry with an ambiguous in-flight request.
 - Review the operational treatment of unknown outcomes and any manual reconciliation path.

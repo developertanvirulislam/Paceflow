@@ -7,6 +7,10 @@ import {
   processDueNotificationsBatch,
 } from '../notificationScheduler.ts';
 import { FirestoreNotificationStore } from '../notificationStore.ts';
+import {
+  INITIAL_DISPATCH_GENERATION,
+  newDispatchCycleId,
+} from '../notificationDeliveryLedger.ts';
 import { getFirebaseAppletConfig } from '../../integrations/notion/notionAuth.ts';
 import {
   readNotificationStagingConfig,
@@ -103,6 +107,9 @@ async function prepareRun(
     body: 'Controlled sender only. No external push is sent.',
     status: 'scheduled',
     attempts: 0,
+    // A job the queue store would create: only a stamped cycle is ever sent.
+    dispatchGeneration: INITIAL_DISPATCH_GENERATION,
+    dispatchCycleId: newDispatchCycleId(),
     createdAtIso: nowIso,
     updatedAtIso: nowIso,
   });
@@ -184,7 +191,9 @@ async function runWorker(
       });
       return { ok: true, statusCode: 201 };
     },
-    claimJob: (job) => store.claimBackgroundJob(job, workerId, now, 90_000),
+    ledger: store.getDeliveryLedger(),
+    getClaimTime: () => new Date(),
+    claimJob: (job, claimNow) => store.claimBackgroundJob(job, workerId, claimNow, 90_000),
     onUpdateJob: (job, patch) => store.applyBackgroundJobUpdate(job, patch),
     onDeactivateSubscription: (subscription) =>
       store.deactivateBackgroundSubscription(subscription),
@@ -225,6 +234,24 @@ async function runWorker(
       `Expected exactly one controlled sender attempt and a sent queue record; got ${attemptsSnapshot.size} attempts and status ${String(finalStatus)}.`
     );
   }
+  // The per-device ledger must show the same single delivery.
+  const cycleId = String(finalJobSnapshot.data()?.dispatchCycleId ?? '');
+  const ledgerSnapshot = await db
+    .collection(`${paths.jobPath}/deliveryCycles/${cycleId}/attempts`)
+    .get();
+  const ledgerAttempts = ledgerSnapshot.docs.map((doc) => ({
+    state: doc.data().state,
+    attemptNumber: doc.data().attemptNumber,
+  }));
+  if (
+    ledgerAttempts.length !== 1 ||
+    ledgerAttempts[0].state !== 'delivered' ||
+    ledgerAttempts[0].attemptNumber !== 1
+  ) {
+    throw new Error(
+      `Expected one delivered ledger attempt (attempt 1); got ${JSON.stringify(ledgerAttempts)}.`
+    );
+  }
 
   return {
     mode: 'worker-complete',
@@ -234,6 +261,7 @@ async function runWorker(
     result,
     verifiedSenderAttemptCount: attemptsSnapshot.size,
     verifiedQueueStatus: finalStatus,
+    verifiedLedgerAttempts: ledgerAttempts,
     sender: 'Firestore audit stub, no external push request',
   };
 }

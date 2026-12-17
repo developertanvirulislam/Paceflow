@@ -22,7 +22,8 @@ Application CI covers Firestore behavior through mocked Firestore implementation
 - shared preference, subscription, task, and dispatch-context hydration;
 - queue synchronization and missing-task cancellation;
 - concurrent task-session starts using separate store instances;
-- task-session restart after a previous session is completed.
+- task-session restart after a previous session is completed;
+- per-device delivery through the ledger (`notificationLedgerDispatch.test.ts`), each scenario on the in-memory store, the Firestore Admin store over a fake client, and the REST-mode mirror: racing workers, a worker stuck past its lease (its device becomes `unknown` and is never resent; its late answer changes nothing), an outcome that could not be recorded, a claim that could not be saved (nothing sent), retries of retryable devices only, partial delivery, deactivation only after a committed rejection, re-registered devices, legacy and foreign-claimed jobs, and restart from the runtime cache.
 
 These tests do not prove real Firestore Admin SDK behavior, deployed indexes, IAM permissions, database selection, or restart persistence.
 
@@ -30,7 +31,10 @@ There is currently no dedicated Firebase Emulator Suite command in `package.json
 staging acknowledgement, requires a project ID different from the checked-in applet
 project, and uses a Firestore audit stub instead of sending a network push. It verifies
 that two independent worker processes reach the same due-job snapshot barrier, only one
-claim reaches the controlled sender, and the queue record reaches `sent`.
+claim reaches the controlled sender, the queue record reaches `sent`, and the job's
+per-device ledger (`deliveryCycles/{cycleId}/attempts`) holds exactly one `delivered`
+attempt, attempt 1. `prepare` creates the job with a delivery cycle, as the queue store
+does; a job without one is never sent.
 
 Use a fresh disposable staging account and a new run ID for every run. Set these common
 environment values in both terminals:
@@ -140,6 +144,8 @@ The two-worker runner above covers shared due-job discovery, the claim race, fen
 3. Attempt a terminal update from the stale worker and confirm it cannot overwrite the newer worker's state.
 4. Repeat with a deliberately delayed sender that exceeds the 90-second lease. Confirm the documented retry/recovery behavior and verify there is no unbounded duplicate delivery.
 5. Verify queue cancellation, task deletion, quiet-hours, class-session, sleep-window, and schedule-revision suppression against the real staging documents.
+6. Stop a worker while a push is in flight (after its attempt is `in_flight`). After the lease expires, confirm the next worker records that device as `unknown`, sends nothing to it, and finalizes the job from the remaining devices.
+7. Confirm the delivery ledger documents exist only under the queue document, carry the job's delivery key, and are not readable or writable by the signed-in client (Firestore rules).
 
 Expected result: at most one current lease holder per job, stale workers cannot mutate the job, and any real push is sent only to a disposable staging destination.
 
@@ -172,4 +178,4 @@ Do not attach raw Firestore exports, authentication headers, push endpoints, ser
 
 ## Release gate
 
-Multi-instance production notification dispatch remains blocked until all real staging checks above pass and the evidence is reviewed. Passing Application CI alone is insufficient. Production deployment, production configuration changes, and production database changes each require separate explicit approval.
+Production notification dispatch is blocked in code: `PRODUCTION_DISPATCH_STAGING_EVIDENCE` in `server/notifications/notificationDispatchConfig.ts` is `null`, so neither the background dispatcher nor `POST /api/notifications/process-due` runs in production. Enabling it takes a reviewed change that records the evidence reference there, and the deployment must still acknowledge single-instance mode with a persistent runtime cache. Multi-instance production notification dispatch remains blocked until all real staging checks above pass and the evidence is reviewed. Passing Application CI alone is insufficient. Production deployment, production configuration changes, and production database changes each require separate explicit approval.

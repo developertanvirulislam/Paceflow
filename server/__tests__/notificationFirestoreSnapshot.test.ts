@@ -57,6 +57,21 @@ function createFakeFirestore(rows: Row[]) {
         },
       };
     },
+    // Queue writes decide the dispatch generation inside a transaction.
+    async runTransaction<T>(
+      callback: (transaction: {
+        get(ref: { get(): Promise<unknown> }): Promise<unknown>;
+        set(ref: { set(data: Record<string, unknown>): Promise<void> }, data: Record<string, unknown>): void;
+      }) => Promise<T>
+    ): Promise<T> {
+      const writes: Array<() => Promise<void>> = [];
+      const result = await callback({
+        get: (ref) => ref.get(),
+        set: (ref, data) => { writes.push(() => ref.set(data)); },
+      });
+      for (const write of writes) await write();
+      return result;
+    },
   };
   return db as unknown as Firestore;
 }
