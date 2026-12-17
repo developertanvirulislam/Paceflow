@@ -32,6 +32,7 @@ import {
   testProviderConnection,
 } from './ai/providers.ts';
 import { AIServiceError } from './ai/types.ts';
+import { AI_RATE_LIMIT, KNOCK_RATE_LIMIT, createPerUserRateLimit } from './http/perUserRateLimit.ts';
 import { sanitizeSecretText } from './ai/validation.ts';
 import {
   createFirebaseAuthMiddleware,
@@ -311,6 +312,9 @@ export interface ServerAppDeps {
   onNotificationProcessorReady?: (runDue: (now?: Date) => Promise<unknown>) => void;
   providerTester?: typeof testProviderConnection;
   providersCatalogFn?: typeof getAIProvidersCatalog;
+  /** Per-user budgets for paid or message-sending endpoints (tests shrink them). */
+  aiRateLimit?: { max: number; windowMs: number };
+  knockRateLimit?: { max: number; windowMs: number };
 }
 
 export function createServerApp(deps: ServerAppDeps = {}): Express {
@@ -318,8 +322,16 @@ export function createServerApp(deps: ServerAppDeps = {}): Express {
   const apiTokenVerifier = deps.tokenVerifier ?? verifyFirebaseUserToken;
   const notionTokenVerifier = deps.notionTokenVerifier ?? deps.tokenVerifier ?? verifyFirebaseIdToken;
   const requireApiAuth = createFirebaseAuthMiddleware(apiTokenVerifier);
+  const aiRateLimit = createPerUserRateLimit({ scope: 'AI', ...(deps.aiRateLimit ?? AI_RATE_LIMIT) });
+  const knockRateLimit = createPerUserRateLimit({ scope: 'reminder', ...(deps.knockRateLimit ?? KNOCK_RATE_LIMIT) });
 
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
 
   app.use(
     express.json({
@@ -376,7 +388,7 @@ export function createServerApp(deps: ServerAppDeps = {}): Express {
     res.json(getAIProvidersCatalog(uid));
   });
 
-  app.post('/api/ai/providers/test', requireApiAuth, async (req, res) => {
+  app.post('/api/ai/providers/test', requireApiAuth, aiRateLimit, async (req, res) => {
     try {
       const body = (req.body || {}) as { provider?: string; model?: string };
       const provider = body.provider === 'openai' ? 'openai' : body.provider === 'gemini' ? 'gemini' : null;
@@ -450,7 +462,7 @@ export function createServerApp(deps: ServerAppDeps = {}): Express {
     });
   });
 
-  app.post('/api/ai/batch', requireApiAuth, async (req, res) => {
+  app.post('/api/ai/batch', requireApiAuth, aiRateLimit, async (req, res) => {
     try {
       const body = req.body as BatchRequestBody;
       const rawTasks = Array.isArray(body?.tasks) ? body.tasks : [];
@@ -568,7 +580,7 @@ Rules:
     }
   });
 
-  app.post('/api/reminders/knock', requireApiAuth, async (req, res) => {
+  app.post('/api/reminders/knock', requireApiAuth, knockRateLimit, async (req, res) => {
     try {
       const body = req.body as KnockRequestBody;
       if (!body || !body.taskTitle) {
@@ -680,7 +692,7 @@ Rules:
     }
   });
 
-  app.post('/api/ai/chat', requireApiAuth, async (req, res) => {
+  app.post('/api/ai/chat', requireApiAuth, aiRateLimit, async (req, res) => {
     try {
       const body = req.body as ChatRequestBody;
       const message = String(body?.message || '').trim();
@@ -776,7 +788,7 @@ ${tasksBlock}`;
     }
   });
 
-  app.post('/api/ai/plan-helper', requireApiAuth, async (req, res) => {
+  app.post('/api/ai/plan-helper', requireApiAuth, aiRateLimit, async (req, res) => {
     try {
       const body = req.body as PlanHelperRequestBody;
       const allowedTaskTypes = new Set([
