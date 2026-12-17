@@ -121,7 +121,7 @@ test('expired lease cannot initialize, claim, or resolve attempts', async () => 
 });
 
 test('unknown outcomes stay terminal and cannot be claimed again', async () => {
-  const { store } = setup();
+  const { store, documents } = setup();
   await store.initializePendingAttempts(jobLease, ['device-a'], nowIso);
   await store.claimAttempt(jobLease, 'device-a', claim);
   const nextLeaseToken = 'lease-next-worker';
