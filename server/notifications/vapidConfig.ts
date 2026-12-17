@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import crypto from 'crypto';
 import fs from 'fs';
+import https from 'https';
 import os from 'os';
 import path from 'path';
 
@@ -254,6 +255,12 @@ export function getPublicVapidStatus(): VapidConfigStatus {
 // This is a socket inactivity timeout, not a total request deadline.
 export const DEFAULT_WEB_PUSH_SOCKET_TIMEOUT_MS = 20_000;
 
+// Total time a single push request may take, enforced by destroying its socket
+// (see createDeadlineAgent). Destroying the socket really ends the request; it
+// does not prove the push service did not accept it, so a request cut off this
+// way is reported as an unknown outcome, never as a retryable failure.
+export const DEFAULT_WEB_PUSH_DEADLINE_MS = 30_000;
+
 export interface WebPushSendPayload {
   title: string;
   body: string;
@@ -269,54 +276,191 @@ export interface WebPushSendPayload {
   transition?: 'ENTER' | 'EXIT';
 }
 
+/**
+ * - `delivered`: the push service accepted the request (2xx).
+ * - `rejected`: a response, or a failure before any connection was made, proves
+ *   the request was not accepted. `retryable` says whether trying again later
+ *   may succeed.
+ * - `unknown`: the request may have been accepted (timeout, reset connection,
+ *   gateway error, unexpected failure). Callers must never retry it
+ *   automatically.
+ *
+ * `outcome` is optional for compatibility with simple senders; callers classify
+ * a result without one from `ok` and `statusCode` (see classifySendResult).
+ */
+export interface WebPushSendResult {
+  ok: boolean;
+  statusCode?: number;
+  errorMessage?: string;
+  outcome?: 'delivered' | 'rejected' | 'unknown';
+  retryable?: boolean;
+  /** Short, sanitized classification; never endpoint, key or payload data. */
+  errorCode?: string;
+}
+
 export type WebPushSender = (
   subscription: {
     endpoint: string;
     keys: { p256dh: string; auth: string };
   },
   payload: WebPushSendPayload
-) => Promise<{ ok: boolean; statusCode?: number; errorMessage?: string }>;
+) => Promise<WebPushSendResult>;
 
-export const defaultWebPushSender: WebPushSender = async (subscription, payload) => {
-  const cfg = resolveVapidConfig();
-  if (!cfg.publicKey || !cfg.privateKey || !cfg.keyValid || !cfg.subjectValid) {
-    return {
-      ok: false,
-      statusCode: 503,
-      errorMessage: cfg.warning || 'VAPID keys are not configured or failed ECDSA validation.',
-    };
-  }
+type WebPushSubscriptionInput = Parameters<WebPushSender>[0];
+type WebPushRequestOptions = Parameters<typeof webpush.sendNotification>[2];
 
-  try {
-    const res = await webpush.sendNotification(
-      {
-        endpoint: subscription.endpoint,
-        keys: {
-          p256dh: subscription.keys.p256dh,
-          auth: subscription.keys.auth,
-        },
-      },
-      JSON.stringify(payload),
-      {
-        TTL: 300,
-        timeout: DEFAULT_WEB_PUSH_SOCKET_TIMEOUT_MS,
-        vapidDetails: {
-          subject: cfg.subject,
-          publicKey: cfg.publicKey,
-          privateKey: cfg.privateKey,
-        },
+/** The subset of the web-push module the sender uses; injectable for tests. */
+export interface WebPushTransport {
+  generateRequestDetails(
+    subscription: WebPushSubscriptionInput,
+    payload: string,
+    options: WebPushRequestOptions
+  ): unknown;
+  sendNotification(
+    subscription: WebPushSubscriptionInput,
+    payload: string,
+    options: WebPushRequestOptions
+  ): Promise<{ statusCode: number }>;
+}
+
+export interface WebPushSenderOptions {
+  socketTimeoutMs?: number;
+  deadlineMs?: number;
+  resolveConfig?: () => Pick<
+    InternalVapidPair,
+    'publicKey' | 'privateKey' | 'subject' | 'keyValid' | 'subjectValid' | 'warning'
+  >;
+  transport?: WebPushTransport;
+}
+
+// Failures that happen before a connection to the push service exists: the
+// request cannot have been received.
+const PRE_CONNECT_ERROR_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED']);
+
+export const WEB_PUSH_DEADLINE_ERROR_CODE = 'PACEFLOW_PUSH_DEADLINE';
+
+/**
+ * A one-request HTTPS agent that destroys its socket once `deadlineMs` has
+ * passed since the connection began (DNS, connect, TLS, request and response
+ * all count). Use a new agent per request: keep-alive is off, so the socket
+ * lives exactly as long as the request.
+ */
+export function createDeadlineAgent(deadlineMs: number): https.Agent {
+  class DeadlineAgent extends https.Agent {
+    override createConnection(
+      ...args: Parameters<https.Agent['createConnection']>
+    ): ReturnType<https.Agent['createConnection']> {
+      const socket = super.createConnection(...args);
+      if (socket) {
+        const timer = setTimeout(() => {
+          const error = new Error('Web Push request deadline exceeded.') as NodeJS.ErrnoException;
+          error.code = WEB_PUSH_DEADLINE_ERROR_CODE;
+          socket.destroy(error);
+        }, deadlineMs);
+        timer.unref?.();
+        socket.once('close', () => clearTimeout(timer));
       }
-    );
-    return {
-      ok: res.statusCode >= 200 && res.statusCode < 300,
-      statusCode: res.statusCode,
-    };
-  } catch (err: unknown) {
-    const pushErr = err as { statusCode?: number; message?: string; body?: string };
+      return socket;
+    }
+  }
+  return new DeadlineAgent({ keepAlive: false });
+}
+
+/**
+ * Classify a failed web-push request. Only a push-service response or a
+ * failure before connecting counts as a rejection; everything else may have
+ * reached the push service and is unknown.
+ */
+export function classifyWebPushFailure(err: unknown): WebPushSendResult {
+  const failure = (err ?? {}) as { statusCode?: unknown; code?: unknown };
+  if (typeof failure.statusCode === 'number') {
     return {
       ok: false,
-      statusCode: typeof pushErr?.statusCode === 'number' ? pushErr.statusCode : 500,
-      errorMessage: pushErr?.message || 'Web Push delivery failed.',
+      statusCode: failure.statusCode,
+      errorMessage: `Push service responded ${failure.statusCode}.`,
     };
   }
-};
+  const code = typeof failure.code === 'string' ? failure.code : '';
+  if (PRE_CONNECT_ERROR_CODES.has(code)) {
+    return {
+      ok: false,
+      outcome: 'rejected',
+      retryable: true,
+      errorCode: 'connect_failed',
+      errorMessage: 'Could not connect to the push service.',
+    };
+  }
+  if (code === WEB_PUSH_DEADLINE_ERROR_CODE) {
+    return {
+      ok: false,
+      outcome: 'unknown',
+      errorCode: 'transport_deadline',
+      errorMessage: 'Push request exceeded its deadline; delivery outcome unknown.',
+    };
+  }
+  return {
+    ok: false,
+    outcome: 'unknown',
+    errorCode: 'transport_error',
+    errorMessage: 'Push request failed without a response; delivery outcome unknown.',
+  };
+}
+
+export function createWebPushSender(options: WebPushSenderOptions = {}): WebPushSender {
+  const socketTimeoutMs = options.socketTimeoutMs ?? DEFAULT_WEB_PUSH_SOCKET_TIMEOUT_MS;
+  const deadlineMs = options.deadlineMs ?? DEFAULT_WEB_PUSH_DEADLINE_MS;
+  const resolveConfig = options.resolveConfig ?? resolveVapidConfig;
+  const transport: WebPushTransport = options.transport ?? (webpush as unknown as WebPushTransport);
+
+  return async (subscription, payload) => {
+    const cfg = resolveConfig();
+    if (!cfg.publicKey || !cfg.privateKey || !cfg.keyValid || !cfg.subjectValid) {
+      return {
+        ok: false,
+        statusCode: 503,
+        outcome: 'rejected',
+        retryable: true,
+        errorCode: 'vapid_unavailable',
+        errorMessage: cfg.warning || 'VAPID keys are not configured or failed ECDSA validation.',
+      };
+    }
+
+    const target: WebPushSubscriptionInput = {
+      endpoint: subscription.endpoint,
+      keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth },
+    };
+    const body = JSON.stringify(payload);
+    const vapidDetails = { subject: cfg.subject, publicKey: cfg.publicKey, privateKey: cfg.privateKey };
+
+    // Build (and discard) the request first: a subscription, payload or VAPID
+    // problem fails here, before any network I/O, so it is a definite rejection.
+    try {
+      transport.generateRequestDetails(target, body, { TTL: 300, vapidDetails });
+    } catch {
+      return {
+        ok: false,
+        outcome: 'rejected',
+        retryable: false,
+        errorCode: 'request_invalid',
+        errorMessage: 'Push request could not be built for this subscription.',
+      };
+    }
+
+    try {
+      const res = await transport.sendNotification(target, body, {
+        TTL: 300,
+        timeout: socketTimeoutMs,
+        agent: createDeadlineAgent(deadlineMs),
+        vapidDetails,
+      });
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return { ok: true, statusCode: res.statusCode, outcome: 'delivered' };
+      }
+      return classifyWebPushFailure(res);
+    } catch (err: unknown) {
+      return classifyWebPushFailure(err);
+    }
+  };
+}
+
+export const defaultWebPushSender: WebPushSender = createWebPushSender();

@@ -507,19 +507,167 @@ export function expireDeliveryAttempt(
   );
 }
 
+/**
+ * Precedence: any delivery wins; then an attempt still in flight (the cycle is
+ * not finished); then devices that may still be tried (pending or retryably
+ * rejected), even when another device's outcome is unknown; then unknown
+ * outcomes, which need review and are never retried; otherwise failed.
+ */
 export function summarizeDeliveryLedger(
   attempts: NotificationDeliveryAttempt[]
 ): DeliveryLedgerSummary {
   if (attempts.length === 0) return 'failed';
   if (attempts.some((attempt) => attempt.state === 'delivered')) return 'delivered';
-  if (attempts.some((attempt) => attempt.state === 'unknown')) return 'needs_review';
-  if (
-    attempts.some(
-      (attempt) =>
-        attempt.state === 'pending' ||
-        (attempt.state === 'rejected' && attempt.retryable === true)
-    )
-  ) return 'retryable';
   if (attempts.some((attempt) => attempt.state === 'in_flight')) return 'pending';
+  if (attempts.some(isAttemptRetryable)) return 'retryable';
+  if (attempts.some((attempt) => attempt.state === 'unknown')) return 'needs_review';
   return 'failed';
+}
+
+/** Pending, or rejected with a retryable classification. */
+export function isAttemptRetryable(attempt: NotificationDeliveryAttempt): boolean {
+  return attempt.state === 'pending' || (attempt.state === 'rejected' && attempt.retryable === true);
+}
+
+export interface ClassifiedSendOutcome {
+  outcome: DeliveryAttemptOutcome;
+  /** The push service says this subscription no longer exists (404/410). */
+  subscriptionGone: boolean;
+}
+
+/**
+ * Map a push-service HTTP status to a ledger outcome.
+ * - 2xx: delivered.
+ * - 404/410: the subscription is gone; permanent.
+ * - 429: rate limited; retryable.
+ * - other 4xx: the request was refused; permanent for this attempt.
+ * - 500/503 and other 5xx: the service failed the request; retryable.
+ * - 502/504: a gateway may have forwarded the request before failing; unknown.
+ * - anything else: unknown.
+ */
+export function classifyPushHttpStatus(statusCode: number): ClassifiedSendOutcome {
+  if (!Number.isInteger(statusCode)) {
+    return { outcome: { kind: 'unknown', errorCode: 'http_status_invalid' }, subscriptionGone: false };
+  }
+  if (statusCode >= 200 && statusCode < 300) {
+    return { outcome: { kind: 'delivered' }, subscriptionGone: false };
+  }
+  const errorCode = `http_${statusCode}`;
+  if (statusCode === 404 || statusCode === 410) {
+    return {
+      outcome: { kind: 'rejected', httpStatus: statusCode, errorCode, retryable: false },
+      subscriptionGone: true,
+    };
+  }
+  if (statusCode === 429) {
+    return {
+      outcome: { kind: 'rejected', httpStatus: statusCode, errorCode, retryable: true },
+      subscriptionGone: false,
+    };
+  }
+  if (statusCode >= 400 && statusCode < 500) {
+    return {
+      outcome: { kind: 'rejected', httpStatus: statusCode, errorCode, retryable: false },
+      subscriptionGone: false,
+    };
+  }
+  if (statusCode === 502 || statusCode === 504) {
+    return { outcome: { kind: 'unknown', errorCode }, subscriptionGone: false };
+  }
+  if (statusCode >= 500 && statusCode < 600) {
+    return {
+      outcome: { kind: 'rejected', httpStatus: statusCode, errorCode, retryable: true },
+      subscriptionGone: false,
+    };
+  }
+  return { outcome: { kind: 'unknown', errorCode }, subscriptionGone: false };
+}
+
+const SAFE_ERROR_CODE = /^[a-z0-9_]{1,80}$/;
+
+/**
+ * Turn a sender result into a ledger outcome. An explicit `outcome` from the
+ * sender wins; otherwise `ok` and `statusCode` decide; a failure with neither
+ * is unknown, because nothing proves the push service did not accept it.
+ */
+export function classifySendResult(result: {
+  ok: boolean;
+  statusCode?: number;
+  outcome?: 'delivered' | 'rejected' | 'unknown';
+  retryable?: boolean;
+  errorCode?: string;
+}): ClassifiedSendOutcome {
+  const errorCode =
+    typeof result.errorCode === 'string' && SAFE_ERROR_CODE.test(result.errorCode)
+      ? result.errorCode
+      : undefined;
+  const status = typeof result.statusCode === 'number' ? result.statusCode : undefined;
+
+  if (result.outcome === 'delivered' || (result.outcome === undefined && result.ok === true)) {
+    // A sender claiming delivery with a non-2xx status is contradictory.
+    if (status !== undefined && (status < 200 || status >= 300)) {
+      return { outcome: { kind: 'unknown', errorCode: 'contradictory_result' }, subscriptionGone: false };
+    }
+    return { outcome: { kind: 'delivered' }, subscriptionGone: false };
+  }
+  if (result.outcome === 'unknown') {
+    return { outcome: { kind: 'unknown', errorCode: errorCode ?? 'outcome_unknown' }, subscriptionGone: false };
+  }
+  if (result.outcome === 'rejected') {
+    if (status !== undefined) {
+      const byStatus = classifyPushHttpStatus(status);
+      // A status the table calls delivered or unknown overrides the label.
+      if (byStatus.outcome.kind !== 'rejected') {
+        return byStatus.outcome.kind === 'delivered'
+          ? { outcome: { kind: 'unknown', errorCode: 'contradictory_result' }, subscriptionGone: false }
+          : byStatus;
+      }
+      return {
+        outcome: {
+          ...byStatus.outcome,
+          errorCode: errorCode ?? byStatus.outcome.errorCode,
+          retryable: byStatus.subscriptionGone ? false : result.retryable === true,
+        },
+        subscriptionGone: byStatus.subscriptionGone,
+      };
+    }
+    return {
+      outcome: { kind: 'rejected', errorCode: errorCode ?? 'rejected', retryable: result.retryable === true },
+      subscriptionGone: false,
+    };
+  }
+  if (status !== undefined) return classifyPushHttpStatus(status);
+  return { outcome: { kind: 'unknown', errorCode: errorCode ?? 'outcome_unknown' }, subscriptionGone: false };
+}
+
+/** Automatic attempts per delivery cycle, counting the first. */
+export const MAX_DELIVERY_ATTEMPTS = 3;
+
+export type LedgerJobDecision =
+  | { kind: 'sent' }
+  | { kind: 'retry'; retryableDevices: number }
+  | { kind: 'failed'; reason: 'no_devices' | 'all_rejected' | 'retries_exhausted' | 'outcome_unknown' }
+  | { kind: 'unresolved' };
+
+/**
+ * The job status a finished dispatch run should record, from the current
+ * cycle's records and the job's attempt count before this run.
+ */
+export function decideLedgerJobUpdate(
+  attempts: NotificationDeliveryAttempt[],
+  attemptsBeforeRun: number
+): LedgerJobDecision {
+  const summary = summarizeDeliveryLedger(attempts);
+  if (summary === 'delivered') return { kind: 'sent' };
+  if (summary === 'pending') return { kind: 'unresolved' };
+  if (summary === 'retryable') {
+    if (attemptsBeforeRun + 1 < MAX_DELIVERY_ATTEMPTS) {
+      return { kind: 'retry', retryableDevices: attempts.filter(isAttemptRetryable).length };
+    }
+    return attempts.some((attempt) => attempt.state === 'unknown')
+      ? { kind: 'failed', reason: 'outcome_unknown' }
+      : { kind: 'failed', reason: 'retries_exhausted' };
+  }
+  if (summary === 'needs_review') return { kind: 'failed', reason: 'outcome_unknown' };
+  return { kind: 'failed', reason: attempts.length === 0 ? 'no_devices' : 'all_rejected' };
 }

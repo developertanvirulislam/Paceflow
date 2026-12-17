@@ -6,6 +6,10 @@ import {
   expireDeliveryAttempt,
   resolveDeliveryAttempt,
   summarizeDeliveryLedger,
+  classifyPushHttpStatus,
+  classifySendResult,
+  decideLedgerJobUpdate,
+  MAX_DELIVERY_ATTEMPTS,
   buildDeliveryKey,
   isDeliveryLeaseValid,
   isSameDispatchCycle,
@@ -89,10 +93,104 @@ test('ledger summary preserves partial and ambiguous device outcomes', () => {
     state: 'rejected' as const,
     retryable: true,
   };
+  const inFlight = { ...createPendingDeliveryAttempt('d'), state: 'in_flight' as const };
   assert.equal(summarizeDeliveryLedger([delivered, unknown]), 'delivered');
-  assert.equal(summarizeDeliveryLedger([unknown, retryable]), 'needs_review');
+  // Design doc test 3: an unknown device is never retried, but a retryable
+  // device beside it still is.
+  assert.equal(summarizeDeliveryLedger([unknown, retryable]), 'retryable');
+  assert.equal(summarizeDeliveryLedger([unknown]), 'needs_review');
+  assert.equal(summarizeDeliveryLedger([unknown, { ...retryable, retryable: false }]), 'needs_review');
   assert.equal(summarizeDeliveryLedger([retryable]), 'retryable');
   assert.equal(summarizeDeliveryLedger([{ ...retryable, retryable: false }]), 'failed');
+  // An attempt still in flight means the cycle is unfinished.
+  assert.equal(summarizeDeliveryLedger([inFlight, retryable, unknown]), 'pending');
+  assert.equal(summarizeDeliveryLedger([inFlight, delivered]), 'delivered');
+  assert.equal(summarizeDeliveryLedger([]), 'failed');
+});
+
+test('push HTTP statuses map to delivered, rejected or unknown outcomes', () => {
+  assert.deepEqual(classifyPushHttpStatus(201), { outcome: { kind: 'delivered' }, subscriptionGone: false });
+  for (const gone of [404, 410]) {
+    assert.deepEqual(classifyPushHttpStatus(gone), {
+      outcome: { kind: 'rejected', httpStatus: gone, errorCode: `http_${gone}`, retryable: false },
+      subscriptionGone: true,
+    });
+  }
+  assert.equal(classifyPushHttpStatus(429).outcome.kind, 'rejected');
+  assert.equal((classifyPushHttpStatus(429).outcome as { retryable: boolean }).retryable, true);
+  for (const permanent of [400, 401, 403, 413]) {
+    const result = classifyPushHttpStatus(permanent);
+    assert.equal(result.outcome.kind, 'rejected');
+    assert.equal((result.outcome as { retryable: boolean }).retryable, false);
+    assert.equal(result.subscriptionGone, false, `${permanent} must not deactivate a subscription`);
+  }
+  for (const transient of [500, 503]) {
+    assert.equal((classifyPushHttpStatus(transient).outcome as { retryable: boolean }).retryable, true);
+  }
+  // A gateway error does not prove the push service refused the message.
+  for (const ambiguous of [502, 504, 302, 100]) {
+    assert.equal(classifyPushHttpStatus(ambiguous).outcome.kind, 'unknown', String(ambiguous));
+  }
+});
+
+test('send results without proof of rejection are unknown, never retryable', () => {
+  assert.equal(classifySendResult({ ok: true }).outcome.kind, 'delivered');
+  assert.equal(classifySendResult({ ok: true, statusCode: 201 }).outcome.kind, 'delivered');
+  // Contradictory results are not trusted as deliveries.
+  assert.equal(classifySendResult({ ok: true, statusCode: 500 }).outcome.kind, 'unknown');
+  // A failure with no status (timeout, reset socket) may have been accepted.
+  assert.deepEqual(classifySendResult({ ok: false }), {
+    outcome: { kind: 'unknown', errorCode: 'outcome_unknown' },
+    subscriptionGone: false,
+  });
+  assert.deepEqual(classifySendResult({ ok: false, outcome: 'unknown', errorCode: 'transport_deadline' }), {
+    outcome: { kind: 'unknown', errorCode: 'transport_deadline' },
+    subscriptionGone: false,
+  });
+  assert.deepEqual(classifySendResult({ ok: false, statusCode: 503 }).outcome, {
+    kind: 'rejected', httpStatus: 503, errorCode: 'http_503', retryable: true,
+  });
+  assert.equal(classifySendResult({ ok: false, statusCode: 410 }).subscriptionGone, true);
+  // An explicit rejection before any request keeps the sender's classification.
+  assert.deepEqual(
+    classifySendResult({ ok: false, outcome: 'rejected', retryable: false, errorCode: 'request_invalid' }).outcome,
+    { kind: 'rejected', errorCode: 'request_invalid', retryable: false }
+  );
+  // A sender cannot turn a gone subscription into a retryable one, or an
+  // ambiguous gateway status into a rejection.
+  const gone = classifySendResult({ ok: false, outcome: 'rejected', retryable: true, statusCode: 410 });
+  assert.equal((gone.outcome as { retryable: boolean }).retryable, false);
+  assert.equal(gone.subscriptionGone, true);
+  assert.equal(classifySendResult({ ok: false, outcome: 'rejected', retryable: true, statusCode: 504 }).outcome.kind, 'unknown');
+  assert.equal(classifySendResult({ ok: false, outcome: 'rejected', statusCode: 200 }).outcome.kind, 'unknown');
+  // Unsafe error codes are not stored.
+  assert.deepEqual(classifySendResult({ ok: false, errorCode: 'https://push.example/abc' }).outcome, {
+    kind: 'unknown', errorCode: 'outcome_unknown',
+  });
+});
+
+test('job decision follows the ledger: partial delivery is sent, unknown is never retried', () => {
+  const at = (subscriptionId: string, patch: Record<string, unknown>) =>
+    ({ ...createPendingDeliveryAttempt(subscriptionId), ...patch });
+  const delivered = at('a', { state: 'delivered' });
+  const unknown = at('b', { state: 'unknown', errorCode: 'transport_error' });
+  const retryable = at('c', { state: 'rejected', retryable: true, httpStatus: 503 });
+  const permanent = at('d', { state: 'rejected', retryable: false, httpStatus: 410 });
+
+  assert.deepEqual(decideLedgerJobUpdate([delivered, retryable, unknown], 0), { kind: 'sent' });
+  assert.deepEqual(decideLedgerJobUpdate([unknown, retryable], 0), { kind: 'retry', retryableDevices: 1 });
+  assert.deepEqual(
+    decideLedgerJobUpdate([unknown, retryable], MAX_DELIVERY_ATTEMPTS - 1),
+    { kind: 'failed', reason: 'outcome_unknown' }
+  );
+  assert.deepEqual(
+    decideLedgerJobUpdate([retryable], MAX_DELIVERY_ATTEMPTS - 1),
+    { kind: 'failed', reason: 'retries_exhausted' }
+  );
+  assert.deepEqual(decideLedgerJobUpdate([unknown, permanent], 0), { kind: 'failed', reason: 'outcome_unknown' });
+  assert.deepEqual(decideLedgerJobUpdate([permanent], 0), { kind: 'failed', reason: 'all_rejected' });
+  assert.deepEqual(decideLedgerJobUpdate([], 0), { kind: 'failed', reason: 'no_devices' });
+  assert.deepEqual(decideLedgerJobUpdate([at('e', { state: 'in_flight' }), retryable], 0), { kind: 'unresolved' });
 });
 
 test('delivery key is carried through every transition and undefined fields are dropped', () => {
