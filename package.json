@@ -13,6 +13,8 @@
     "benchmark:distribution": "tsx server/distribution/benchmark.ts",
     "benchmark:distribution:firestore-io": "tsx server/distribution/firestoreIoBenchmark.ts",
     "test:distribution": "tsx --test server/distribution/__tests__/*.test.ts",
+    "test:emulator": "bunx firebase-tools@16.0.0 emulators:exec --only firestore --project demo-paceflow \"bun run test:emulator:run\"",
+    "test:emulator:run": "tsx --test server/__tests__/emulator/*.test.ts server/__tests__/notificationLedgerDispatch.test.ts",
     "benchmark:distribution:stress": "tsx server/distribution/stressBenchmark.ts",
     "benchmark:distribution:classification": "tsx server/distribution/classificationBenchmark.ts",
     "notification:staging:prepare": "tsx server/notifications/staging/notificationStagingRunner.ts prepare",
@@ -42,6 +44,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -49,7 +53,6 @@
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }
