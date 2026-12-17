@@ -264,7 +264,9 @@ export class InMemoryNotificationStore implements NotificationStore {
     try {
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(tempPath, JSON.stringify(this.data), { mode: 0o600, flag: 'wx' });
-      const fileDescriptor = fs.openSync(tempPath, 'r');
+      // Read-write: Windows refuses fsync (FlushFileBuffers) on a read-only
+      // handle with EPERM, which paused dispatch on every Windows dev machine.
+      const fileDescriptor = fs.openSync(tempPath, 'r+');
       try {
         fs.fsyncSync(fileDescriptor);
       } finally {

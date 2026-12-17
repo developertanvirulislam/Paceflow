@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 test('configured action-token secret survives independent module instances and binds task IDs strictly', async () => {
   const previousSecret = process.env.NOTIFICATION_ACTION_SECRET;
@@ -68,7 +67,8 @@ test('configured action-token secret survives independent module instances and b
 
 test('configured action-token secret verifies across separate OS processes', () => {
   const stableSecret = 'test-only-subprocess-action-secret-with-sufficient-entropy';
-  const modulePath = fileURLToPath(new URL('../notifications/actionToken.ts', import.meta.url));
+  // A file:// URL, not a filesystem path: ESM rejects "D:\\..." as an unknown URL scheme on Windows.
+  const modulePath = new URL('../notifications/actionToken.ts', import.meta.url).href;
   const params = {
     ownerId: 'subprocess-owner',
     notificationId: 'subprocess-notification',
