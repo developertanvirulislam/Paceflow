@@ -6,11 +6,16 @@ import {
   type NotificationQueueRecord,
   type SchedulableNotificationTask,
 } from '../notifications/notificationScheduler.ts';
+import { ledgerIdentityOf } from '../notifications/notificationDeliveryLedger.ts';
+import { InMemoryNotificationStore } from '../notifications/notificationStore.ts';
+import type { AuthenticatedFirebaseUser } from '../integrations/notion/notionTypes.ts';
 
 test('stops sending to additional devices when active lease renewal fails', async () => {
   const now = new Date('2026-12-15T12:00:00.000Z');
   const ownerId = 'lease-heartbeat-user';
-  const job: NotificationQueueRecord = {
+  const authUser = { uid: ownerId, idToken: 'test-token' } as AuthenticatedFirebaseUser;
+  const store = new InMemoryNotificationStore();
+  const job = await store.createOrUpdateQueueItem(authUser, {
     id: 'lease-heartbeat-job',
     ownerId,
     taskId: 'lease-heartbeat-task',
@@ -25,9 +30,7 @@ test('stops sending to additional devices when active lease renewal fails', asyn
     body: 'Heartbeat test',
     status: 'scheduled',
     attempts: 0,
-    createdAtIso: '2026-12-15T11:00:00.000Z',
-    updatedAtIso: '2026-12-15T11:00:00.000Z',
-  };
+  });
   const task: SchedulableNotificationTask = {
     id: job.taskId,
     ownerId,
@@ -50,6 +53,8 @@ test('stops sending to additional devices when active lease renewal fails', asyn
     createdAtIso: '2026-12-15T11:00:00.000Z',
     updatedAtIso: '2026-12-15T11:00:00.000Z',
   }));
+  const ledger = store.getDeliveryLedger();
+  let claimed: NotificationQueueRecord | null = null;
   let renewCalls = 0;
   let senderCalls = 0;
   let updateCalls = 0;
@@ -68,7 +73,11 @@ test('stops sending to additional devices when active lease renewal fails', asyn
     sleepSchedulesByOwner: new Map([[ownerId, []]]),
     sleepOverridesByOwner: new Map([[ownerId, []]]),
     now,
-    claimJob: async (candidate) => ({ ...candidate, dispatchLeaseToken: 'lease-token' }),
+    claimJob: async (candidate, claimNow) => {
+      claimed = await store.claimBackgroundJob(candidate, 'worker-a', claimNow, 90_000);
+      return claimed;
+    },
+    ledger,
     renewJobLease: async () => {
       renewCalls += 1;
       return false;
@@ -89,4 +98,11 @@ test('stops sending to additional devices when active lease renewal fails', asyn
   assert.equal(senderCalls, 1);
   assert.equal(updateCalls, 0);
   assert.equal(result.sent, 0);
+  // The sent device is recorded; the other is left to the next lease owner.
+  assert.ok(claimed);
+  const records = await ledger.listAttempts(ledgerIdentityOf(claimed), now.toISOString());
+  assert.deepEqual(
+    records?.map((record) => [record.subscriptionId, record.state]).sort(),
+    [['sub-1', 'delivered'], ['sub-2', 'pending']]
+  );
 });

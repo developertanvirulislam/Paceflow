@@ -9,7 +9,7 @@ import {
 } from '../notifications/inMemoryNotificationDeliveryLedgerStore.ts';
 import {
   buildDeliveryKey,
-  NON_LEDGER_DISPATCH_FIELD,
+  LEDGER_DISPATCH_FIELD,
   summarizeDeliveryLedger,
   type DeliveryAttemptClaim,
   type DeliveryLedgerJobIdentity,
@@ -68,6 +68,8 @@ function storedJobRecord(): Record<string, unknown> {
     attempts: 0,
     dispatchLeaseToken: leaseToken,
     dispatchLeaseExpiresAtIso: leaseExpiresAtIso,
+    // Stamped by the ledger claim (claimBackgroundJob) with the lease.
+    [LEDGER_DISPATCH_FIELD]: cycleIdFor(1),
   };
 }
 
@@ -438,7 +440,12 @@ for (const [name, makeHarness] of backends) {
     await h.ledger().expireAttempt(nextWorkerJob, 'device-b', claim, nextLeaseToken, recoveryIso);
 
     // Same document rewritten into a new delivery cycle (e.g. a second snooze).
-    h.patchJob({ dispatchGeneration: 2, dispatchCycleId: cycleIdFor(2), attempts: 0 });
+    h.patchJob({
+      dispatchGeneration: 2,
+      dispatchCycleId: cycleIdFor(2),
+      attempts: 0,
+      [LEDGER_DISPATCH_FIELD]: cycleIdFor(2),
+    });
     const gen2 = { ...nextWorkerJob, dispatchGeneration: 2, dispatchCycleId: cycleIdFor(2) };
     assert.deepEqual(await h.ledger().listAttempts(gen2, recoveryIso), []);
     assert.equal(summarizeDeliveryLedger((await h.ledger().listAttempts(gen2, recoveryIso))!), 'failed');
@@ -472,6 +479,7 @@ for (const [name, makeHarness] of backends) {
       dispatchCycleId: recreatedCycleId,
       attempts: 0,
       dispatchLeaseToken: nextLeaseToken,
+      [LEDGER_DISPATCH_FIELD]: recreatedCycleId,
     });
     const recreatedJob = { ...nextWorkerJob, dispatchCycleId: recreatedCycleId };
     assert.deepEqual(await h.ledger().listAttempts(recreatedJob, nowIso), []);
@@ -535,23 +543,25 @@ for (const [name, makeHarness] of backends) {
     assert.equal(h.getAttempt('device-a')?.state, 'pending');
   });
 
-  test(`[${name}] a cycle claimed by the non-ledger dispatcher never starts a ledger`, async () => {
+  test(`[${name}] only a cycle the ledger claim stamped can use the ledger`, async () => {
     const h = makeHarness();
-    h.patchJob({ [NON_LEDGER_DISPATCH_FIELD]: cycleIdFor(1) });
+    // Leased by a dispatcher that keeps no per-device record: no marker.
+    h.patchJob({ [LEDGER_DISPATCH_FIELD]: undefined });
     assert.equal(await h.ledger().initializePendingAttempts(job, ['device-a'], nowIso), false);
     assert.equal(await h.ledger().listAttempts(job, nowIso), null);
     assert.equal(h.getAttempt('device-a'), undefined);
 
-    // A malformed marker counts as a claim.
-    h.patchJob({ [NON_LEDGER_DISPATCH_FIELD]: 'garbage' });
+    // A malformed marker, or one naming another cycle, is refused too.
+    h.patchJob({ [LEDGER_DISPATCH_FIELD]: 'garbage' });
+    assert.equal(await h.ledger().initializePendingAttempts(job, ['device-a'], nowIso), false);
+    h.patchJob({ [LEDGER_DISPATCH_FIELD]: cycleIdFor(7) });
     assert.equal(await h.ledger().initializePendingAttempts(job, ['device-a'], nowIso), false);
 
-    // A marker from an earlier cycle does not block the current one.
-    h.patchJob({ [NON_LEDGER_DISPATCH_FIELD]: cycleIdFor(7) });
+    h.patchJob({ [LEDGER_DISPATCH_FIELD]: cycleIdFor(1) });
     assert.equal(await h.ledger().initializePendingAttempts(job, ['device-a'], nowIso), true);
 
-    // A non-ledger claim of the current cycle after initialization stops it too.
-    h.patchJob({ [NON_LEDGER_DISPATCH_FIELD]: cycleIdFor(1) });
+    // Once the marker stops naming this cycle, every operation stops.
+    h.patchJob({ [LEDGER_DISPATCH_FIELD]: cycleIdFor(7) });
     assert.equal(await h.ledger().claimAttempt(job, 'device-a', claim), null);
     assert.equal(h.getAttempt('device-a')?.state, 'pending');
   });

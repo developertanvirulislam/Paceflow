@@ -43,7 +43,7 @@ verified) or listed under open questions. Update this file when any of these cha
 |---|---|---|
 | Workspace UI | `src/App.tsx` (2.4k lines), `src/components/*` | Today, Weekly, Monthly, Calendar, alarms, place alarms, class routine, sleep, coach chat, insights, integrations |
 | Distribution engine | `server/distribution/*`, `/api/distribution` | Preview → apply → rollback jobs; capacity, conflicts, dependencies, recurrence; Firestore-backed jobs and distributed locks, or single-instance local store |
-| Notifications | `server/notifications/*`, `/api/notifications` | Queue per user, 90 s dispatch leases with heartbeats, fenced updates, per-device delivery ledger (in progress) |
+| Notifications | `server/notifications/*`, `/api/notifications` | Queue per user, 90 s dispatch leases with heartbeats, fenced updates, every send through the per-device delivery ledger (on the unmerged ledger branch) |
 | AI | `server/ai/*`, `/api/ai/*` | Planning helpers, batching, coach chat, usage telemetry |
 | Integrations | `server/integrations/*`, `/api/notion`, `/api/google` | Encrypted credential storage, sync history |
 | Place alarms | `server/placeAlarms/*`, `/api/place-alarms` | Geofence evaluation and actions |
@@ -52,10 +52,14 @@ verified) or listed under open questions. Update this file when any of these cha
 
 - **[confirmed]** `server.ts` runs the due-notification processor every 30 s, but only when
   `shouldRunBackgroundNotificationDispatcher` allows it. In production that requires an
-  explicit single-instance acknowledgement and a persistent runtime-cache path.
-- **[confirmed]** `POST /api/notifications/process-due` runs the same processor for **all**
-  users when called with `x-cron-secret`, **or by any signed-in user**, and is not tied to
-  the production dispatch gate. The frontend never calls it. Tracked in the roadmap as P0.
+  explicit single-instance acknowledgement and a persistent runtime-cache path. On the
+  ledger branch it is also blocked in code until staging evidence is recorded
+  (`PRODUCTION_DISPATCH_STAGING_EVIDENCE`).
+- **[confirmed]** On `main`, `POST /api/notifications/process-due` runs the same processor
+  for **all** users when called with `x-cron-secret`, **or by any signed-in user**, and is
+  not tied to the production dispatch gate. The frontend never calls it. Fixed on the
+  ledger branch: production accepts only the cron secret (compared in constant time),
+  every call obeys the dispatch gate (503 `dispatch_disabled`), and processor errors return 500.
 
 ## Deployment
 
@@ -75,7 +79,8 @@ Run locally on Windows with the frozen lockfile (`bun install --frozen-lockfile 
 - `tsc --noEmit`: pass.
 - `vite build`: pass. One 2.6 MB JS chunk (668 kB gzipped); no code splitting yet.
 - Distribution tests: 61/61.
-- Application tests: 234 run; 6 failed on Windows only, all fixed in this branch:
+- Application tests: 303/303 after Phase 3 (243 before it). The first run on this
+  machine had 6 Windows-only failures, all fixed in this branch:
   - the runtime cache called `fsync` on a read-only handle, which Windows rejects with
     EPERM. That paused notification dispatch on Windows dev machines.
   - one test imported a Windows path as an ES module URL.
@@ -84,9 +89,11 @@ Run locally on Windows with the frozen lockfile (`bun install --frozen-lockfile 
 
 ## Known gaps and risks
 
-1. `process-due` lets any signed-in user trigger global dispatch, including in production.
-2. The per-device delivery ledger is built but not yet used by the scheduler, so a timeout
-   or crash mid-send can still cause a duplicate or missed device delivery.
+1. On `main`, `process-due` lets any signed-in user trigger global dispatch, including in
+   production (fixed on the ledger branch, not merged).
+2. On `main`, a timeout or crash mid-send can still cause a duplicate device delivery. The
+   ledger branch bounds this to one automatic attempt per device when the outcome is
+   ambiguous (a device can then miss the reminder); it is not merged or deployed.
 3. Multi-instance dispatch has never been verified against a real Firestore project
    (issue #33); the two-worker staging runner has not been executed.
 4. Firestore security rules have no executed tests.

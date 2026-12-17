@@ -17,7 +17,19 @@ import {
   type SleepOverride,
   type SleepScheduleDay,
 } from '../../shared/sleepSchedule.ts';
+import { randomUUID } from 'node:crypto';
 import { signNotificationActionToken } from './actionToken.ts';
+import {
+  classifySendResult,
+  decideLedgerJobUpdate,
+  hasValidDispatchCycle,
+  isValidSubscriptionId,
+  ledgerIdentityOf,
+  type ClassifiedSendOutcome,
+  type LedgerJobDecision,
+  type NotificationDeliveryAttempt,
+  type NotificationDeliveryLedgerPort,
+} from './notificationDeliveryLedger.ts';
 import type { WebPushSender } from './vapidConfig.ts';
 
 export type NotificationType =
@@ -104,10 +116,11 @@ export interface NotificationQueueRecord {
    */
   dispatchCycleId?: string;
   /**
-   * Cycle id the non-ledger dispatcher claimed. The ledger never takes over a
-   * cycle with this marker, since it may already have been sent.
+   * Cycle id the ledger claim stamped next to the dispatch lease (see
+   * isLedgerEligibleCycle). Only a cycle carrying it is ever sent, and no
+   * ledger operation accepts any other.
    */
-  nonLedgerDispatchCycleId?: string;
+  ledgerDispatchCycleId?: string;
 }
 
 export interface TaskSessionRecord {
@@ -386,10 +399,23 @@ export interface ProcessDueContext {
     job: NotificationQueueRecord,
     patch: Partial<NotificationQueueRecord>
   ) => Promise<void>;
+  /**
+   * Current time for leases and ledger fences. The batch's `now` stays fixed
+   * for due and suppression decisions; every lease-sensitive step uses this.
+   */
   getClaimTime?: () => Date;
-  claimJob?: (job: NotificationQueueRecord, claimNow: Date) => Promise<NotificationQueueRecord | null>;
+  /**
+   * Leases one job (NotificationStore.claimBackgroundJob). Required: nothing
+   * is ever dispatched without a lease.
+   */
+  claimJob: (job: NotificationQueueRecord, claimNow: Date) => Promise<NotificationQueueRecord | null>;
   renewJobLease?: (job: NotificationQueueRecord) => Promise<boolean>;
   leaseRenewIntervalMs?: number;
+  /**
+   * Per-device delivery ledger fenced by the same leases as claimJob.
+   * Required: without it nothing is sent.
+   */
+  ledger: NotificationDeliveryLedgerPort;
   onDeactivateSubscription: (sub: PushSubscriptionRecord) => Promise<void>;
 }
 
@@ -400,6 +426,322 @@ export interface ProcessDueResult {
   deferred: number;
   failed: number;
   expiredSubscriptionsRemoved: number;
+}
+
+const RETRY_BACKOFF_STEP_MS = 2 * 60 * 1000;
+
+const LEGACY_JOB_REASON =
+  'Not sent: queued before per-device delivery tracking. Reschedule or snooze it to send it again.';
+const FOREIGN_CLAIM_REASON =
+  'Not sent: an earlier dispatcher that keeps no per-device record claimed this reminder, so it may already have been delivered.';
+const MISSING_HISTORY_REASON =
+  'Not sent: an earlier attempt left no per-device delivery record, so it may already have been delivered.';
+
+const LEDGER_FAILURE_MESSAGES: Record<
+  Extract<LedgerJobDecision, { kind: 'failed' }>['reason'],
+  string
+> = {
+  no_devices: 'No active Web Push device subscriptions registered.',
+  all_rejected: 'Every device rejected the push.',
+  retries_exhausted: 'All push delivery attempts failed.',
+  outcome_unknown:
+    'Delivery outcome unknown for at least one device; it is not resent automatically.',
+};
+
+/** Distinct error codes of unsuccessful devices, for a short lastError. */
+function describeAttemptErrors(records: NotificationDeliveryAttempt[]): string {
+  const codes = [
+    ...new Set(
+      records
+        .filter((record) => record.state === 'rejected' || record.state === 'unknown')
+        .map((record) => record.errorCode)
+        .filter((code): code is string => Boolean(code))
+    ),
+  ];
+  return codes.length > 0 ? ` (${codes.join(', ')})` : '';
+}
+
+/**
+ * Run a ledger operation; an exception counts as a refusal. A refused or
+ * failed ledger step stops the job with no send and no terminal update, so
+ * the job is recovered through its lease like any abandoned run.
+ */
+async function ledgerStep<T>(operation: () => Promise<T>): Promise<T | null> {
+  try {
+    return await operation();
+  } catch (error) {
+    console.warn(
+      '[Notifications] Delivery ledger operation failed; the job is left for lease recovery:',
+      error instanceof Error ? error.message : error
+    );
+    return null;
+  }
+}
+
+async function sendAndClassify(
+  ctx: ProcessDueContext,
+  sub: PushSubscriptionRecord,
+  job: NotificationQueueRecord,
+  actionToken: string
+): Promise<ClassifiedSendOutcome> {
+  try {
+    const sendRes = await ctx.sender(
+      { endpoint: sub.endpoint, keys: sub.keys },
+      {
+        title: job.title,
+        body: job.body,
+        taskId: job.taskId,
+        notificationId: job.id,
+        type: job.type,
+        scheduledTime: job.scheduledTime,
+        url: `/?notificationAction=open&taskId=${encodeURIComponent(job.taskId)}&notificationId=${encodeURIComponent(job.id)}`,
+        actionToken,
+      }
+    );
+    return classifySendResult(sendRes);
+  } catch {
+    // The request may have reached the push service: ambiguous, never resent.
+    return { outcome: { kind: 'unknown', errorCode: 'sender_error' }, subscriptionGone: false };
+  }
+}
+
+/**
+ * Deliver one claimed, unsuppressed job through the per-device ledger:
+ *
+ * 1. Only a cycle the ledger claim stamped is sent. Legacy jobs and cycles
+ *    another kind of dispatcher claimed are finalized without sending.
+ * 2. A first run records a pending attempt per active device before any
+ *    network request. A cycle with attempts but no records is never resent.
+ * 3. In-flight attempts left by an expired lease become unknown and are
+ *    never resent. Devices registered since are added, unless one delivered.
+ * 4. Each device is claimed (persisted in flight) before its request, and
+ *    its outcome is recorded under the lease. A subscription is deactivated
+ *    only after its permanent rejection is committed.
+ * 5. The job's status comes from the ledger (decideLedgerJobUpdate).
+ *
+ * Any refused ledger step stops the job without a terminal update; the next
+ * lease owner recovers it. This bounds automatic sends to one per device
+ * when an outcome is ambiguous. It is not exactly-once delivery.
+ */
+async function dispatchClaimedJob(
+  ctx: ProcessDueContext,
+  job: NotificationQueueRecord,
+  claimNow: Date,
+  clock: () => Date,
+  result: ProcessDueResult
+): Promise<void> {
+  const ledger = ctx.ledger;
+  const leaseToken = job.dispatchLeaseToken;
+  // A claim without a lease token fences nothing: do nothing at all.
+  if (!leaseToken) return;
+  const identity = ledgerIdentityOf(job);
+  const isoNow = () => clock().toISOString();
+
+  if (!hasValidDispatchCycle(identity)) {
+    await ctx.onUpdateJob(job, {
+      status: 'cancelled',
+      suppressedReason: LEGACY_JOB_REASON,
+      lastError: LEGACY_JOB_REASON,
+    });
+    result.cancelled += 1;
+    return;
+  }
+  if (job.ledgerDispatchCycleId !== identity.dispatchCycleId) {
+    await ctx.onUpdateJob(job, { status: 'failed', lastError: FOREIGN_CLAIM_REASON });
+    result.failed += 1;
+    return;
+  }
+
+  const activeById = new Map<string, PushSubscriptionRecord>();
+  for (const sub of ctx.subscriptionsByOwner.get(job.ownerId) ?? []) {
+    if (sub.active && isValidSubscriptionId(sub.id)) activeById.set(sub.id, sub);
+  }
+
+  const actionToken = signNotificationActionToken({
+    ownerId: job.ownerId,
+    notificationId: job.id,
+    taskId: job.taskId,
+    nowMs: claimNow.getTime(),
+  });
+
+  let stopped = false;
+  let leaseLost = false;
+  let renewalInFlight: Promise<void> | null = null;
+  const renewJobLease = ctx.renewJobLease;
+  const leaseHeartbeat = renewJobLease
+    ? setInterval(() => {
+        if (renewalInFlight) return;
+        renewalInFlight = renewJobLease(job)
+          .then((renewed) => {
+            if (!renewed) leaseLost = true;
+          })
+          .catch(() => {
+            leaseLost = true;
+          })
+          .finally(() => {
+            renewalInFlight = null;
+          });
+      }, Math.max(10, ctx.leaseRenewIntervalMs ?? 30_000))
+    : null;
+
+  try {
+    let records = await ledgerStep(() => ledger.listAttempts(identity, isoNow()));
+    if (!records) return;
+
+    if (records.length === 0) {
+      if (job.attempts !== 0) {
+        await ctx.onUpdateJob(job, { status: 'failed', lastError: MISSING_HISTORY_REASON });
+        result.failed += 1;
+        return;
+      }
+      if (activeById.size === 0) {
+        await ctx.onUpdateJob(job, {
+          status: 'failed',
+          attempts: job.attempts + 1,
+          lastError: LEDGER_FAILURE_MESSAGES.no_devices,
+        });
+        result.failed += 1;
+        return;
+      }
+      const initialized = await ledgerStep(() =>
+        ledger.initializePendingAttempts(identity, [...activeById.keys()], isoNow())
+      );
+      if (!initialized) return;
+    } else {
+      // An attempt left in flight by an earlier, expired lease may or may
+      // not have reached the device: record it as unknown, never resend it.
+      for (const record of records) {
+        if (record.state !== 'in_flight') continue;
+        if (!record.attemptToken || !record.leaseToken || record.leaseToken === leaseToken) {
+          stopped = true;
+          break;
+        }
+        const expired = await ledgerStep(() =>
+          ledger.expireAttempt(
+            identity,
+            record.subscriptionId,
+            { attemptToken: record.attemptToken!, leaseToken: record.leaseToken! },
+            leaseToken,
+            isoNow()
+          )
+        );
+        if (!expired) {
+          stopped = true;
+          break;
+        }
+      }
+      if (stopped) return;
+      // Devices registered since this cycle started, while it has not reached
+      // any device yet.
+      if (!records.some((record) => record.state === 'delivered')) {
+        const known = new Set(records.map((record) => record.subscriptionId));
+        const newIds = [...activeById.keys()].filter((id) => !known.has(id));
+        if (newIds.length > 0) {
+          const added = await ledgerStep(() => ledger.addPendingAttempts(identity, newIds, isoNow()));
+          if (!added) return;
+        }
+      }
+    }
+
+    records = await ledgerStep(() => ledger.listAttempts(identity, isoNow()));
+    if (!records) return;
+
+    // Never-attempted devices are always tried. Retryable rejections are
+    // retried only while no device has the reminder (partial delivery is final).
+    const anyDelivered = records.some((record) => record.state === 'delivered');
+    const targets = records.filter(
+      (record) =>
+        record.state === 'pending' ||
+        (!anyDelivered && record.state === 'rejected' && record.retryable === true)
+    );
+
+    for (const record of targets) {
+      if (leaseLost) {
+        stopped = true;
+        break;
+      }
+      const attemptClaim = { attemptToken: randomUUID(), leaseToken, nowIso: isoNow() };
+      // Persisted in flight before any network request.
+      const claimed = await ledgerStep(() =>
+        ledger.claimAttempt(identity, record.subscriptionId, attemptClaim)
+      );
+      if (!claimed) {
+        stopped = true;
+        break;
+      }
+
+      const sub = activeById.get(record.subscriptionId);
+      const classified: ClassifiedSendOutcome = sub
+        ? await sendAndClassify(ctx, sub, job, actionToken)
+        : {
+            // Deactivated or removed since the cycle started: never sent.
+            outcome: { kind: 'rejected', errorCode: 'subscription_inactive', retryable: false },
+            subscriptionGone: false,
+          };
+
+      // A lease renewal may still be in flight when the sender resolves.
+      if (renewalInFlight) await renewalInFlight;
+      // Fenced by the lease: a late response after lease loss records nothing.
+      const resolved = await ledgerStep(() =>
+        ledger.resolveAttempt(identity, record.subscriptionId, attemptClaim, classified.outcome, isoNow())
+      );
+      if (!resolved) {
+        stopped = true;
+        break;
+      }
+      if (sub && classified.subscriptionGone && resolved.state === 'rejected' && !leaseLost) {
+        // Only after the permanent rejection is committed under this lease,
+        // and never once a heartbeat has reported the lease lost. The store's
+        // compare-and-set keeps a re-registration active.
+        await ctx.onDeactivateSubscription(sub);
+        result.expiredSubscriptionsRemoved += 1;
+      }
+    }
+  } finally {
+    if (leaseHeartbeat) clearInterval(leaseHeartbeat);
+    if (renewalInFlight) await renewalInFlight;
+  }
+
+  // A worker that lost its lease, or whose ledger refused a step, leaves the
+  // job to the next lease owner: no more sends and no terminal update.
+  if (stopped || leaseLost) return;
+
+  const finalRecords = await ledgerStep(() => ledger.listAttempts(identity, isoNow()));
+  if (!finalRecords) return;
+  const decision = decideLedgerJobUpdate(finalRecords, job.attempts);
+
+  // Batch time is intentionally stable for due/suppression decisions, but
+  // delivery metadata and retries use this job's actual processing time.
+  const completedAt = clock();
+  if (decision.kind === 'sent') {
+    await ctx.onUpdateJob(job, {
+      status: 'sent',
+      attempts: job.attempts + 1,
+      sentAtIso: completedAt.toISOString(),
+      lastError: undefined,
+    });
+    result.sent += 1;
+  } else if (decision.kind === 'retry') {
+    // Retries stay in the same delivery cycle: only retryable devices are tried.
+    await ctx.onUpdateJob(job, {
+      status: 'scheduled',
+      attempts: job.attempts + 1,
+      triggerAtIso: new Date(
+        completedAt.getTime() + (job.attempts + 1) * RETRY_BACKOFF_STEP_MS
+      ).toISOString(),
+      lastError: `Temporary push failure${describeAttemptErrors(finalRecords)}; retrying.`,
+    });
+    result.deferred += 1;
+  } else if (decision.kind === 'failed') {
+    await ctx.onUpdateJob(job, {
+      status: 'failed',
+      attempts: job.attempts + 1,
+      lastError: `${LEDGER_FAILURE_MESSAGES[decision.reason]}${describeAttemptErrors(finalRecords)}`,
+    });
+    result.failed += 1;
+  }
+  // 'unresolved' (a device still in flight) cannot follow a completed run;
+  // if it ever does, lease recovery resolves it.
 }
 
 export async function processDueNotificationsBatch(
@@ -416,14 +758,18 @@ export async function processDueNotificationsBatch(
     expiredSubscriptionsRemoved: 0,
   };
 
+  // Fail closed: without a lease claim and a delivery ledger nothing is sent.
+  if (typeof ctx.claimJob !== 'function' || !ctx.ledger) return result;
+  const clock = () => ctx.getClaimTime?.() ?? now;
+
   // Claim each job immediately before processing it. Claiming the entire batch
   // up front can let later jobs' leases expire while earlier pushes are being sent.
   for (const candidate of ctx.jobs) {
     if (candidate.status !== 'scheduled' && candidate.status !== 'snoozed') continue;
     const triggerMs = Date.parse(candidate.triggerAtIso);
     if (!Number.isFinite(triggerMs) || triggerMs > nowMs) continue;
-    const claimNow = ctx.getClaimTime?.() ?? now;
-    const job = ctx.claimJob ? await ctx.claimJob(candidate, claimNow) : candidate;
+    const claimNow = clock();
+    const job = await ctx.claimJob(candidate, claimNow);
     if (!job) continue;
     result.checked += 1;
 
@@ -551,117 +897,7 @@ export async function processDueNotificationsBatch(
       }
     }
 
-    const subs = (ctx.subscriptionsByOwner.get(job.ownerId) ?? []).filter((s) => s.active);
-    if (subs.length === 0) {
-      await ctx.onUpdateJob(job, {
-        status: 'failed',
-        attempts: job.attempts + 1,
-        lastError: 'No active Web Push device subscriptions registered.',
-      });
-      result.failed += 1;
-      continue;
-    }
-
-    let deliveredCount = 0;
-    let transientFailure = false;
-    let lastErr = '';
-    const actionToken = signNotificationActionToken({
-      ownerId: job.ownerId,
-      notificationId: job.id,
-      taskId: job.taskId,
-      nowMs: claimNow.getTime(),
-    });
-
-    let leaseLost = false;
-    let renewalInFlight: Promise<void> | null = null;
-    const renewJobLease = ctx.renewJobLease;
-    const leaseHeartbeat = renewJobLease
-      ? setInterval(() => {
-          if (renewalInFlight) return;
-          renewalInFlight = renewJobLease(job)
-            .then((renewed) => {
-              if (!renewed) leaseLost = true;
-            })
-            .catch(() => {
-              leaseLost = true;
-            })
-            .finally(() => {
-              renewalInFlight = null;
-            });
-        }, Math.max(10, ctx.leaseRenewIntervalMs ?? 30_000))
-      : null;
-
-    try {
-      for (const sub of subs) {
-        if (leaseLost) break;
-        const sendRes = await ctx.sender(
-          { endpoint: sub.endpoint, keys: sub.keys },
-          {
-            title: job.title,
-            body: job.body,
-            taskId: job.taskId,
-            notificationId: job.id,
-            type: job.type,
-            scheduledTime: job.scheduledTime,
-            url: `/?notificationAction=open&taskId=${encodeURIComponent(job.taskId)}&notificationId=${encodeURIComponent(job.id)}`,
-            actionToken,
-          }
-        );
-
-        // A lease renewal may still be in flight when the sender resolves. Wait
-        // for that result before applying any subscription-side effects.
-        if (renewalInFlight) await renewalInFlight;
-        if (leaseLost) break;
-
-        if (sendRes.ok) {
-          deliveredCount += 1;
-        } else if (sendRes.statusCode === 404 || sendRes.statusCode === 410) {
-          await ctx.onDeactivateSubscription(sub);
-          result.expiredSubscriptionsRemoved += 1;
-        } else {
-          transientFailure = true;
-          lastErr = sendRes.errorMessage || `Push status ${sendRes.statusCode ?? 'unknown'}`;
-        }
-      }
-    } finally {
-      if (leaseHeartbeat) clearInterval(leaseHeartbeat);
-      if (renewalInFlight) await renewalInFlight;
-    }
-
-    // A worker that lost its lease must not continue sending to more devices or
-    // attempt a terminal update. The current token is fenced by the store as well.
-    if (leaseLost) continue;
-
-    // Batch time is intentionally stable for due/suppression decisions, but
-    // delivery metadata and retries must use this job's actual processing time.
-    const completedAt = ctx.getClaimTime?.() ?? now;
-    const completedAtMs = completedAt.getTime();
-
-    if (deliveredCount > 0) {
-      await ctx.onUpdateJob(job, {
-        status: 'sent',
-        attempts: job.attempts + 1,
-        sentAtIso: completedAt.toISOString(),
-        lastError: undefined,
-      });
-      result.sent += 1;
-    } else if (transientFailure && job.attempts + 1 < 3) {
-      const retryAt = new Date(completedAtMs + (job.attempts + 1) * 2 * 60 * 1000).toISOString();
-      await ctx.onUpdateJob(job, {
-        status: 'scheduled',
-        attempts: job.attempts + 1,
-        triggerAtIso: retryAt,
-        lastError: lastErr,
-      });
-      result.deferred += 1;
-    } else {
-      await ctx.onUpdateJob(job, {
-        status: 'failed',
-        attempts: job.attempts + 1,
-        lastError: lastErr || 'All push delivery attempts failed.',
-      });
-      result.failed += 1;
-    }
+    await dispatchClaimedJob(ctx, job, claimNow, clock, result);
   }
 
   return result;

@@ -9,22 +9,27 @@ The per-device ledger phases must ship and deploy together. Production notificat
 stays disabled until the integration is complete and the two-worker staging verification
 has passed.
 
-1. **Ledger foundation (Phase 1, done on `feat/delivery-ledger-port-phase1`)**: shared
+Items 1–5 are done on `feat/delivery-ledger-port-phase1` (not yet pushed or merged). They
+are verified locally: typecheck, build, distribution tests and the full application suite
+pass. CI has not run on the branch, and real Firestore contention is unverified (item 7).
+
+1. **Ledger foundation (Phase 1, done)**: shared
    ledger port; Firestore Admin and in-memory stores; dispatch generation and cycle ID;
    cycle-fenced claim, renew and terminal updates.
-2. **Sender outcome classification (Phase 2)**: `delivered`, permanent or retryable
+2. **Sender outcome classification (Phase 2, done)**: `delivered`, permanent or retryable
    `rejected`, and `unknown` (timeout, network or unclassified error). No
    `Promise.race`-based timeouts.
-3. **Scheduler integration (Phase 3)**: initialize device records after claim, claim each
+3. **Scheduler integration (Phase 3, done)**: initialize device records after claim, claim each
    device before sending, record outcomes under the lease, deactivate a subscription only
    after a committed permanent rejection, and derive job status from the ledger summary.
-   Legacy jobs and non-ledger-claimed cycles get no automatic resend. REST mode fails closed.
-4. **Production dispatch hard gate**: production cannot dispatch (background interval or
+   Legacy jobs and cycles claimed without the ledger get no automatic send. REST mode
+   dispatches only on its single-process mirror; the production gate requires one instance.
+4. **Production dispatch hard gate (done)**: production cannot dispatch (background interval or
    `process-due`) until a reviewed change records the staging evidence; `process-due` no
    longer lets any signed-in user trigger global dispatch.
-5. **Concurrency and recovery tests**: two-worker races, crash with an in-flight attempt,
+5. **Concurrency and recovery tests (done)**: two-worker races, crash with an in-flight attempt,
    timeout followed by a late response, partial delivery, and stale workers after a
-   snooze, on the in-memory and Firestore stores.
+   snooze, on the in-memory, Firestore Admin (fake client) and REST-mirror stores.
 
 ## P1: verification and release
 
@@ -58,3 +63,9 @@ has passed.
   a partly integrated ledger that someone could deploy.
 - 2026-12-17: Production dispatch is blocked in code, not only by environment flags,
   until staging evidence is recorded.
+- 2026-12-17: Ledger eligibility is a positive marker (`ledgerDispatchCycleId`) written only
+  by the ledger claim. Any cycle leased without it is never sent.
+- 2026-12-17: Jobs queued before this release have no delivery cycle. They are cancelled
+  without sending when they come due, not adopted (owner decision still open).
+- 2026-12-17: REST mode keeps dispatching through the process-local mirror (leases and
+  ledger in one process). It is safe only as a single instance, which production requires.

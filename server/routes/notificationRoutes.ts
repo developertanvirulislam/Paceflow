@@ -33,8 +33,10 @@ import {
   evaluateDismissalRetry,
   type NotificationPreferencesRecord,
   processDueNotificationsBatch,
+  type ProcessDueResult,
   type SchedulableNotificationTask,
 } from '../notifications/notificationScheduler.ts';
+import { shouldRunBackgroundNotificationDispatcher } from '../notifications/notificationDispatchConfig.ts';
 import {
   FirestoreNotificationStore,
   makeQueueDocId,
@@ -50,6 +52,21 @@ export interface NotificationRouterDeps {
   tokenVerifier?: TokenVerifier;
   store?: NotificationStore;
   webPushSender?: WebPushSender;
+  /** Production accepts only the cron secret on process-due (default: NODE_ENV). */
+  isProduction?: boolean;
+  /** Whether this deployment may dispatch at all (default: the background dispatcher gate). */
+  isDispatchEnabled?: () => boolean;
+}
+
+function emptyProcessDueResult(): ProcessDueResult {
+  return { checked: 0, sent: 0, cancelled: 0, deferred: 0, failed: 0, expiredSubscriptionsRemoved: 0 };
+}
+
+/** Constant-time comparison of a provided secret with the configured one. */
+function secretsMatch(provided: string, expected: string): boolean {
+  const a = crypto.createHash('sha256').update(provided).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
 }
 
 const subscribeSchema = z.object({
@@ -141,24 +158,45 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
 
   const router = express.Router();
 
+  const isProduction = deps.isProduction ?? process.env.NODE_ENV === 'production';
+  const isDispatchEnabled =
+    deps.isDispatchEnabled ??
+    (() => shouldRunBackgroundNotificationDispatcher(process.env, isProduction));
+
   const dispatchWorkerId = `notification-worker-${process.pid}-${crypto.randomUUID()}`;
-  const runDueProcessor = async (now = new Date()) => {
+  let warnedNoLedger = false;
+  const runDueProcessor = async (now = new Date()): Promise<ProcessDueResult> => {
+    // Fail closed: a store without a lease claim or a per-device delivery
+    // ledger never dispatches.
+    const ledger = store.getDeliveryLedger?.() ?? null;
+    const claimBackgroundJob = store.claimBackgroundJob?.bind(store);
+    if (!ledger || !claimBackgroundJob) {
+      if (!warnedNoLedger) {
+        warnedNoLedger = true;
+        console.warn(
+          '[Notifications] Dispatch refused: the notification store has no lease claim or per-device delivery ledger.'
+        );
+      }
+      return emptyProcessDueResult();
+    }
+    const renewBackgroundJobLease = store.renewBackgroundJobLease?.bind(store);
     const processingStartedAtMs = Date.now();
+    // The batch's logical `now` is stable for deterministic due/suppression
+    // decisions, but leases and ledger fences use the actual current time.
+    const leaseClock = () => new Date(now.getTime() + (Date.now() - processingStartedAtMs));
     const snap = await store.listDueDispatchSnapshot(now);
     return processDueNotificationsBatch({
       ...snap,
       now,
       sender: webPushSender,
-      onUpdateJob: (job, patch) => store.applyBackgroundJobUpdate(job, patch),
-      // The batch's logical `now` is stable for deterministic due/suppression
-      // decisions, but each lease must start when its job is actually claimed.
-      getClaimTime: () => new Date(now.getTime() + (Date.now() - processingStartedAtMs)),
-      claimJob: (job, claimNow) => store.claimBackgroundJob
-        ? store.claimBackgroundJob(job, dispatchWorkerId, claimNow, 90_000)
-        : Promise.resolve(job),
-      renewJobLease: (job) => store.renewBackgroundJobLease
-        ? store.renewBackgroundJobLease(job, dispatchWorkerId, new Date(), 90_000)
-        : Promise.resolve(true),
+      ledger,
+      // Terminal updates are fenced by the same clock that claimed the lease.
+      onUpdateJob: (job, patch) => store.applyBackgroundJobUpdate(job, patch, leaseClock()),
+      getClaimTime: leaseClock,
+      claimJob: (job, claimNow) => claimBackgroundJob(job, dispatchWorkerId, claimNow, 90_000),
+      renewJobLease: renewBackgroundJobLease
+        ? (job) => renewBackgroundJobLease(job, dispatchWorkerId, leaseClock(), 90_000)
+        : undefined,
       onDeactivateSubscription: (sub) => store.deactivateBackgroundSubscription(sub),
     });
   };
@@ -917,32 +955,54 @@ export function createNotificationRouter(deps: NotificationRouterDeps = {}): {
     }
   });
 
-  // Trigger due notifications (cron worker via x-cron-secret OR authenticated user flush)
+  // Trigger due notifications for every user: a cron worker with the
+  // x-cron-secret header or, outside production only, any signed-in user.
+  // It obeys the same deployment gate as the background dispatcher.
   router.post('/process-due', async (req, res) => {
     const configuredSecret = String(process.env.NOTIFICATION_CRON_SECRET || '').trim();
     const headerSecret = String(req.header('x-cron-secret') || '').trim();
+    let scope: 'all' | 'user_trigger';
 
-    if (configuredSecret && headerSecret && headerSecret === configuredSecret) {
-      const result = await runDueProcessor();
-      res.json({ status: 'ok', scope: 'all', ...result });
+    if (configuredSecret && headerSecret && secretsMatch(headerSecret, configuredSecret)) {
+      scope = 'all';
+    } else if (isProduction) {
+      // A signed-in user must never be able to start dispatch for every user
+      // (or a second dispatcher beside the gated one) in production.
+      res.status(401).json({ error: 'A valid cron secret is required.', code: 'unauthorized' });
       return;
+    } else {
+      const authHeader = req.header('authorization') || '';
+      const match = authHeader.match(/^Bearer\s+(.+)$/i);
+      if (!match?.[1]) {
+        res.status(401).json({ error: 'Authentication or valid cron secret required.', code: 'unauthorized' });
+        return;
+      }
+      try {
+        const verifier = deps.tokenVerifier ?? verifyFirebaseIdToken;
+        await verifier(match[1]);
+      } catch {
+        res.status(401).json({ error: 'Invalid authentication token.', code: 'unauthorized' });
+        return;
+      }
+      scope = 'user_trigger';
     }
 
-    // Fallback: verify user token so logged-in clients can also trigger a flush of due alerts
-    const authHeader = req.header('authorization') || '';
-    const match = authHeader.match(/^Bearer\s+(.+)$/i);
-    if (!match?.[1]) {
-      res.status(401).json({ error: 'Authentication or valid cron secret required.', code: 'unauthorized' });
+    if (!isDispatchEnabled()) {
+      res.status(503).json({
+        error: 'Notification dispatch is disabled on this deployment.',
+        code: 'dispatch_disabled',
+      });
       return;
     }
 
     try {
-      const verifier = deps.tokenVerifier ?? verifyFirebaseIdToken;
-      await verifier(match[1]);
       const result = await runDueProcessor();
-      res.json({ status: 'ok', scope: 'user_trigger', ...result });
-    } catch {
-      res.status(401).json({ error: 'Invalid authentication token.', code: 'unauthorized' });
+      res.json({ status: 'ok', scope, ...result });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to process due notifications.',
+        code: 'server_error',
+      });
     }
   });
 

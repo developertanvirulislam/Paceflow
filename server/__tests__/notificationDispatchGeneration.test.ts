@@ -122,15 +122,15 @@ test('a dispatch retry stays in the same cycle even if the patch names another',
     lastError: 'Push status 503',
     dispatchGeneration: 9,
     dispatchCycleId: FOREIGN_CYCLE_ID,
-    nonLedgerDispatchCycleId: undefined,
+    ledgerDispatchCycleId: undefined,
   }, now);
   const after = await stored(store, job.id);
   assert.equal(after?.attempts, 1);
   assert.equal(after?.triggerAtIso, '2026-12-17T03:02:30.000Z');
   assert.equal(after?.dispatchGeneration, 1);
   assert.equal(after?.dispatchCycleId, job.dispatchCycleId);
-  // The patch cannot clear the non-ledger claim marker either.
-  assert.equal(after?.nonLedgerDispatchCycleId, job.dispatchCycleId);
+  // The patch cannot clear the ledger claim marker either.
+  assert.equal(after?.ledgerDispatchCycleId, job.dispatchCycleId);
 });
 
 test('a worker from the previous cycle cannot renew, update or finalize the new one', async () => {
@@ -181,25 +181,40 @@ test('the current cycle\'s worker still renews and finalizes normally', async ()
   assert.equal((await stored(store, snoozed.id))?.status, 'sent');
 });
 
-test('a non-ledger claim stamps its cycle, and rewrites cannot set or erase the marker', async () => {
+test('the ledger claim stamps its cycle, and rewrites cannot plant or erase the marker', async () => {
   const store = new InMemoryNotificationStore();
   const job = await store.createOrUpdateQueueItem(authUser, snoozeJob({ status: 'scheduled', triggerAtIso: '2026-12-17T03:00:00.000Z' }));
-  assert.equal(job.nonLedgerDispatchCycleId, undefined);
-  // A caller cannot plant a marker.
-  const planted = await store.createOrUpdateQueueItem(authUser, { ...job, nonLedgerDispatchCycleId: FOREIGN_CYCLE_ID });
-  assert.equal(planted.nonLedgerDispatchCycleId, undefined);
+  assert.equal(job.ledgerDispatchCycleId, undefined);
+  // A caller cannot plant a marker, not even one naming the current cycle.
+  const planted = await store.createOrUpdateQueueItem(authUser, { ...job, ledgerDispatchCycleId: job.dispatchCycleId });
+  assert.equal(planted.ledgerDispatchCycleId, undefined);
 
   const claimed = await store.claimBackgroundJob(job, 'worker-a', new Date('2026-12-17T03:00:30.000Z'), 90_000);
   assert.ok(claimed);
-  assert.equal((await stored(store, job.id))?.nonLedgerDispatchCycleId, job.dispatchCycleId);
+  assert.equal(claimed.ledgerDispatchCycleId, job.dispatchCycleId);
+  assert.equal((await stored(store, job.id))?.ledgerDispatchCycleId, job.dispatchCycleId);
 
   // A caller spreading an older record (without the marker) cannot erase it.
   const marked = await store.createOrUpdateQueueItem(authUser, { ...job, actionTaken: 'start' });
-  assert.equal(marked.nonLedgerDispatchCycleId, job.dispatchCycleId);
-  // A new cycle keeps the old marker, which no longer matches the new cycle id.
+  assert.equal(marked.ledgerDispatchCycleId, job.dispatchCycleId);
+  // A new cycle keeps the old marker, which no longer names the current cycle.
   const resnoozed = await store.createOrUpdateQueueItem(authUser, snoozeJob({ triggerAtIso: '2026-12-17T04:00:00.000Z' }));
-  assert.equal(resnoozed.nonLedgerDispatchCycleId, job.dispatchCycleId);
+  assert.equal(resnoozed.ledgerDispatchCycleId, job.dispatchCycleId);
   assert.notEqual(resnoozed.dispatchCycleId, job.dispatchCycleId);
+  // ...and the new cycle is claimed and marked afresh.
+  const reclaimed = await store.claimBackgroundJob(resnoozed, 'worker-a', new Date('2026-12-17T04:00:30.000Z'), 90_000);
+  assert.equal(reclaimed?.ledgerDispatchCycleId, resnoozed.dispatchCycleId);
+});
+
+test('legacy jobs are leased by the claim but never marked for the ledger', async () => {
+  const store = new InMemoryNotificationStore();
+  const job = await store.createOrUpdateQueueItem(authUser, snoozeJob({ status: 'scheduled', triggerAtIso: '2026-12-17T03:00:00.000Z' }));
+  const legacy = { ...job, dispatchGeneration: undefined, dispatchCycleId: undefined };
+  await store.restoreQueueItem(authUser, legacy, legacy);
+  const claimed = await store.claimBackgroundJob(legacy, 'worker-a', new Date('2026-12-17T03:00:30.000Z'), 90_000);
+  assert.ok(claimed?.dispatchLeaseToken);
+  assert.equal(claimed?.ledgerDispatchCycleId, undefined);
+  assert.equal((await stored(store, job.id))?.ledgerDispatchCycleId, undefined);
 });
 
 test('legacy jobs stay legacy until a rewrite starts a new cycle', async () => {
@@ -365,7 +380,8 @@ test('[firestore] upsert stamps new documents and starts a new cycle on snooze, 
 
   const claim = await claimedFromFirestore(store, documents, created.id, 'worker-a', new Date('2026-12-17T03:00:30.000Z'));
   assert.ok(claim);
-  assert.equal(documents.get(queuePath(created.id))!.nonLedgerDispatchCycleId, doc1.dispatchCycleId);
+  assert.equal(claim.ledgerDispatchCycleId, doc1.dispatchCycleId);
+  assert.equal(documents.get(queuePath(created.id))!.ledgerDispatchCycleId, doc1.dispatchCycleId);
 
   const snoozed = await store.createOrUpdateQueueItem(authUser, snoozeJob({ triggerAtIso: '2026-12-17T03:00:40.000Z' }));
   const doc2 = documents.get(queuePath(created.id))!;
@@ -376,7 +392,7 @@ test('[firestore] upsert stamps new documents and starts a new cycle on snooze, 
   assert.equal('dispatchLeaseOwner' in doc2, false);
   assert.equal('dispatchLeaseExpiresAtIso' in doc2, false);
   // The marker names the old cycle only.
-  assert.equal(doc2.nonLedgerDispatchCycleId, doc1.dispatchCycleId);
+  assert.equal(doc2.ledgerDispatchCycleId, doc1.dispatchCycleId);
   assert.equal(snoozed.dispatchCycleId, doc2.dispatchCycleId);
   assert.equal((await mirror.getNotificationById(authUser, created.id))?.dispatchGeneration, 2);
 
@@ -385,6 +401,38 @@ test('[firestore] upsert stamps new documents and starts a new cycle on snooze, 
   const doc3 = documents.get(queuePath(created.id))!;
   assert.equal(doc3.dispatchGeneration, 2);
   assert.equal(doc3.dispatchCycleId, doc2.dispatchCycleId);
+});
+
+test('[firestore] a cycle leased by a dispatcher without a ledger is claimed but never marked', async () => {
+  const { db, documents } = createFakeAdminDb();
+  const { store } = createFirestoreStore(db);
+  const created = await store.createOrUpdateQueueItem(authUser, snoozeJob({
+    status: 'scheduled',
+    triggerAtIso: '2026-12-17T03:00:00.000Z',
+  }));
+  // An older build claimed this cycle (lease fields, no marker) and crashed.
+  documents.set(queuePath(created.id), {
+    ...documents.get(queuePath(created.id)),
+    dispatchLeaseOwner: 'pre-ledger-worker',
+    dispatchLeaseToken: 'pre-ledger-lease',
+    dispatchLeaseExpiresAtIso: '2026-12-17T03:00:10.000Z',
+  });
+  const claim = await claimedFromFirestore(store, documents, created.id, 'worker-a', new Date('2026-12-17T03:00:30.000Z'));
+  assert.ok(claim?.dispatchLeaseToken);
+  assert.notEqual(claim?.ledgerDispatchCycleId, created.dispatchCycleId);
+  assert.equal(documents.get(queuePath(created.id))!.ledgerDispatchCycleId, undefined);
+  // The ledger refuses the cycle for good.
+  const ledger = store.getDeliveryLedger();
+  const identity = {
+    ownerId: authUser.uid,
+    id: created.id,
+    idempotencyKey: created.idempotencyKey,
+    scheduleRevision: created.scheduleRevision,
+    dispatchGeneration: created.dispatchGeneration!,
+    dispatchCycleId: created.dispatchCycleId!,
+    dispatchLeaseToken: claim!.dispatchLeaseToken,
+  };
+  assert.equal(await ledger.initializePendingAttempts(identity, ['sub_a'], '2026-12-17T03:00:31.000Z'), false);
 });
 
 test('[firestore] a worker from the previous cycle cannot renew, update or finalize the new one', async () => {

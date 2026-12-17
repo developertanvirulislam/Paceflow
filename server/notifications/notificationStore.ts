@@ -21,13 +21,20 @@ import {
   type TaskSessionRecord,
 } from './notificationScheduler.ts';
 import {
+  isLedgerEligibleCycle,
   isSameDispatchCycle,
-  NON_LEDGER_DISPATCH_FIELD,
+  LEDGER_DISPATCH_FIELD,
   nextDispatchCycle,
   readDispatchCycleId,
   readDispatchGeneration,
   type DispatchCycleDecision,
+  type NotificationDeliveryLedgerPort,
 } from './notificationDeliveryLedger.ts';
+import { FirestoreNotificationDeliveryLedgerStore } from './firestoreNotificationDeliveryLedgerStore.ts';
+import {
+  InMemoryNotificationDeliveryLedgerStore,
+  type InMemoryDeliveryLedgerSnapshot,
+} from './inMemoryNotificationDeliveryLedgerStore.ts';
 
 type CycleFields = Pick<DispatchCycleDecision, 'dispatchGeneration' | 'dispatchCycleId'>;
 
@@ -58,17 +65,17 @@ function withDispatchCycle(
   const {
     dispatchGeneration: _g,
     dispatchCycleId: _c,
-    nonLedgerDispatchCycleId: _m,
+    ledgerDispatchCycleId: _m,
     ...rest
   } = record;
   const out: Record<string, unknown> = { ...rest };
   if (cycle.startsNewCycle) {
     for (const field of DISPATCH_LEASE_FIELDS) delete out[field];
   }
-  // The non-ledger claim marker is owned by claimBackgroundJob: a rewrite never
-  // sets or clears it, so a caller spreading an older record cannot erase it.
-  const marker = existing?.nonLedgerDispatchCycleId;
-  if (marker !== undefined) out.nonLedgerDispatchCycleId = marker;
+  // The ledger claim marker is owned by claimBackgroundJob: a rewrite never
+  // sets or clears it, so a caller can never plant it on a cycle it names.
+  const marker = existing?.ledgerDispatchCycleId;
+  if (marker !== undefined) out.ledgerDispatchCycleId = marker;
   if (cycle.dispatchGeneration !== undefined) out.dispatchGeneration = cycle.dispatchGeneration;
   if (cycle.dispatchCycleId !== undefined) out.dispatchCycleId = cycle.dispatchCycleId;
   return out as unknown as NotificationQueueRecord;
@@ -175,6 +182,11 @@ export interface NotificationStore {
     now: Date,
     leaseMs: number
   ): Promise<boolean>;
+  /**
+   * The per-device delivery ledger that fences this store's background
+   * dispatch. A store without one cannot dispatch: the processor refuses.
+   */
+  getDeliveryLedger?(): NotificationDeliveryLedgerPort | null;
   listDueDispatchSnapshot(now?: Date): NotificationDispatchSnapshot | Promise<NotificationDispatchSnapshot>;
   applyBackgroundJobUpdate(
     job: NotificationQueueRecord,
@@ -217,6 +229,8 @@ interface RuntimeCacheFileData {
   sleepSchedules: Record<string, SleepScheduleDay[]>;
   sleepOverrides: Record<string, SleepOverride[]>;
   sessions: Record<string, TaskSessionRecord[]>;
+  /** Per-device delivery ledger of the in-memory store (and the REST-mode mirror). */
+  deliveryLedger: InMemoryDeliveryLedgerSnapshot;
 }
 
 function isRuntimeCacheRecord(value: unknown): value is Record<string, unknown> {
@@ -259,12 +273,14 @@ function emptyRuntimeData(): RuntimeCacheFileData {
     sleepSchedules: {},
     sleepOverrides: {},
     sessions: {},
+    deliveryLedger: {},
   };
 }
 
 export class InMemoryNotificationStore implements NotificationStore {
   private data: RuntimeCacheFileData = emptyRuntimeData();
   private readonly persistPath?: string;
+  private deliveryLedger: InMemoryNotificationDeliveryLedgerStore = this.createDeliveryLedger({});
 
   constructor(persistPath?: string) {
     this.persistPath = persistPath;
@@ -301,7 +317,10 @@ export class InMemoryNotificationStore implements NotificationStore {
         sleepSchedules: readRuntimeCacheBucket(parsed, 'sleepSchedules', 'array-of-records'),
         sleepOverrides: readRuntimeCacheBucket(parsed, 'sleepOverrides', 'array-of-records'),
         sessions: readRuntimeCacheBucket(parsed, 'sessions', 'array-of-records'),
+        deliveryLedger: readRuntimeCacheBucket(parsed, 'deliveryLedger', 'record'),
       };
+      // Validates every ledger record: a malformed ledger refuses to start.
+      this.deliveryLedger = this.createDeliveryLedger(this.data.deliveryLedger);
     } catch (err) {
       throw new Error(
         `Failed to load notification runtime cache at "${this.persistPath}". Refusing to start with empty notification state.`,
@@ -339,6 +358,39 @@ export class InMemoryNotificationStore implements NotificationStore {
         { cause: this.persistenceError }
       );
     }
+  }
+
+  /**
+   * The per-device ledger shares the runtime cache with the queue: a ledger
+   * change is reported only after the whole cache was saved, and a failed save
+   * restores the previous ledger snapshot. Lease checks read the same
+   * in-process queue records the claims write, so a claim and the ledger
+   * operations it fences share one atomic domain. Single process only.
+   */
+  private createDeliveryLedger(initial: InMemoryDeliveryLedgerSnapshot) {
+    return new InMemoryNotificationDeliveryLedgerStore(
+      {
+        getJob: (ownerId, jobId) =>
+          (this.data.queue[ownerId] ?? []).find((item) => item.id === jobId) as unknown as
+            | Record<string, unknown>
+            | undefined,
+        persist: (snapshot) => {
+          const previous = this.data.deliveryLedger;
+          this.data.deliveryLedger = snapshot;
+          try {
+            this.saveToDisk();
+          } catch (error) {
+            this.data.deliveryLedger = previous;
+            throw error;
+          }
+        },
+      },
+      initial
+    );
+  }
+
+  getDeliveryLedger(): NotificationDeliveryLedgerPort {
+    return this.deliveryLedger;
   }
 
   // Allow tests to seed tasks cleanly
@@ -718,19 +770,24 @@ export class InMemoryNotificationStore implements NotificationStore {
 
     const token = crypto.randomUUID();
     const expiresAtIso = new Date(now.getTime() + leaseMs).toISOString();
+    // The ledger claim stamps only a cycle that no other kind of dispatcher
+    // ever claimed (isLedgerEligibleCycle). An ineligible job is still leased,
+    // so exactly one worker finalizes it, but it carries no marker: no ledger
+    // operation will accept it, so it is never sent.
     const cycleId = readDispatchCycleId(current.dispatchCycleId);
-    list[idx] = {
+    const ledgerEligible =
+      Boolean(cycleId) && isLedgerEligibleCycle(current as unknown as Record<string, unknown>);
+    const claimed = {
       ...current,
       dispatchLeaseOwner: workerId,
       dispatchLeaseToken: token,
       dispatchLeaseExpiresAtIso: expiresAtIso,
-      // This is the non-ledger dispatch path: the ledger must never take over
-      // a cycle it claimed (see wasClaimedOutsideLedger).
-      ...(cycleId ? { [NON_LEDGER_DISPATCH_FIELD]: cycleId } : {}),
+      ...(ledgerEligible ? { [LEDGER_DISPATCH_FIELD]: cycleId } : {}),
     } as NotificationQueueRecord;
+    list[idx] = claimed;
     this.data.queue[job.ownerId] = list;
     this.saveToDisk();
-    return { ...current, dispatchLeaseToken: token };
+    return { ...claimed };
   }
 
   async renewBackgroundJobLease(
@@ -836,7 +893,7 @@ export class InMemoryNotificationStore implements NotificationStore {
       const {
         dispatchGeneration: _ignoredGeneration,
         dispatchCycleId: _ignoredCycleId,
-        nonLedgerDispatchCycleId: _ignoredMarker,
+        ledgerDispatchCycleId: _ignoredMarker,
         ...cyclePatch
       } = patch;
       const updated = {
@@ -974,6 +1031,7 @@ export class FirestoreNotificationStore implements NotificationStore {
   private readonly useAdminSdk: boolean;
   private adminDb: Firestore | null = null;
   private readonly runtimeMirror: InMemoryNotificationStore;
+  private firestoreDeliveryLedger: FirestoreNotificationDeliveryLedgerStore | null = null;
 
   constructor(
     cachePath = DEFAULT_RUNTIME_CACHE_PATH,
@@ -991,6 +1049,20 @@ export class FirestoreNotificationStore implements NotificationStore {
       this.adminDb = getFirestore(getFirebaseAdminApp(), this.databaseId);
     }
     this.runtimeMirror = new InMemoryNotificationStore(cachePath);
+  }
+
+  /**
+   * The ledger that fences this store's background dispatch: Firestore Admin
+   * transactions when the Admin SDK is configured. Without it (REST mode),
+   * claims, leases and terminal updates already run only on the process-local
+   * runtime mirror, so the ledger is the mirror's too: one atomic domain that
+   * holds only within a single process (the production dispatch gate refuses
+   * anything else).
+   */
+  getDeliveryLedger(): NotificationDeliveryLedgerPort {
+    if (!this.adminDb) return this.runtimeMirror.getDeliveryLedger();
+    this.firestoreDeliveryLedger ??= new FirestoreNotificationDeliveryLedgerStore(this.adminDb);
+    return this.firestoreDeliveryLedger;
   }
 
   private async restGetDoc(authUser: AuthenticatedFirebaseUser, relPath: string) {
@@ -1875,13 +1947,15 @@ export class FirestoreNotificationStore implements NotificationStore {
       const currentLeaseExpiry = Date.parse(String(data.dispatchLeaseExpiresAtIso ?? ''));
       if (Number.isFinite(currentLeaseExpiry) && currentLeaseExpiry > now.getTime()) return null;
 
+      // As in the in-memory store: only an eligible cycle gets the ledger
+      // marker, in the same write as the lease.
       const cycleId = readDispatchCycleId(data.dispatchCycleId);
+      const ledgerEligible = Boolean(cycleId) && isLedgerEligibleCycle(data);
       transaction.update(docRef, {
         dispatchLeaseOwner: workerId,
         dispatchLeaseToken: token,
         dispatchLeaseExpiresAtIso: expiresAtIso,
-        // Non-ledger dispatch path: see wasClaimedOutsideLedger.
-        ...(cycleId ? { [NON_LEDGER_DISPATCH_FIELD]: cycleId } : {}),
+        ...(ledgerEligible ? { [LEDGER_DISPATCH_FIELD]: cycleId } : {}),
         updatedAt: FieldValue.serverTimestamp(),
       });
       return {
@@ -1894,7 +1968,11 @@ export class FirestoreNotificationStore implements NotificationStore {
         ...(data.updatedAtIso !== undefined || data.updatedAt !== undefined
           ? { updatedAtIso: firestoreTimestampToIso(data.updatedAtIso ?? data.updatedAt) }
           : {}),
+        dispatchLeaseOwner: workerId,
         dispatchLeaseToken: token,
+        dispatchLeaseExpiresAtIso: expiresAtIso,
+        // The committed marker, never one the caller's candidate carried.
+        ledgerDispatchCycleId: ledgerEligible ? cycleId : readDispatchCycleId(data[LEDGER_DISPATCH_FIELD]),
       } as NotificationQueueRecord;
     });
   }
@@ -2046,7 +2124,7 @@ export class FirestoreNotificationStore implements NotificationStore {
           if (
             key === 'dispatchGeneration' ||
             key === 'dispatchCycleId' ||
-            key === NON_LEDGER_DISPATCH_FIELD
+            key === LEDGER_DISPATCH_FIELD
           ) continue;
           firestorePatch[key] = value === undefined ? FieldValue.delete() : value;
         }

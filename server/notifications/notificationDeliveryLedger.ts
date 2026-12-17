@@ -74,9 +74,8 @@ export interface NotificationDeliveryLedgerPort {
    * cycles are kept and never consulted.
    *
    * A stamped generation or cycle id is never proof that a job has not been
-   * sent: the current (non-ledger) dispatcher stamps the cycle it claims in
-   * `nonLedgerDispatchCycleId`, and every ledger operation refuses that cycle
-   * for good (see isDeliveryLeaseValid).
+   * sent: only a cycle the ledger claim stamped in `ledgerDispatchCycleId`
+   * qualifies (see isLedgerEligibleCycle and isDeliveryLeaseValid).
    */
   initializePendingAttempts(
     job: DeliveryLedgerJobIdentity,
@@ -264,18 +263,64 @@ export function buildDeliveryKey(
 }
 
 /**
- * Field the non-ledger dispatch path writes, on claim, with the cycle id it
- * claimed. Until scheduler integration (Phase 3) ships, every dispatch is a
- * non-ledger dispatch, so no cycle it touched can ever start a ledger.
+ * Field the ledger claim (claimBackgroundJob) writes next to the dispatch
+ * lease: the id of the cycle it claimed for per-device dispatch. Every ledger
+ * operation requires it to name the job's current cycle. A stamped generation
+ * or cycle id alone is never proof of ledger dispatch, and a cycle that some
+ * other dispatcher claimed first (an older build that keeps no per-device
+ * record) is never taken over.
  */
-export const NON_LEDGER_DISPATCH_FIELD = 'nonLedgerDispatchCycleId';
+export const LEDGER_DISPATCH_FIELD = 'ledgerDispatchCycleId';
 
-/** True when the stored job's current cycle was claimed outside the ledger. */
-export function wasClaimedOutsideLedger(storedJob: Record<string, unknown>): boolean {
-  const marker = storedJob[NON_LEDGER_DISPATCH_FIELD];
-  if (marker === undefined) return false;
-  // A malformed marker is treated as a claim: fail closed.
-  return !isValidDispatchCycleId(marker) || marker === storedJob.dispatchCycleId;
+const DISPATCH_LEASE_FIELD_NAMES = [
+  'dispatchLeaseOwner',
+  'dispatchLeaseToken',
+  'dispatchLeaseExpiresAtIso',
+] as const;
+
+/** True when the stored job's current cycle was claimed by the ledger dispatcher. */
+export function isLedgerClaimedCycle(storedJob: Record<string, unknown>): boolean {
+  const marker = storedJob[LEDGER_DISPATCH_FIELD];
+  return isValidDispatchCycleId(marker) && marker === storedJob.dispatchCycleId;
+}
+
+/**
+ * Whether the ledger claim may stamp (or re-claim) the stored job's current
+ * cycle. It needs a valid cycle identity, and the cycle must never have been
+ * claimed by a dispatcher that keeps no per-device record: lease fields without
+ * a matching ledger marker mean such a claim, which may already have sent. A
+ * malformed marker fails closed. A cycle the ledger already claimed stays
+ * eligible, so a later worker can recover it once the earlier lease expires.
+ */
+export function isLedgerEligibleCycle(storedJob: Record<string, unknown>): boolean {
+  if (readDispatchGeneration(storedJob.dispatchGeneration) === undefined) return false;
+  const cycleId = readDispatchCycleId(storedJob.dispatchCycleId);
+  if (!cycleId) return false;
+  const marker = storedJob[LEDGER_DISPATCH_FIELD];
+  if (marker !== undefined && !isValidDispatchCycleId(marker)) return false;
+  if (marker === cycleId) return true;
+  return DISPATCH_LEASE_FIELD_NAMES.every((field) => storedJob[field] === undefined);
+}
+
+/** The ledger identity of a queue job (0 / '' for a legacy job without a cycle). */
+export function ledgerIdentityOf(job: {
+  ownerId: string;
+  id: string;
+  idempotencyKey: string;
+  scheduleRevision: number;
+  dispatchGeneration?: unknown;
+  dispatchCycleId?: unknown;
+  dispatchLeaseToken?: string;
+}): DeliveryLedgerJobIdentity {
+  return {
+    ownerId: job.ownerId,
+    id: job.id,
+    idempotencyKey: job.idempotencyKey,
+    scheduleRevision: job.scheduleRevision,
+    dispatchGeneration: readDispatchGeneration(job.dispatchGeneration) ?? 0,
+    dispatchCycleId: readDispatchCycleId(job.dispatchCycleId) ?? '',
+    dispatchLeaseToken: job.dispatchLeaseToken,
+  };
 }
 
 /** The job identity has a usable cycle: generation >= 1 and a valid cycle id. */
@@ -316,9 +361,9 @@ export function isDeliveryLeaseValid(
   if (!storedJob || !leaseToken || !isValidIso(nowIso)) return false;
   // Ledger operations need a real cycle: legacy or inconsistent identities fail closed.
   if (!hasValidDispatchCycle(job)) return false;
-  // A cycle the non-ledger dispatcher ever claimed may already have been sent,
-  // whatever its attempt count says: the ledger never takes it over.
-  if (wasClaimedOutsideLedger(storedJob)) return false;
+  // Only a cycle the ledger claim stamped: a cycle claimed by any other
+  // dispatcher may already have been sent, whatever its attempt count says.
+  if (!isLedgerClaimedCycle(storedJob)) return false;
   const expiry = Date.parse(String(storedJob.dispatchLeaseExpiresAtIso ?? ''));
   return (
     storedJob.dispatchLeaseToken === leaseToken &&

@@ -15,9 +15,11 @@ import {
   isSameDispatchCycle,
   isValidDeliveryKey,
   isValidDispatchCycleId,
-  NON_LEDGER_DISPATCH_FIELD,
+  isLedgerClaimedCycle,
+  isLedgerEligibleCycle,
+  LEDGER_DISPATCH_FIELD,
+  ledgerIdentityOf,
   nextDispatchCycle,
-  wasClaimedOutsideLedger,
   parseDeliveryAttempt,
   validateSubscriptionIds,
 } from '../notifications/notificationDeliveryLedger.ts';
@@ -221,6 +223,7 @@ test('lease fence requires the same token, an unexpired lease, a dispatchable st
     dispatchCycleId: C1,
     dispatchLeaseToken: 'lease-1',
     dispatchLeaseExpiresAtIso: '2026-12-17T04:01:30.000Z',
+    [LEDGER_DISPATCH_FIELD]: C1,
   };
   assert.equal(buildDeliveryKey(identity), `idem#r2#g4#c${C1}`);
   assert.equal(isDeliveryLeaseValid(stored, identity, 'lease-1', time), true);
@@ -240,10 +243,11 @@ test('lease fence requires the same token, an unexpired lease, a dispatchable st
   assert.equal(isDeliveryLeaseValid({ ...stored, dispatchGeneration: undefined, dispatchCycleId: undefined }, { ...identity, dispatchGeneration: 0, dispatchCycleId: '' }, 'lease-1', time), false);
   assert.equal(isDeliveryLeaseValid({ ...stored, dispatchCycleId: undefined }, identity, 'lease-1', time), false);
   assert.equal(isDeliveryLeaseValid(stored, { ...identity, dispatchCycleId: 'C1' }, 'lease-1', time), false);
-  // A cycle the non-ledger dispatcher claimed is refused for good.
-  assert.equal(isDeliveryLeaseValid({ ...stored, [NON_LEDGER_DISPATCH_FIELD]: C1 }, identity, 'lease-1', time), false);
-  assert.equal(isDeliveryLeaseValid({ ...stored, [NON_LEDGER_DISPATCH_FIELD]: 'junk' }, identity, 'lease-1', time), false);
-  assert.equal(isDeliveryLeaseValid({ ...stored, [NON_LEDGER_DISPATCH_FIELD]: C2 }, identity, 'lease-1', time), true);
+  // Only a cycle the ledger claim stamped: a missing, foreign or malformed
+  // marker means another dispatcher's claim, refused for good.
+  assert.equal(isDeliveryLeaseValid({ ...stored, [LEDGER_DISPATCH_FIELD]: undefined }, identity, 'lease-1', time), false);
+  assert.equal(isDeliveryLeaseValid({ ...stored, [LEDGER_DISPATCH_FIELD]: C2 }, identity, 'lease-1', time), false);
+  assert.equal(isDeliveryLeaseValid({ ...stored, [LEDGER_DISPATCH_FIELD]: 'junk' }, identity, 'lease-1', time), false);
 });
 
 test('isSameDispatchCycle matches identity, revision, generation and cycle id together', () => {
@@ -264,11 +268,47 @@ test('isSameDispatchCycle matches identity, revision, generation and cycle id to
   assert.equal(isSameDispatchCycle({ ...legacy, dispatchCycleId: C1 }, { ...legacy, dispatchCycleId: C1 }), false);
 });
 
-test('a non-ledger claim marker blocks only the cycle it names', () => {
-  assert.equal(wasClaimedOutsideLedger({ dispatchCycleId: C1 }), false);
-  assert.equal(wasClaimedOutsideLedger({ dispatchCycleId: C1, [NON_LEDGER_DISPATCH_FIELD]: C1 }), true);
-  assert.equal(wasClaimedOutsideLedger({ dispatchCycleId: C2, [NON_LEDGER_DISPATCH_FIELD]: C1 }), false);
-  assert.equal(wasClaimedOutsideLedger({ dispatchCycleId: C1, [NON_LEDGER_DISPATCH_FIELD]: '' }), true);
+test('the ledger marker counts only for the cycle it names', () => {
+  assert.equal(isLedgerClaimedCycle({ dispatchCycleId: C1 }), false);
+  assert.equal(isLedgerClaimedCycle({ dispatchCycleId: C1, [LEDGER_DISPATCH_FIELD]: C1 }), true);
+  assert.equal(isLedgerClaimedCycle({ dispatchCycleId: C2, [LEDGER_DISPATCH_FIELD]: C1 }), false);
+  assert.equal(isLedgerClaimedCycle({ dispatchCycleId: CA.toUpperCase(), [LEDGER_DISPATCH_FIELD]: CA.toUpperCase() }), false);
+});
+
+test('only an unclaimed or ledger-claimed cycle is eligible for the ledger claim', () => {
+  const fresh = { dispatchGeneration: 1, dispatchCycleId: C1 };
+  const lease = { dispatchLeaseOwner: 'w', dispatchLeaseToken: 't', dispatchLeaseExpiresAtIso: time };
+  assert.equal(isLedgerEligibleCycle(fresh), true);
+  // A crashed or expired ledger claim of this cycle can be recovered.
+  assert.equal(isLedgerEligibleCycle({ ...fresh, ...lease, [LEDGER_DISPATCH_FIELD]: C1 }), true);
+  // A marker of an earlier cycle does not matter once the lease is gone.
+  assert.equal(isLedgerEligibleCycle({ ...fresh, [LEDGER_DISPATCH_FIELD]: C2 }), true);
+  // Lease fields without a matching marker: another dispatcher claimed it.
+  assert.equal(isLedgerEligibleCycle({ ...fresh, ...lease }), false);
+  assert.equal(isLedgerEligibleCycle({ ...fresh, ...lease, [LEDGER_DISPATCH_FIELD]: C2 }), false);
+  assert.equal(isLedgerEligibleCycle({ ...fresh, dispatchLeaseToken: 't' }), false);
+  assert.equal(isLedgerEligibleCycle({ ...fresh, dispatchLeaseOwner: 'w' }), false);
+  // Malformed markers and legacy or half-stamped cycles fail closed.
+  assert.equal(isLedgerEligibleCycle({ ...fresh, [LEDGER_DISPATCH_FIELD]: 'junk' }), false);
+  assert.equal(isLedgerEligibleCycle({ dispatchCycleId: C1 }), false);
+  assert.equal(isLedgerEligibleCycle({ dispatchGeneration: 1 }), false);
+  assert.equal(isLedgerEligibleCycle({}), false);
+  assert.equal(isLedgerEligibleCycle({ dispatchGeneration: 1, dispatchCycleId: CA.toUpperCase() }), false);
+});
+
+test('ledgerIdentityOf maps legacy jobs to an identity every ledger operation refuses', () => {
+  const base = { ownerId: 'o', id: 'j', idempotencyKey: 'k', scheduleRevision: 2, dispatchLeaseToken: 'l' };
+  assert.deepEqual(ledgerIdentityOf({ ...base, dispatchGeneration: 3, dispatchCycleId: C1 }), {
+    ...base,
+    dispatchGeneration: 3,
+    dispatchCycleId: C1,
+  });
+  assert.deepEqual(ledgerIdentityOf(base), { ...base, dispatchGeneration: 0, dispatchCycleId: '' });
+  assert.deepEqual(ledgerIdentityOf({ ...base, dispatchGeneration: 1.5, dispatchCycleId: 'C1' }), {
+    ...base,
+    dispatchGeneration: 0,
+    dispatchCycleId: '',
+  });
 });
 
 const makeIds = (...ids: string[]) => {
