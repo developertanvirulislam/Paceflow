@@ -127,7 +127,8 @@ export class FirestoreNotificationDeliveryLedgerStore {
   async expireAttempt(
     job: DeliveryLedgerJobLease,
     subscriptionId: string,
-    claim: Pick<DeliveryAttemptClaim, 'attemptToken' | 'leaseToken'>,
+    attemptClaim: Pick<DeliveryAttemptClaim, 'attemptToken' | 'leaseToken'>,
+    activeLeaseToken: string,
     nowIso: string
   ): Promise<NotificationDeliveryAttempt | null> {
     const jobRef = this.jobRef(job);
@@ -137,9 +138,9 @@ export class FirestoreNotificationDeliveryLedgerStore {
       const attemptSnapshot = await transaction.get(attemptRef);
       if (!jobSnapshot.exists || !attemptSnapshot.exists) return null;
       const currentJob = jobSnapshot.data() as Record<string, unknown>;
-      if (!isValidLease(currentJob, claim.leaseToken, nowIso)) return null;
+      if (!isValidLease(currentJob, activeLeaseToken, nowIso)) return null;
       const current = attemptSnapshot.data() as NotificationDeliveryAttempt;
-      const next = expireDeliveryAttempt(current, claim, nowIso);
+      const next = expireDeliveryAttempt(current, attemptClaim, nowIso);
       if (!next) return null;
       transaction.set(attemptRef, next);
       return next;
