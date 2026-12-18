@@ -245,8 +245,14 @@ service cloud.firestore {
         );
     }
 
+    // Kept cheap on purpose: Firestore stops evaluating a request after 1000
+    // expressions and then denies it. The previous per-field form cost about
+    // that much for a plain task, so schedule writes with explanations or
+    // preferences were refused (PERMISSION_DENIED). Optional fields are read
+    // once with a valid default; nested maps are bounded by their allowed keys.
     function isValidDailyTask(data, userId) {
-      return data.keys().hasAll([
+      let keys = data.keys();
+      return keys.hasAll([
           'ownerId',
           'targetId',
           'monthKey',
@@ -263,7 +269,7 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        data.keys().hasOnly([
+        keys.hasOnly([
           'ownerId',
           'targetId',
           'monthKey',
@@ -310,51 +316,91 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
-        data.targetId is string && isValidId(data.targetId) &&
-        data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
-        data.dayDate is string && data.dayDate.size() == 10 && data.dayDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.ownerId == userId &&
+        isValidId(data.targetId) &&
+        data.monthKey is string && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+        data.dayDate is string && data.dayDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
         data.category in ['reading', 'skills', 'business', 'civic', 'personal', 'health'] &&
-        (!('environmentCategoryId' in data) || (data.environmentCategoryId is string && data.environmentCategoryId.size() >= 1 && data.environmentCategoryId.size() <= 64 && isValidId(data.environmentCategoryId))) &&
-        (!('subcategoryId' in data) || (data.subcategoryId is string && data.subcategoryId.size() >= 1 && data.subcategoryId.size() <= 64 && isValidId(data.subcategoryId))) &&
-        (!('subcategory' in data) || (data.subcategory is string && data.subcategory.size() <= 80)) &&
         data.plannedUnits is number && data.plannedUnits >= 0 && data.plannedUnits <= 10000 &&
         data.completedUnits is number && data.completedUnits >= 0 && data.completedUnits <= 10000 &&
         data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 40 &&
         data.estimatedMinutes is number && data.estimatedMinutes >= 5 && data.estimatedMinutes <= 720 &&
         data.timeBlock in ['morning', 'afternoon', 'evening', 'anytime'] &&
-        (!('scheduledTime' in data) || (data.scheduledTime is string && data.scheduledTime.size() == 5 && data.scheduledTime.matches('^[0-9]{2}:[0-9]{2}$'))) &&
-        (!('alarmEnabled' in data) || data.alarmEnabled is bool) &&
-        (!('priorityOrder' in data) || (data.priorityOrder is number && data.priorityOrder >= 0 && data.priorityOrder <= 10000)) &&
         data.isDone is bool &&
-        (!('status' in data) || data.status in ['pending', 'in_progress', 'partially_complete', 'unscheduled', 'done', 'cancelled']) &&
-        (!('actualStartTime' in data) || (data.actualStartTime is string && data.actualStartTime.size() <= 64)) &&
-        (!('scheduleRevision' in data) || (data.scheduleRevision is number && data.scheduleRevision >= 1 && data.scheduleRevision <= 100000)) &&
-        (!('dependsOnTaskIds' in data) || (data.dependsOnTaskIds is list && data.dependsOnTaskIds.size() <= 10 && (data.dependsOnTaskIds.size() == 0 || (data.dependsOnTaskIds[0] is string && data.dependsOnTaskIds[0].size() >= 1 && data.dependsOnTaskIds[0].size() <= 128)))) &&
-        (!('locked' in data) || data.locked is bool) &&
-        (!('priority' in data) || data.priority in ['critical', 'high', 'medium', 'low']) &&
-        (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() == 10 && data.dueDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
-        (!('energyRequirement' in data) || data.energyRequirement in ['deep_focus', 'moderate_focus', 'light', 'low_energy']) &&
-        (!('cognitiveIntensity' in data) || (data.cognitiveIntensity is number && data.cognitiveIntensity >= 1 && data.cognitiveIntensity <= 5)) &&
-        (!('preferredTimeOfDay' in data) || data.preferredTimeOfDay in ['morning', 'afternoon', 'evening', 'any']) &&
-        (!('flexibility' in data) || data.flexibility in ['fixed', 'flexible']) &&
-        (!('schedulingPreferences' in data) || isValidSchedulingPreferences(data.schedulingPreferences)) &&
-        (!('scheduleExplanation' in data) || isValidScheduleExplanation(data.scheduleExplanation)) &&
-        (!('splittable' in data) || data.splittable is bool) &&
-        (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
-        (!('notes' in data) || (data.notes is string && data.notes.size() <= 600)) &&
-        (!('measurementUnit' in data) || data.measurementUnit in ['minutes', 'hours', 'modules', 'units', 'chapters', 'pages', 'sessions', 'custom']) &&
-        (!('recurrence' in data) || isValidTaskRecurrence(data.recurrence)) &&
-        (!('modules' in data) || isValidTaskModules(data.modules)) &&
-        (!('isCustom' in data) || data.isCustom is bool) &&
-        (!('splitGroupId' in data) || isValidId(data.splitGroupId)) &&
-        (!('partIndex' in data) || (data.partIndex is number && data.partIndex >= 1 && data.partIndex <= 50)) &&
-        (!('partTotal' in data) || (data.partTotal is number && data.partTotal >= 1 && data.partTotal <= 50)) &&
-        (!('parentTaskId' in data) || isValidId(data.parentTaskId)) &&
         data.aiRationale is string && data.aiRationale.size() <= 400 &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt is timestamp &&
+        isValidDailyTaskOptionalFields(data) &&
+        isValidDailyTaskNestedFields(data);
+    }
+
+    function isValidDailyTaskOptionalFields(data) {
+      let envId = data.get('environmentCategoryId', 'none');
+      let subId = data.get('subcategoryId', 'none');
+      let subName = data.get('subcategory', '');
+      let time = data.get('scheduledTime', '00:00');
+      let order = data.get('priorityOrder', 0);
+      let startedAt = data.get('actualStartTime', '');
+      let revision = data.get('scheduleRevision', 1);
+      let deps = data.get('dependsOnTaskIds', []);
+      let due = data.get('dueDate', '2000-01-01');
+      let intensity = data.get('cognitiveIntensity', 1);
+      let description = data.get('description', '');
+      let notes = data.get('notes', '');
+      let splitGroupId = data.get('splitGroupId', 'none');
+      let partIndex = data.get('partIndex', 1);
+      let partTotal = data.get('partTotal', 1);
+      let parentTaskId = data.get('parentTaskId', 'none');
+      return envId is string && envId.size() >= 1 && envId.size() <= 64 &&
+        subId is string && subId.size() >= 1 && subId.size() <= 64 &&
+        subName is string && subName.size() <= 80 &&
+        time is string && time.matches('^[0-9]{2}:[0-9]{2}$') &&
+        data.get('alarmEnabled', true) is bool &&
+        order is number && order >= 0 && order <= 10000 &&
+        data.get('status', 'pending') in ['pending', 'in_progress', 'partially_complete', 'unscheduled', 'done', 'cancelled'] &&
+        startedAt is string && startedAt.size() <= 64 &&
+        revision is number && revision >= 1 && revision <= 100000 &&
+        deps is list && deps.size() <= 10 &&
+        data.get('locked', false) is bool &&
+        data.get('priority', 'medium') in ['critical', 'high', 'medium', 'low'] &&
+        due is string && due.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.get('energyRequirement', 'light') in ['deep_focus', 'moderate_focus', 'light', 'low_energy'] &&
+        intensity is number && intensity >= 1 && intensity <= 5 &&
+        data.get('preferredTimeOfDay', 'any') in ['morning', 'afternoon', 'evening', 'any'] &&
+        data.get('flexibility', 'flexible') in ['fixed', 'flexible'] &&
+        data.get('splittable', false) is bool &&
+        description is string && description.size() <= 600 &&
+        notes is string && notes.size() <= 600 &&
+        data.get('measurementUnit', 'units') in ['minutes', 'hours', 'modules', 'units', 'chapters', 'pages', 'sessions', 'custom'] &&
+        data.get('isCustom', false) is bool &&
+        splitGroupId is string && splitGroupId.size() >= 1 && splitGroupId.size() <= 128 &&
+        partIndex is number && partIndex >= 1 && partIndex <= 50 &&
+        partTotal is number && partTotal >= 1 && partTotal <= 50 &&
+        parentTaskId is string && parentTaskId.size() >= 1 && parentTaskId.size() <= 128;
+    }
+
+    function isValidDailyTaskNestedFields(data) {
+      let prefs = data.get('schedulingPreferences', {});
+      let explanation = data.get('scheduleExplanation', {'summary': '', 'appliedConstraints': []});
+      let recurrence = data.get('recurrence', {'frequency': 'none'});
+      let modules = data.get('modules', []);
+      return prefs is map &&
+        prefs.keys().hasOnly([
+          'workFrequency', 'selectedDays', 'specificDates', 'completionUrgency', 'deadlineDate',
+          'mustHappenDaily', 'cannotSkipConsecutiveDays', 'preferredTimeWindows', 'customTimeRange',
+          'timeFlexibility', 'excludedDays', 'mustHappenBeforeTargetId', 'mustHappenAfterTargetId',
+          'minSessionMinutes', 'maxSessionMinutes', 'requiredBreakMinutes', 'maxSessionsPerDay',
+          'customInstructions', 'preferenceSource'
+        ]) &&
+        explanation is map &&
+        explanation.keys().hasOnly(['preferenceMatch', 'summary', 'appliedConstraints', 'preferenceSource']) &&
+        explanation.get('summary', '') is string && explanation.get('summary', '').size() <= 400 &&
+        explanation.get('appliedConstraints', []) is list && explanation.get('appliedConstraints', []).size() <= 12 &&
+        recurrence is map &&
+        recurrence.keys().hasOnly(['frequency', 'interval', 'daysOfWeek', 'endDate']) &&
+        recurrence.get('frequency', 'none') in ['none', 'daily', 'weekdays', 'weekly', 'custom'] &&
+        modules is list && modules.size() <= 25;
     }
 
     function isValidSituationLog(data, userId) {
@@ -1774,81 +1820,54 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (
-            // Action: Complete or update daily task progress
-            incoming().diff(existing()).affectedKeys().hasOnly(['isDone', 'completedUnits', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['isDone', 'completedUnits', 'status', 'updatedAt']) ||
-            // Action: Start active execution session
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'actualStartTime', 'updatedAt']) ||
-            // Action: Update alarm schedule
-            incoming().diff(existing()).affectedKeys().hasOnly(['scheduledTime', 'alarmEnabled', 'updatedAt']) ||
-            // Action: Manual priority sequence sorting in Today Focus
-            incoming().diff(existing()).affectedKeys().hasOnly(['priorityOrder', 'updatedAt']) ||
-            // Action: Quick day/timeBlock/environment move
-            incoming().diff(existing()).affectedKeys().hasOnly(['dayDate', 'monthKey', 'timeBlock', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['environmentCategoryId', 'subcategory', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['environmentCategoryId', 'subcategoryId', 'subcategory', 'updatedAt']) ||
-            // Action: Reschedule time slot with revision bump
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'dayDate',
-              'monthKey',
-              'scheduledTime',
-              'timeBlock',
-              'estimatedMinutes',
-              'scheduleRevision',
-              'updatedAt'
-            ]) ||
-            // Action: Send to backlog or pull from backlog
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'isDone', 'dayDate', 'monthKey', 'scheduledTime', 'timeBlock', 'priorityOrder', 'scheduleRevision', 'updatedAt']) ||
-            // Action: Update modules / partial progress
-            incoming().diff(existing()).affectedKeys().hasOnly(['modules', 'completedUnits', 'plannedUnits', 'estimatedMinutes', 'isDone', 'status', 'updatedAt']) ||
-            // Action: Reschedule or full edit task
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'dayDate',
-              'monthKey',
-              'targetId',
-              'category',
-              'title',
-              'description',
-              'notes',
-              'measurementUnit',
-              'unitLabel',
-              'recurrence',
-              'modules',
-              'isCustom',
-              'environmentCategoryId',
-              'subcategoryId',
-              'subcategory',
-              'plannedUnits',
-              'completedUnits',
-              'estimatedMinutes',
-              'timeBlock',
-              'scheduledTime',
-              'alarmEnabled',
-              'priorityOrder',
-              'isDone',
-              'status',
-              'actualStartTime',
-              'scheduleRevision',
-              'dependsOnTaskIds',
-              'locked',
-              'priority',
-              'dueDate',
-              'energyRequirement',
-              'cognitiveIntensity',
-              'preferredTimeOfDay',
-              'flexibility',
-              'schedulingPreferences',
-              'scheduleExplanation',
-              'splittable',
-              'splitGroupId',
-              'partIndex',
-              'partTotal',
-              'parentTaskId',
-              'aiRationale',
-              'updatedAt'
-            ])
-          );
+          // One allow-list covers every task action (progress, start, alarm, reorder,
+          // move, backlog, modules, reschedule, full edit): each narrower list the
+          // UI uses is a subset of it. ownerId and createdAt are pinned above.
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'dayDate',
+            'monthKey',
+            'targetId',
+            'category',
+            'title',
+            'description',
+            'notes',
+            'measurementUnit',
+            'unitLabel',
+            'recurrence',
+            'modules',
+            'isCustom',
+            'environmentCategoryId',
+            'subcategoryId',
+            'subcategory',
+            'plannedUnits',
+            'completedUnits',
+            'estimatedMinutes',
+            'timeBlock',
+            'scheduledTime',
+            'alarmEnabled',
+            'priorityOrder',
+            'isDone',
+            'status',
+            'actualStartTime',
+            'scheduleRevision',
+            'dependsOnTaskIds',
+            'locked',
+            'priority',
+            'dueDate',
+            'energyRequirement',
+            'cognitiveIntensity',
+            'preferredTimeOfDay',
+            'flexibility',
+            'schedulingPreferences',
+            'scheduleExplanation',
+            'splittable',
+            'splitGroupId',
+            'partIndex',
+            'partTotal',
+            'parentTaskId',
+            'aiRationale',
+            'updatedAt'
+          ]);
         allow delete: if isVerifiedOwner(userId) && isValidId(taskId) &&
           exists(/databases/$(database)/documents/users/$(userId));
       }

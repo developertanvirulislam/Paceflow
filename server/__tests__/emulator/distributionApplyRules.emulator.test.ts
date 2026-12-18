@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { createDefaultSleepSchedule } from '../../../shared/sleepSchedule.ts';
 import { runDeterministicDistribution } from '../../distribution/orchestrator.ts';
 import {
@@ -243,93 +243,31 @@ test('apply writes with every optional task field pass firestore.rules', { skip 
   assert.deepEqual(failures, []);
 });
 
-// Diagnostic: which optional fields push a task over the rules' limits or fail
-// a rule. Logs a table; does not assert.
-test('diagnose: per-field rule outcome for task creates', { skip }, async () => {
-  const client = emulatorClient();
-  const user = { uid: UID, emailVerified: true, idToken: emulatorIdToken(UID) };
-  const tryWrite = async (data: Record<string, unknown>, id: string) => {
-    try {
-      await client.commitBatch(user as never, [{ kind: 'create', collection: 'tasks', docId: id, relPath: `users/${UID}/tasks/${id}`, data, ruleLookups: 2, withCreatedAt: true, withUpdatedAt: true }] as never);
-      return 'ok';
-    } catch {
-      return lastDeniedBody.includes('maximum of 1000') ? 'LIMIT' : 'DENIED';
-    }
-  };
-  const engine = runDeterministicDistribution(manualRequest()).tasks;
-  const samples: Array<[string, Record<string, unknown>]> = [
-    ['rich', createOps([richDraft(0)], 'drev_diag_rich')[0].data],
-    ...createOps(engine, 'drev_diag_engine').map((op, i) => [`engine${i}`, op.data] as [string, Record<string, unknown>]),
-  ];
-  const base = createOps([{ workKey: 'min', targetId: 'tgt_read', dayDate: DATES[0], title: 'Read', category: 'reading', plannedUnits: 1, unitLabel: 'pages', estimatedMinutes: 30, timeBlock: 'morning', aiRationale: '' } as unknown as DistributionDraftOutput], 'drev_diag_base')[0].data;
-  let n = 0;
-  const seenWhole = new Set<string>();
-  for (const [name, data] of samples) {
-    const whole = await tryWrite(data, `diag_${n++}`);
-    const sig = Object.keys(data).sort().join(',') + whole;
-    if (name !== 'rich' && seenWhole.has(sig)) continue;
-    seenWhole.add(sig);
-    const extras = Object.keys(data).filter((k) => !(k in base) || JSON.stringify(base[k]) !== JSON.stringify(data[k]));
-    const alone: string[] = [];
-    for (const k of extras) alone.push(`${k}=${await tryWrite({ ...base, [k]: data[k] }, `diag_${n++}`)}`);
-    const without: string[] = [];
-    for (const k of extras) {
-      const copy = { ...data };
-      if (k in base) copy[k] = base[k];
-      else delete copy[k];
-      without.push(`-${k}=${await tryWrite(copy, `diag_${n++}`)}`);
-    }
-    console.log(`DIAG ${name} whole=${whole}\nDIAG   alone: ${alone.join(' ')}\nDIAG   without: ${without.join(' ')}`);
-    if (whole === 'DENIED') console.log(`DIAG   data: ${JSON.stringify(data)}`);
-  }
+
+test('the owner can complete and reschedule a fully detailed scheduled task', { skip }, async () => {
+  const ops = createOps([richDraft(0)], 'drev_update');
+  assert.deepEqual(await commitLikeApply(ops), []);
+  const owner = env.authenticatedContext(UID, { email_verified: true }).firestore();
+  const ref = doc(owner, ops[0].relPath);
+  await updateDoc(ref, { isDone: true, completedUnits: 20, status: 'done', updatedAt: serverTimestamp() });
+  await updateDoc(ref, { dayDate: DATES[3], monthKey: '2026-12', scheduledTime: '18:00', timeBlock: 'evening', updatedAt: serverTimestamp() });
+  const saved = (await getDoc(ref)).data();
+  assert.equal(saved?.isDone, true);
+  assert.equal(saved?.dayDate, DATES[3]);
 });
 
-test('diagnose: rule coverage for one minimal task create', { skip }, async () => {
-  const { host, port } = firestoreEmulatorAddress();
-  const perLineOf = async () => {
-    const text = await (await fetch(`http://${host}:${port}/emulator/v1/projects/${EMULATOR_PROJECT_ID}:ruleCoverage`)).text();
-    const perLine = new Map<number, number>();
-    const walk = (node: unknown) => {
-      if (Array.isArray(node)) return node.forEach(walk);
-      if (!node || typeof node !== 'object') return;
-      const o = node as Record<string, unknown>;
-      const line = (o.sourcePosition as { line?: number } | undefined)?.line;
-      const count = (o.values as Array<{ count?: number }> | undefined)?.reduce((s, v) => s + (v.count ?? 0), 0);
-      if (typeof line === 'number' && typeof count === 'number') perLine.set(line, (perLine.get(line) ?? 0) + count);
-      Object.values(o).forEach(walk);
-    };
-    try { walk(JSON.parse(text)); } catch { /* reported below */ }
-    return perLine;
-  };
-  const beforeCov = await perLineOf();
-  const op = createOps([{ workKey: 'min', targetId: 'tgt_read', dayDate: DATES[0], title: 'Read', category: 'reading', plannedUnits: 1, unitLabel: 'pages', estimatedMinutes: 30, timeBlock: 'morning', aiRationale: '' } as unknown as DistributionDraftOutput], 'drev_cov')[0];
-  await emulatorClient().commitBatch({ uid: UID, emailVerified: true, idToken: emulatorIdToken(UID) } as never, [op] as never);
-  const afterCov = await perLineOf();
-  const delta = [...afterCov.entries()].map(([l, c]) => [l, c - (beforeCov.get(l) ?? 0)] as [number, number]).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]);
-  console.log(`COV delta total ${delta.reduce((s, [, c]) => s + c, 0)} over ${delta.length} lines; top: ${delta.slice(0, 80).map(([l, c]) => `L${l}:${c}`).join(' ')}`);
-  for (const suffix of [':ruleCoverage', ':ruleCoverage.html']) {
-    const res = await fetch(`http://${host}:${port}/emulator/v1/projects/${EMULATOR_PROJECT_ID}${suffix}`);
-    const text = await res.text();
-    console.log(`COV ${suffix} HTTP ${res.status} len ${text.length}`);
-    if (suffix === ':ruleCoverage') {
-      console.log(`COV head ${text.slice(0, 3000).replace(/\s+/g, ' ')}`);
-      try {
-        const perLine = new Map<number, number>();
-        const walk = (node: unknown) => {
-          if (Array.isArray(node)) return node.forEach(walk);
-          if (!node || typeof node !== 'object') return;
-          const o = node as Record<string, unknown>;
-          const line = (o.sourcePosition as { line?: number } | undefined)?.line ?? (o.line as number | undefined);
-          const count = (o.values as Array<{ count?: number }> | undefined)?.reduce((s, v) => s + (v.count ?? 0), 0) ?? (o.count as number | undefined);
-          if (typeof line === 'number' && typeof count === 'number') perLine.set(line, (perLine.get(line) ?? 0) + count);
-          Object.values(o).forEach(walk);
-        };
-        walk(JSON.parse(text));
-        const top = [...perLine.entries()].sort((a, b) => b[1] - a[1]);
-        console.log(`COV total ${top.reduce((s, [, c]) => s + c, 0)} over ${top.length} lines; top: ${top.slice(0, 60).map(([l, c]) => `L${l}:${c}`).join(' ')}`);
-      } catch (err) {
-        console.log(`COV parse failed ${(err as Error).message}`);
-      }
-    }
-  }
+test('the leaner task rules still refuse shadow fields, foreign owners and bad nested keys', { skip }, async () => {
+  const [op] = createOps([richDraft(1)], 'drev_guard');
+  const client = emulatorClient();
+  const user = { uid: UID, emailVerified: true, idToken: emulatorIdToken(UID) };
+  const attempt = (data: Record<string, unknown>, id: string) =>
+    client.commitBatch(user as never, [{ ...op, docId: id, relPath: `users/${UID}/tasks/${id}`, data }] as never).then(() => 'ok', () => 'denied');
+  assert.equal(await attempt({ ...op.data, isAdmin: true }, 'guard_shadow'), 'denied');
+  assert.equal(await attempt({ ...op.data, ownerId: 'u2' }, 'guard_owner'), 'denied');
+  assert.equal(await attempt({ ...op.data, schedulingPreferences: { evil: 'x' } }, 'guard_prefs'), 'denied');
+  assert.equal(await attempt({ ...op.data, scheduleExplanation: { summary: 'x'.repeat(401) } }, 'guard_expl'), 'denied');
+  assert.equal(await attempt({ ...op.data, priority: 'urgent' }, 'guard_enum'), 'denied');
+  assert.equal(await attempt({ ...op.data, estimatedMinutes: 721 }, 'guard_range'), 'denied');
+  assert.equal(await attempt({ ...op.data, targetId: 'tgt_missing' }, 'guard_target'), 'denied');
+  assert.equal(await attempt(op.data, 'guard_ok'), 'ok');
 });
