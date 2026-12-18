@@ -19,6 +19,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { EMULATOR_PROJECT_ID, firestoreEmulatorAddress, isFirestoreEmulatorConfigured } from '../support/firestoreEmulator.ts';
+import { applyDailyHabitGoal } from '../../../shared/dailyHabitGoal.ts';
 
 // Executes firestore.rules in the Firestore emulator: the "Dirty Dozen"
 // payloads from security_spec.md (all denied), positive controls that prove
@@ -138,6 +139,21 @@ test('owner can read and delete their notification queue documents (schedule res
   const store = db(owner());
   await assertSucceeds(getDoc(doc(store, 'users/u1/notificationQueue/ntf_job')));
   await assertSucceeds(deleteDoc(doc(store, 'users/u1/notificationQueue/ntf_job')));
+});
+
+test('owner can save a daily habit target and later change its goal', { skip }, async () => {
+  const ref = doc(db(owner()), 'users/u1/targets/habit_video');
+  const habit = (goalDays: number, dailyTime?: string) =>
+    applyDailyHabitGoal(undefined, { startDate: '2026-12-21', goalDays, sessionMinutes: 60, ...(dailyTime ? { dailyTime } : {}) });
+  await assertSucceeds(
+    setDoc(ref, newTarget({ title: 'Edit video daily', category: 'skills', unitLabel: 'days', totalUnits: 120, startDate: '2026-12-21', schedulingPreferences: habit(120, '21:00') }))
+  );
+  await assertSucceeds(
+    updateDoc(ref, { totalUnits: 150, schedulingPreferences: habit(150), updatedAt: serverTimestamp() })
+  );
+  await assertFails(
+    updateDoc(ref, { schedulingPreferences: { ...habit(150), goalDays: 150 }, updatedAt: serverTimestamp() })
+  );
 });
 
 // The "Dirty Dozen" (security_spec.md section 2) and later additions.

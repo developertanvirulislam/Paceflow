@@ -1570,6 +1570,7 @@ function AppShell({
               totalUnits: data.totalUnits,
               completedUnits: data.completedUnits,
               priority: data.priority,
+              ...(data.startDate || editingTarget.startDate ? { startDate: data.startDate ?? '' } : {}),
               dueDate: data.dueDate,
               energyRequirement: data.energyRequirement,
               difficultyLevel: data.difficultyLevel,

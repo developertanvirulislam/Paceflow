@@ -80,6 +80,15 @@ function estimateTargetUnitMinutes(
   return Math.max(15, Math.min(90, categoryDefaultMinutes || 45));
 }
 
+/**
+ * Units that count sessions rather than amounts of work ("120 days", "30 sessions").
+ * A recurring target in these units advances exactly one unit per scheduled day.
+ */
+export function isSessionCountUnit(unitLabel: string | undefined): boolean {
+  const unit = String(unitLabel || '').trim().toLowerCase();
+  return /^(day|days|session|sessions|দিন|সেশন)$/u.test(unit);
+}
+
 function isMandatoryFrequencyOrRecurrence(
   prefs: SchedulingPreferences,
   sub?: SubcategoryEntity,
@@ -603,8 +612,9 @@ export function normalizeWorkItems(
       );
       const baseMinPerUnit = minPerUnit > 0 ? minPerUnit : 1;
       const rawOccurrenceUnits = Number((perOccurrenceMinutes / baseMinPerUnit).toFixed(2));
-      const perOccurrenceUnits =
-        uncoveredUnits >= 1
+      const perOccurrenceUnits = isSessionCountUnit(target.unitLabel)
+        ? Math.min(1, uncoveredUnits)
+        : uncoveredUnits >= 1
           ? Math.max(1, Math.min(uncoveredUnits, rawOccurrenceUnits))
           : Math.max(0.1, uncoveredUnits);
       const workKey = `target:${target.id}`;
@@ -630,6 +640,7 @@ export function normalizeWorkItems(
         originalEstimatedMinutes: perOccurrenceMinutes,
         alreadyCompletedMinutes: 0,
         plannedUnits: perOccurrenceUnits,
+        ...(isSessionCountUnit(target.unitLabel) ? { maxOccurrences: Math.ceil(uncoveredUnits) } : {}),
         preservedCompletedUnits: 0,
         unitLabel: target.unitLabel || 'session',
         startDate: target.startDate || matchedSubcategory?.startDate,

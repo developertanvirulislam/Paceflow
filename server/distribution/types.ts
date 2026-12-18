@@ -172,6 +172,8 @@ export interface DistributionEngineRequest {
 }
 
 export interface NormalizedWorkItem {
+  /** Recurring work in session-count units (days, sessions): never schedule more days than units remain. */
+  maxOccurrences?: number;
   workKey: string;
   sourceKind: 'existing_task' | 'target_work' | 'ai_proposal';
   sourceTaskId?: string;

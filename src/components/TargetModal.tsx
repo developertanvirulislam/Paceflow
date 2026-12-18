@@ -19,6 +19,7 @@ import {
 } from '../types';
 import { getTranslatedCategoryLabel, useI18n } from '../i18n';
 import { SchedulingPreferencesEditor } from './SchedulingPreferencesEditor';
+import { DailyHabitGoalPanel } from './DailyHabitGoalPanel';
 
 interface TargetModalProps {
   isOpen: boolean;
@@ -40,6 +41,7 @@ interface TargetModalProps {
     totalUnits: number;
     completedUnits: number;
     priority: TargetPriority;
+    startDate?: string;
     dueDate?: string;
     energyRequirement?: EnergyRequirement;
     difficultyLevel?: MonthlyTarget['difficultyLevel'];
@@ -56,6 +58,12 @@ interface TargetModalProps {
     schedulingPreferences?: SchedulingPreferences;
     notes: string;
   }) => Promise<void>;
+}
+
+function localTodayIso(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 const CATEGORIES: TargetCategory[] = ['reading', 'skills', 'business', 'civic', 'personal', 'health'];
@@ -79,6 +87,7 @@ export function TargetModal({
   const [subcategory, setSubcategory] = useState('');
   const [pendingSubSwitchPrompt, setPendingSubSwitchPrompt] = useState(false);
   const [unitLabel, setUnitLabel] = useState('pages');
+  const [startDate, setStartDate] = useState('');
   const [totalUnits, setTotalUnits] = useState('100');
   const [completedUnits, setCompletedUnits] = useState('0');
   const [priority, setPriority] = useState<TargetPriority>('high');
@@ -153,6 +162,7 @@ export function TargetModal({
       setSubcategory(matchedSub?.name || editingTarget.subcategory || '');
       setPendingSubSwitchPrompt(false);
       setUnitLabel(editingTarget.unitLabel);
+      setStartDate(editingTarget.startDate || '');
       setTotalUnits(String(editingTarget.totalUnits));
       setCompletedUnits(String(editingTarget.completedUnits));
       setPriority(editingTarget.priority);
@@ -183,6 +193,7 @@ export function TargetModal({
       setSubcategory('');
       setPendingSubSwitchPrompt(false);
       setUnitLabel('pages');
+      setStartDate('');
       setTotalUnits('100');
       setCompletedUnits('0');
       setPriority('high');
@@ -298,6 +309,7 @@ export function TargetModal({
         totalUnits: Math.min(100000, Math.round(totalNum)),
         completedUnits: Math.min(100000, Math.round(completedNum)),
         priority,
+        ...(startDate ? { startDate } : {}),
         dueDate: dueDate || '',
         energyRequirement,
         difficultyLevel,
@@ -704,6 +716,21 @@ export function TargetModal({
               </div>
             </div>
           </div>
+
+          {schedulingPreferences?.workFrequency === 'daily' && (
+            <DailyHabitGoalPanel
+              key={editingTarget?.id ?? 'new-target'}
+              prefs={schedulingPreferences}
+              startDate={startDate}
+              todayIso={localTodayIso()}
+              onApply={(change) => {
+                setSchedulingPreferences(change.prefs);
+                setStartDate(change.startDate);
+                setTotalUnits(String(change.totalUnits));
+                setUnitLabel(change.unitLabel);
+              }}
+            />
+          )}
 
           <SchedulingPreferencesEditor
             mode="target"
