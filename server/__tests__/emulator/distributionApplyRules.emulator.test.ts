@@ -31,6 +31,7 @@ const UID = 'u1';
 const TARGET_IDS = ['tgt_read', 'tgt_skill', 'tgt_biz'];
 
 let env: RulesTestEnvironment;
+let lastDeniedBody = '';
 
 function b64url(value: unknown): string {
   return Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -63,7 +64,10 @@ function emulatorClient(): ProductionDistributionFirestoreClient {
   const fetchImpl: typeof fetch = (input, init) => {
     const url = rewrite(String(input)).replace('https://firestore.googleapis.com', `http://${host}:${port}`);
     const body = typeof init?.body === 'string' ? rewrite(init.body) : init?.body;
-    return globalThis.fetch(url, { ...init, body });
+    return globalThis.fetch(url, { ...init, body }).then(async (res) => {
+      if (!res.ok) lastDeniedBody = (await res.clone().text()).replace(/\s+/g, ' ').slice(0, 1500);
+      return res;
+    });
   };
   return new ProductionDistributionFirestoreClient({ fetchImpl, adminDb: null });
 }
@@ -181,7 +185,9 @@ async function commitLikeApply(ops: ReturnType<typeof createOps>) {
         try {
           await client.commitBatch(user as never, [op] as never);
         } catch (err) {
-          single.push(`${op.docId} keys=[${Object.keys(op.data).sort().join(',')}] ${(err as Error).message.slice(0, 160)}`);
+          single.push(`${op.docId} keys=[${Object.keys(op.data).sort().join(',')}] rules said: ${lastDeniedBody}`);
+          void err;
+          break;
         }
       }
       failures.push(
@@ -222,6 +228,12 @@ test('apply writes of an engine-generated manual week pass firestore.rules', { s
   const result = runDeterministicDistribution(manualRequest());
   assert.ok(result.tasks.length >= 8, `expected a multi-batch plan, got ${result.tasks.length} sessions`);
   const failures = await commitLikeApply(createOps(result.tasks, 'drev_engine'));
+  assert.deepEqual(failures, []);
+});
+
+test('control: a minimal task through the same REST path passes firestore.rules', { skip }, async () => {
+  const draft = { workKey: 'min', targetId: 'tgt_read', dayDate: DATES[0], title: 'Read', category: 'reading', plannedUnits: 1, unitLabel: 'pages', estimatedMinutes: 30, timeBlock: 'morning', aiRationale: '' } as unknown as DistributionDraftOutput;
+  const failures = await commitLikeApply(createOps([draft], 'drev_min'));
   assert.deepEqual(failures, []);
 });
 
