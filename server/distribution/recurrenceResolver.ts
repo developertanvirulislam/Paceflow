@@ -336,7 +336,11 @@ export function resolveRecurrenceSchedule(params: {
 
     // 5. Regular Must / Mandatory recurring items: create required occurrence on EVERY eligible date
     if (item.isRegularMust) {
-      for (const dayDate of eligibleDates) {
+      const occurrenceDates =
+        item.maxOccurrences !== undefined
+          ? [...eligibleDates].sort().slice(0, Math.max(0, item.maxOccurrences))
+          : eligibleDates;
+      for (const dayDate of occurrenceDates) {
         const list = mandatoryByDate.get(dayDate) ?? [];
         list.push({
           occurrenceKey: `${item.workKey}@${dayDate}`,

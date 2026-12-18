@@ -19,6 +19,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { EMULATOR_PROJECT_ID, firestoreEmulatorAddress, isFirestoreEmulatorConfigured } from '../support/firestoreEmulator.ts';
+import { applyDailyHabitGoal } from '../../../shared/dailyHabitGoal.ts';
 
 // Executes firestore.rules in the Firestore emulator: the "Dirty Dozen"
 // payloads from security_spec.md (all denied), positive controls that prove
@@ -140,6 +141,123 @@ test('owner can read and delete their notification queue documents (schedule res
   await assertSucceeds(deleteDoc(doc(store, 'users/u1/notificationQueue/ntf_job')));
 });
 
+test('owner can save a daily habit target and later change its goal', { skip }, async () => {
+  const ref = doc(db(owner()), 'users/u1/targets/habit_video');
+  const habit = (goalDays: number, dailyTime?: string) =>
+    applyDailyHabitGoal(undefined, { startDate: '2026-12-21', goalDays, sessionMinutes: 60, ...(dailyTime ? { dailyTime } : {}) });
+  await assertSucceeds(
+    setDoc(ref, newTarget({ title: 'Edit video daily', category: 'skills', unitLabel: 'days', totalUnits: 120, startDate: '2026-12-21', schedulingPreferences: habit(120, '21:00') }))
+  );
+  await assertSucceeds(
+    updateDoc(ref, { totalUnits: 150, schedulingPreferences: habit(150), updatedAt: serverTimestamp() })
+  );
+  await assertFails(
+    updateDoc(ref, { schedulingPreferences: { ...habit(150), goalDays: 150 }, updatedAt: serverTimestamp() })
+  );
+});
+
+const everyPreference = {
+  workFrequency: 'daily',
+  selectedDays: [],
+  specificDates: [],
+  completionUrgency: 'must_finish_before_deadline',
+  deadlineDate: '2027-04-19',
+  mustHappenDaily: true,
+  cannotSkipConsecutiveDays: true,
+  preferredTimeWindows: ['custom_range', 'evening'],
+  customTimeRange: { startHHMM: '21:00', endHHMM: '22:00' },
+  timeFlexibility: 'fixed_time',
+  excludedDays: [],
+  mustHappenBeforeTargetId: 't1',
+  mustHappenAfterTargetId: '',
+  minSessionMinutes: 60,
+  maxSessionMinutes: 60,
+  requiredBreakMinutes: 10,
+  maxSessionsPerDay: 1,
+  customInstructions: 'Edit in the evening, after classes.',
+  preferenceSource: 'target_explicit',
+};
+
+test('a target using every scheduling preference and every optional field can be created and edited', { skip }, async () => {
+  const ref = doc(db(owner()), 'users/u1/targets/full_prefs');
+  await assertSucceeds(
+    setDoc(
+      ref,
+      newTarget({
+        description: 'Long description',
+        environmentCategoryId: 'env_skills',
+        subcategoryId: 'sub_video',
+        subcategory: 'Video',
+        startDate: '2026-12-21',
+        dueDate: '2027-04-19',
+        energyRequirement: 'deep_focus',
+        difficultyLevel: 'challenging',
+        requiresPractice: true,
+        practiceCompleted: false,
+        requiresRepeatedAttempts: true,
+        requiresRevision: false,
+        hasAssignment: true,
+        assignmentCompleted: false,
+        assignmentDeadline: '2027-01-15',
+        learningStrategy: 'Edit one short daily',
+        selectedDays: [],
+        additionalContext: 'Evenings are free',
+        schedulingPreferences: everyPreference,
+        carriedOverFromMonth: '2026-11',
+        carriedOverTargetId: 't1',
+        remainingUnitsAtRollover: 80,
+      })
+    )
+  );
+  await assertSucceeds(
+    updateDoc(ref, {
+      schedulingPreferences: { ...everyPreference, customTimeRange: { startHHMM: '06:30', endHHMM: '07:30' } },
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test('a daily habit target saved from the full form (every target field) can be created and edited', { skip }, async () => {
+  const ref = doc(db(owner()), 'users/u1/targets/habit_full_form');
+  const habit = (goalDays: number) =>
+    applyDailyHabitGoal({ preferenceSource: 'target_explicit', completionUrgency: 'gradual' }, { startDate: '2026-12-21', goalDays, sessionMinutes: 60, dailyTime: '21:00' });
+  await assertSucceeds(
+    setDoc(
+      ref,
+      newTarget({
+        title: 'Edit video daily', category: 'skills', unitLabel: 'days', totalUnits: 120,
+        description: '', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
+        startDate: '2026-12-21', dueDate: '', energyRequirement: 'moderate_focus', difficultyLevel: 'moderate',
+        requiresPractice: false, practiceCompleted: false, requiresRepeatedAttempts: false, requiresRevision: false,
+        hasAssignment: false, assignmentCompleted: false, assignmentDeadline: '', learningStrategy: '',
+        selectedDays: [], additionalContext: '', schedulingPreferences: habit(120),
+      })
+    )
+  );
+  await assertSucceeds(updateDoc(ref, { totalUnits: 90, schedulingPreferences: habit(90), updatedAt: serverTimestamp() }));
+});
+
+test('target preferences still refuse unknown keys, bad choices and out-of-range values', { skip }, async () => {
+  const create = (schedulingPreferences: Record<string, unknown>, id: string) =>
+    setDoc(doc(db(owner()), `users/u1/targets/${id}`), newTarget({ schedulingPreferences }));
+  await assertFails(create({ ...everyPreference, isAdmin: true }, 'bad_key'));
+  await assertFails(create({ workFrequency: 'hourly' }, 'bad_frequency'));
+  await assertFails(create({ timeFlexibility: 'whenever' }, 'bad_flex'));
+  await assertFails(create({ deadlineDate: '19-04-2027' }, 'bad_deadline'));
+  await assertFails(create({ customTimeRange: { startHHMM: '21:00' } }, 'bad_range'));
+  await assertFails(create({ customTimeRange: { startHHMM: '21:00', endHHMM: '22:00', tz: 'x' } }, 'bad_range_key'));
+  await assertFails(create({ minSessionMinutes: 2 }, 'bad_min'));
+  await assertFails(create({ maxSessionsPerDay: 13 }, 'bad_per_day'));
+  await assertFails(create({ mustHappenDaily: 'yes' }, 'bad_bool'));
+  await assertFails(create({ preferredTimeWindows: ['midnight'] }, 'bad_window'));
+  await assertFails(create({ selectedDays: [9] }, 'bad_day'));
+  await assertFails(create({ customInstructions: 'x'.repeat(401) }, 'bad_note'));
+  await assertFails(setDoc(doc(db(owner()), 'users/u1/targets/bad_month'), newTarget({ monthKey: '2026-1' })));
+  await assertFails(setDoc(doc(db(owner()), 'users/u1/targets/bad_start'), newTarget({ startDate: '2026/12/21' })));
+  await assertFails(setDoc(doc(db(owner()), 'users/u1/targets/bad_paused'), newTarget({ paused: 'no' })));
+  await assertSucceeds(create({ workFrequency: 'daily', mustHappenDaily: true }, 'ok_control'));
+});
+
 // The "Dirty Dozen" (security_spec.md section 2) and later additions.
 
 test('1. unauthenticated read is denied', { skip }, async () => {
@@ -233,3 +351,49 @@ test('browsers cannot read the server dispatch context', { skip }, async () => {
   await assertFails(getDoc(doc(db(owner()), 'users/u1/notificationDispatchContext/current')));
 });
 
+// The heaviest document the app can write: every optional field and every
+// preference filled in. It must fit Firestore's 1000-expression limit.
+const fullTarget = () => ({
+  ...newTarget(),
+  description: 'Edit one video every evening.', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'ভিডিও',
+  startDate: '2026-12-21', dueDate: '2027-04-19', energyRequirement: 'deep_focus', difficultyLevel: 'challenging',
+  requiresPractice: true, practiceCompleted: false, requiresRepeatedAttempts: true, requiresRevision: true,
+  hasAssignment: true, assignmentCompleted: false, assignmentDeadline: '2027-01-15', learningStrategy: 'Short daily sessions.',
+  selectedDays: [1, 3, 5], additionalContext: 'Laptop only.\nSecond line.', carriedOverFromMonth: '2026-11',
+  carriedOverTargetId: 't_prev', remainingUnitsAtRollover: 80, notes: 'Keep going.',
+  schedulingPreferences: {
+    ...everyPreference, selectedDays: [1, 3], excludedDays: [0, 5], specificDates: ['2027-01-01', '2027-01-02'], mustHappenAfterTargetId: 't0',
+  },
+});
+
+test('a completely filled-in target can be created, fully edited and progressed', { skip }, async () => {
+  const ref = doc(db(owner()), 'users/u1/targets/filled_in');
+  await assertSucceeds(setDoc(ref, fullTarget()));
+  await assertSucceeds(updateDoc(ref, { completedUnits: 3, updatedAt: serverTimestamp() }));
+  await assertSucceeds(
+    updateDoc(ref, {
+      title: 'Edit two videos', description: 'Changed', environmentCategoryId: 'env_other', subcategoryId: 'sub_other', subcategory: 'Other',
+      unitLabel: 'days', totalUnits: 90, priority: 'medium', startDate: '2026-12-22', dueDate: '2027-03-21', paused: true, notes: 'Changed',
+      schedulingPreferences: { ...fullTarget().schedulingPreferences, minSessionMinutes: 30, selectedDays: [2] },
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(updateDoc(ref, { schedulingPreferences: { minSessionMinutes: 2 }, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { paused: 'no', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { environmentCategoryId: null, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { extra: 1, updatedAt: serverTimestamp() }));
+});
+
+test('every item of a preference list is checked, and values of the wrong type are refused', { skip }, async () => {
+  const create = (schedulingPreferences: Record<string, unknown>, id: string) =>
+    setDoc(doc(db(owner()), `users/u1/targets/${id}`), newTarget({ schedulingPreferences }));
+  await assertSucceeds(create({ selectedDays: [], excludedDays: [], specificDates: [], preferredTimeWindows: [], deadlineDate: null }, 'list_empty'));
+  await assertSucceeds(create({ selectedDays: [0, 1, 2, 3, 4, 5, 6] }, 'list_week'));
+  await assertFails(create({ selectedDays: [1, 9] }, 'list_day'));
+  await assertFails(create({ selectedDays: '1' }, 'list_text'));
+  await assertFails(create({ excludedDays: [1, 1, 1, 1, 1, 1, 1, 1] }, 'list_long'));
+  await assertFails(create({ preferredTimeWindows: ['evening', 'midnight'] }, 'list_window'));
+  await assertFails(create({ specificDates: ['2027-01-01', 'soon'] }, 'list_date'));
+  await assertFails(create({ minSessionMinutes: '60' }, 'number_text'));
+  await assertFails(create({ customInstructions: 5 }, 'text_number'));
+});

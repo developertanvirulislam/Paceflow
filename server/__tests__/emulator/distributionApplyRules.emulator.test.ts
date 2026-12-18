@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
+import { applyDailyHabitGoal } from '../../../shared/dailyHabitGoal.ts';
 import { createDefaultSleepSchedule } from '../../../shared/sleepSchedule.ts';
 import { runDeterministicDistribution } from '../../distribution/orchestrator.ts';
 import {
@@ -260,6 +261,27 @@ test('apply writes of an engine-generated manual week pass firestore.rules', { s
   assert.ok(result.tasks.length >= 8, `expected a multi-batch plan, got ${result.tasks.length} sessions`);
   const failures = await commitLikeApply(createOps(result.tasks, 'drev_engine'));
   assert.deepEqual(failures, []);
+});
+
+test('apply writes of daily habit sessions at a fixed time pass firestore.rules', { skip }, async () => {
+  const request = manualRequest();
+  request.targets = [
+    {
+      id: 'tgt_skill',
+      title: 'Edit video daily',
+      category: 'skills',
+      unitLabel: 'days',
+      totalUnits: 120,
+      completedUnits: 0,
+      priority: 'high',
+      startDate: DATES[0],
+      schedulingPreferences: applyDailyHabitGoal(undefined, { startDate: DATES[0], goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' }),
+    },
+  ];
+  const result = runDeterministicDistribution(request);
+  assert.equal(result.tasks.length, DATES.length, 'one habit session per day');
+  assert.ok(result.tasks.every((task) => task.scheduledTime === '21:00'));
+  assert.deepEqual(await commitLikeApply(createOps(result.tasks, 'drev_habit')), []);
 });
 
 test('control: a minimal task through the same REST path passes firestore.rules', { skip }, async () => {
