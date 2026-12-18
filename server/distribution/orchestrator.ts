@@ -325,7 +325,7 @@ export function hasExtendableUnscheduledWork(params: {
       })
       .map((r) => r.workKey),
     ...pass.optimization.unplacedSessions
-      .filter((u) => !u.session.isRegularMust && !u.session.item.isPacedSession)
+      .filter((u) => !u.session.isRegularMust && !itemsByWorkKey.get(u.session.workKey)?.isPacedSession)
       .map((u) => u.session.workKey),
     ...pass.validation.rejectedSessions
       .filter((r) => {
