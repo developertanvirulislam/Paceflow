@@ -73,22 +73,15 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // Kept cheap on purpose: Firestore denies a request after 1000 evaluated expressions
-    // (every name, literal and operator counts). Values used more than once are read once
-    // with let; an absent or null field passes at its first test; a present field gets the
-    // same type, enum and range checks as before. "Empty or valid" strings use one regex
-    // with an optional body, and a value of the wrong type fails matches() and the rule.
-    function isValidSchedulingPreferences(sp) {
-      let selected = sp.get('selectedDays', null);
-      let excluded = sp.get('excludedDays', null);
-      let specific = sp.get('specificDates', null);
-      let windows = sp.get('preferredTimeWindows', null);
-      let range = sp.get('customTimeRange', null);
-      let minSession = sp.get('minSessionMinutes', null);
-      let maxSession = sp.get('maxSessionMinutes', null);
-      let breakMinutes = sp.get('requiredBreakMinutes', null);
-      let perDay = sp.get('maxSessionsPerDay', null);
-      let note = sp.get('customInstructions', null);
+    // Kept cheap on purpose. Firestore denies a request after 1000 evaluated
+    // expressions, and every name, literal, operator and list element counts
+    // (measured in the emulator). An absent or null optional field passes at
+    // data.get(k, null) == null; a present one is checked directly. Text, id,
+    // date and choice fields use one anchored regex for type, length and value:
+    // a value of another type fails matches() and so fails the rule. The
+    // argument is bound with let because arguments are re-read on every use.
+    function isValidSchedulingPreferences(input) {
+      let sp = input;
       return sp.keys().hasOnly([
           'workFrequency',
           'selectedDays',
@@ -117,28 +110,73 @@ service cloud.firestore {
         sp.get('mustHappenDaily', false) is bool &&
         sp.get('cannotSkipConsecutiveDays', false) is bool &&
         (sp.get('deadlineDate', null) == null || sp.deadlineDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
-        (selected == null || (selected is list && selected.size() <= 7 && (selected.size() == 0 || selected[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
-        (excluded == null || (excluded is list && excluded.size() <= 7 && (excluded.size() == 0 || excluded[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
-        (specific == null || (specific is list && specific.size() <= 31 && (specific.size() == 0 || specific[0].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))) &&
-        (windows == null || (windows is list && windows.size() <= 7 && (windows.size() == 0 || windows[0].matches('^(early_morning|morning|afternoon|evening|night|custom_range|anytime)$')))) &&
-        (range == null || (range.keys().hasOnly(['startHHMM', 'endHHMM']) && range.startHHMM.matches('^[0-9]{2}:[0-9]{2}$') && range.endHHMM.matches('^[0-9]{2}:[0-9]{2}$'))) &&
-        (minSession == null || (minSession is number && minSession >= 5 && minSession <= 360)) &&
-        (maxSession == null || (maxSession is number && maxSession >= 5 && maxSession <= 720)) &&
-        (breakMinutes == null || (breakMinutes is number && breakMinutes >= 0 && breakMinutes <= 120)) &&
-        (perDay == null || (perDay is number && perDay >= 1 && perDay <= 12)) &&
+        (sp.get('selectedDays', null) == null || (sp.selectedDays is list && sp.selectedDays.size() <= 7 && (sp.selectedDays.size() == 0 || sp.selectedDays[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
+        (sp.get('excludedDays', null) == null || (sp.excludedDays is list && sp.excludedDays.size() <= 7 && (sp.excludedDays.size() == 0 || sp.excludedDays[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
+        (sp.get('specificDates', null) == null || (sp.specificDates is list && sp.specificDates.size() <= 31 && (sp.specificDates.size() == 0 || sp.specificDates[0].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))) &&
+        (sp.get('preferredTimeWindows', null) == null || (sp.preferredTimeWindows is list && sp.preferredTimeWindows.size() <= 7 && (sp.preferredTimeWindows.size() == 0 || sp.preferredTimeWindows[0].matches('^(early_morning|morning|afternoon|evening|night|custom_range|anytime)$')))) &&
+        (sp.get('customTimeRange', null) == null || (sp.customTimeRange.keys().hasOnly(['startHHMM', 'endHHMM']) && sp.customTimeRange.startHHMM.matches('^[0-9]{2}:[0-9]{2}$') && sp.customTimeRange.endHHMM.matches('^[0-9]{2}:[0-9]{2}$'))) &&
+        (sp.get('minSessionMinutes', null) == null || (sp.minSessionMinutes is number && sp.minSessionMinutes >= 5 && sp.minSessionMinutes <= 360)) &&
+        (sp.get('maxSessionMinutes', null) == null || (sp.maxSessionMinutes is number && sp.maxSessionMinutes >= 5 && sp.maxSessionMinutes <= 720)) &&
+        (sp.get('requiredBreakMinutes', null) == null || (sp.requiredBreakMinutes is number && sp.requiredBreakMinutes >= 0 && sp.requiredBreakMinutes <= 120)) &&
+        (sp.get('maxSessionsPerDay', null) == null || (sp.maxSessionsPerDay is number && sp.maxSessionsPerDay >= 1 && sp.maxSessionsPerDay <= 12)) &&
         (sp.get('mustHappenBeforeTargetId', null) == null || sp.mustHappenBeforeTargetId.matches('^[a-zA-Z0-9_\\-]{0,128}$')) &&
         (sp.get('mustHappenAfterTargetId', null) == null || sp.mustHappenAfterTargetId.matches('^[a-zA-Z0-9_\\-]{0,128}$')) &&
-        (note == null || (note is string && note.size() <= 400));
+        (sp.get('customInstructions', null) == null || sp.customInstructions.matches('^[\\s\\S]{0,400}$'));
     }
 
-    // Kept cheap on purpose, like isValidSchedulingPreferences: same keys, types,
-    // enums and ranges as before; optional fields are read once with data.get.
-    // Callers check schedulingPreferences themselves (isValidTargetCreate / isValidTargetUpdate).
+    // Same style as isValidSchedulingPreferences. The key list is checked by
+    // isValidTargetCreate; every required field is read here, so a missing one
+    // fails the rule.
     function isValidMonthlyTarget(data, userId) {
-      let title = data.title;
-      let unitLabel = data.unitLabel;
-      let total = data.totalUnits;
-      let completed = data.completedUnits;
+      return data.ownerId == userId && isValidId(data.ownerId) &&
+        data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+        data.title.matches('^[\\s\\S]{1,160}$') &&
+        data.category.matches('^(reading|skills|business|civic|personal|health)$') &&
+        data.unitLabel.matches('^[\\s\\S]{1,40}$') &&
+        data.totalUnits is number && data.totalUnits >= 1 && data.totalUnits <= 100000 &&
+        data.completedUnits is number && data.completedUnits >= 0 && data.completedUnits <= 100000 &&
+        data.priority.matches('^(critical|high|medium|low)$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidMonthlyTargetDetails(data);
+    }
+
+    function isValidMonthlyTargetDetails(data) {
+      return (data.get('description', null) == null || data.description.matches('^[\\s\\S]{0,600}$')) &&
+        (data.get('environmentCategoryId', null) == null || data.environmentCategoryId.matches('^[a-zA-Z0-9_\\-]{0,64}$')) &&
+        (data.get('subcategoryId', null) == null || data.subcategoryId.matches('^[a-zA-Z0-9_\\-]{0,64}$')) &&
+        (data.get('subcategory', null) == null || data.subcategory.matches('^[\\s\\S]{0,80}$')) &&
+        (data.get('startDate', null) == null || data.startDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
+        (data.get('dueDate', null) == null || data.dueDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
+        (data.get('energyRequirement', null) == null || data.energyRequirement.matches('^(|deep_focus|moderate_focus|light|low_energy)$')) &&
+        (data.get('difficultyLevel', null) == null || data.difficultyLevel.matches('^(|easy|moderate|challenging|intensive)$')) &&
+        (data.get('assignmentDeadline', null) == null || data.assignmentDeadline.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
+        isValidMonthlyTargetExtras(data);
+    }
+
+    function isValidMonthlyTargetExtras(data) {
+      return data.get('requiresPractice', false) is bool &&
+        data.get('practiceCompleted', false) is bool &&
+        data.get('requiresRepeatedAttempts', false) is bool &&
+        data.get('requiresRevision', false) is bool &&
+        data.get('hasAssignment', false) is bool &&
+        data.get('assignmentCompleted', false) is bool &&
+        data.get('paused', false) is bool &&
+        (data.get('learningStrategy', null) == null || data.learningStrategy.matches('^[\\s\\S]{0,400}$')) &&
+        (data.get('selectedDays', null) == null || (data.selectedDays is list && data.selectedDays.size() <= 7)) &&
+        (data.get('additionalContext', null) == null || data.additionalContext.matches('^[\\s\\S]{0,600}$')) &&
+        (data.get('carriedOverFromMonth', null) == null || data.carriedOverFromMonth.matches('^([0-9]{4}-[0-9]{2})?$')) &&
+        (data.get('carriedOverTargetId', null) == null || data.carriedOverTargetId.matches('^[a-zA-Z0-9_\\-]{0,128}$')) &&
+        (data.get('remainingUnitsAtRollover', null) == null || (data.remainingUnitsAtRollover is number && data.remainingUnitsAtRollover >= 0 && data.remainingUnitsAtRollover <= 100000)) &&
+        (data.get('notes', null) == null || data.notes.matches('^[\\s\\S]{0,1000}$'));
+    }
+
+    // Target writes bind the document once with let: a function argument is
+    // re-evaluated every time it is read, a let only once, and Firestore denies
+    // a request after 1000 evaluated expressions. Same checks as before.
+    function isValidTargetCreate(userId) {
+      let data = request.resource.data;
+      let prefs = data.get('schedulingPreferences', null);
       return data.keys().hasOnly([
           'ownerId',
           'monthKey',
@@ -175,93 +213,31 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        data.ownerId == userId && isValidId(data.ownerId) &&
-        data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
-        title is string && title.size() >= 1 && title.size() <= 160 &&
-        data.category.matches('^(reading|skills|business|civic|personal|health)$') &&
-        unitLabel is string && unitLabel.size() >= 1 && unitLabel.size() <= 40 &&
-        total is number && total >= 1 && total <= 100000 &&
-        completed is number && completed >= 0 && completed <= 100000 &&
-        data.priority.matches('^(critical|high|medium|low)$') &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp &&
-        isValidMonthlyTargetDetails(data);
-    }
-
-    function isValidMonthlyTargetDetails(data) {
-      let description = data.get('description', null);
-      let envId = data.get('environmentCategoryId', null);
-      let subId = data.get('subcategoryId', null);
-      let subName = data.get('subcategory', null);
-      let start = data.get('startDate', null);
-      let due = data.get('dueDate', null);
-      let energy = data.get('energyRequirement', null);
-      let difficulty = data.get('difficultyLevel', null);
-      let assignmentDue = data.get('assignmentDeadline', null);
-      return (description == null || (description is string && description.size() <= 600)) &&
-        (envId == null || envId.matches('^[a-zA-Z0-9_\\-]{0,64}$')) &&
-        (subId == null || subId.matches('^[a-zA-Z0-9_\\-]{0,64}$')) &&
-        (subName == null || (subName is string && subName.size() <= 80)) &&
-        (start == null || start.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
-        (due == null || due.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
-        (energy == null || energy.matches('^(|deep_focus|moderate_focus|light|low_energy)$')) &&
-        (difficulty == null || difficulty.matches('^(|easy|moderate|challenging|intensive)$')) &&
-        (assignmentDue == null || assignmentDue.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
-        isValidMonthlyTargetExtras(data);
-    }
-
-    function isValidMonthlyTargetExtras(data) {
-      let strategy = data.get('learningStrategy', null);
-      let selected = data.get('selectedDays', null);
-      let context = data.get('additionalContext', null);
-      let fromMonth = data.get('carriedOverFromMonth', null);
-      let fromTarget = data.get('carriedOverTargetId', null);
-      let rollover = data.get('remainingUnitsAtRollover', null);
-      let notes = data.get('notes', null);
-      return data.get('requiresPractice', false) is bool &&
-        data.get('practiceCompleted', false) is bool &&
-        data.get('requiresRepeatedAttempts', false) is bool &&
-        data.get('requiresRevision', false) is bool &&
-        data.get('hasAssignment', false) is bool &&
-        data.get('assignmentCompleted', false) is bool &&
-        data.get('paused', false) is bool &&
-        (strategy == null || (strategy is string && strategy.size() <= 400)) &&
-        (selected == null || (selected is list && selected.size() <= 7)) &&
-        (context == null || (context is string && context.size() <= 600)) &&
-        (fromMonth == null || fromMonth.matches('^([0-9]{4}-[0-9]{2})?$')) &&
-        (fromTarget == null || fromTarget.matches('^[a-zA-Z0-9_\\-]{0,128}$')) &&
-        (rollover == null || (rollover is number && rollover >= 0 && rollover <= 100000)) &&
-        (notes == null || (notes is string && notes.size() <= 1000));
-    }
-
-    // Target writes bind the document once with let: a function argument is
-    // re-evaluated every time it is read, a let only once, and Firestore denies
-    // a request after 1000 evaluated expressions. Same checks as before.
-    function isValidTargetCreate(userId) {
-      let data = request.resource.data;
-      let prefs = data.get('schedulingPreferences', null);
-      return isValidMonthlyTarget(data, userId) &&
+        isValidMonthlyTarget(data, userId) &&
         (prefs == null || isValidSchedulingPreferences(prefs)) &&
         data.paused is bool &&
-        data.notes is string && data.notes.size() <= 1000 &&
-        (!('environmentCategoryId' in data) || (data.environmentCategoryId is string && data.environmentCategoryId != '')) &&
-        (!('subcategoryId' in data) || (data.subcategoryId is string && data.subcategoryId != '')) &&
+        data.notes.matches('^[\\s\\S]{0,1000}$') &&
+        (!('environmentCategoryId' in data) || data.environmentCategoryId.matches('^[a-zA-Z0-9_\\-]{1,64}$')) &&
+        (!('subcategoryId' in data) || data.subcategoryId.matches('^[a-zA-Z0-9_\\-]{1,64}$')) &&
         data.createdAt == request.time &&
         data.updatedAt == request.time;
     }
 
+    // An update can only add keys that are in the edit list below, so the full
+    // key list is checked on create only. Preferences are re-checked only when
+    // they change, so logging progress stays cheap.
     function isValidTargetUpdate(userId) {
       let data = request.resource.data;
       let before = resource.data;
       let changed = data.diff(before).affectedKeys();
       let prefs = data.get('schedulingPreferences', null);
       return isValidMonthlyTarget(data, userId) &&
-        (prefs == null || isValidSchedulingPreferences(prefs)) &&
+        (!('schedulingPreferences' in changed) || prefs == null || isValidSchedulingPreferences(prefs)) &&
         data.ownerId == before.ownerId &&
         data.createdAt == before.createdAt &&
         data.updatedAt == request.time &&
-        (!('environmentCategoryId' in changed) || !('environmentCategoryId' in data) || (data.environmentCategoryId is string && data.environmentCategoryId != '')) &&
-        (!('subcategoryId' in changed) || !('subcategoryId' in data) || (data.subcategoryId is string && data.subcategoryId != '')) &&
+        (!('environmentCategoryId' in changed) || !('environmentCategoryId' in data) || data.environmentCategoryId.matches('^[a-zA-Z0-9_\\-]{1,64}$')) &&
+        (!('subcategoryId' in changed) || !('subcategoryId' in data) || data.subcategoryId.matches('^[a-zA-Z0-9_\\-]{1,64}$')) &&
         (
           // Action: Log progress units or completion gates
           changed.hasOnly(['completedUnits', 'practiceCompleted', 'assignmentCompleted', 'updatedAt']) ||
