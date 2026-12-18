@@ -352,3 +352,64 @@ test('browsers cannot read the server dispatch context', { skip }, async () => {
 });
 
 
+
+test('diagnose: preference check levels against the expression limit', { skip }, async () => {
+  const { host, port } = firestoreEmulatorAddress();
+  const base = fs.readFileSync(rulesPath, 'utf8').replace(/\r\n/g, '\n');
+  const head = '    function isValidSchedulingPreferences(sp) {\n';
+  const start = base.indexOf(head);
+  const end = base.indexOf('\n    }\n', start);
+  const original = base.slice(start + head.length, end);
+  const keysLine = original.slice(original.indexOf('sp.keys().hasOnly(['), original.indexOf(']) &&', original.indexOf('sp.keys().hasOnly([')) + 2);
+  const pick = (needle: string) => {
+    const line = original.split('\n').find((l) => l.includes(needle));
+    if (!line) throw new Error(`no line ${needle}`);
+    return line.trim().replace(/ &&$/, '').replace(/;$/, '');
+  };
+  const enums = ["sp.get('workFrequency'", "sp.get('completionUrgency'", "sp.get('timeFlexibility'", "sp.get('preferenceSource'", "sp.get('mustHappenDaily'", "sp.get('cannotSkipConsecutiveDays'"].map(pick);
+  const numbers = ["sp.get('minSessionMinutes'", "sp.get('maxSessionMinutes'", "sp.get('requiredBreakMinutes'", "sp.get('maxSessionsPerDay'"].map(pick);
+  const range = "(sp.get('customTimeRange', null) == null || sp.customTimeRange.keys().hasOnly(['startHHMM', 'endHHMM']))";
+  const deadline = pick("sp.get('deadlineDate'");
+  const body = (checks: string[]) => `      return sp is map &&\n        ${[keysLine, ...checks].join(' &&\n        ')};`;
+  const variants: Array<[string, string]> = [
+    ['all checks (current)', original],
+    ['keys only', body([])],
+    ['keys+enums', body(enums)],
+    ['keys+enums+range', body([...enums, range])],
+    ['keys+enums+range+numbers', body([...enums, range, ...numbers])],
+    ['keys+enums+range+numbers+deadline', body([...enums, range, ...numbers, deadline])],
+  ];
+  const full = {
+    description: '', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
+    startDate: '2026-12-21', dueDate: '', energyRequirement: 'moderate_focus', difficultyLevel: 'moderate',
+    requiresPractice: false, practiceCompleted: false, requiresRepeatedAttempts: false, requiresRevision: false,
+    hasAssignment: false, assignmentCompleted: false, assignmentDeadline: '', learningStrategy: '',
+    selectedDays: [], additionalContext: '',
+  };
+  const habit = applyDailyHabitGoal({ preferenceSource: 'target_explicit', completionUrgency: 'gradual' }, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' });
+  const docs: Array<[string, Record<string, unknown>]> = [
+    ['form+habit', newTarget({ ...full, schedulingPreferences: habit })],
+    ['form+every', newTarget({ ...full, schedulingPreferences: everyPreference })],
+  ];
+  let v = 0;
+  for (const [name, fnBody] of variants) {
+    const rules = base.slice(0, start + head.length) + fnBody + base.slice(end);
+    const projectId = `demo-lvl-${process.pid}-${v++}`;
+    const varEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules } });
+    await varEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users/u1'), { uid: 'u1', createdAt: seededAt, updatedAt: seededAt });
+    });
+    const store = varEnv.authenticatedContext('u1', { email_verified: true }).firestore();
+    const results: string[] = [];
+    let i = 0;
+    for (const [label, data] of docs) {
+      let outcome = 'ok';
+      await setDoc(doc(store, `users/u1/targets/lvl_${i++}`), data).catch((e) => {
+        outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : `denied`;
+      });
+      results.push(`${label}=${outcome}`);
+    }
+    console.log(`DIAG ${name.padEnd(40)} ${results.join('  ')}`);
+    await varEnv.cleanup();
+  }
+});
