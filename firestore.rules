@@ -8,7 +8,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.matches('^[a-zA-Z0-9_\\-]{1,128}$');
     }
 
     function incoming() {
@@ -104,14 +104,14 @@ service cloud.firestore {
     }
 
     function isValidSchedulingPreferenceChoices(sp) {
-      let freq = sp.get('workFrequency', '');
-      let urgency = sp.get('completionUrgency', '');
-      let flex = sp.get('timeFlexibility', '');
+      let freq = sp.get('workFrequency', null);
+      let urgency = sp.get('completionUrgency', null);
+      let flex = sp.get('timeFlexibility', null);
       let source = sp.get('preferenceSource', null);
-      let deadline = sp.get('deadlineDate', '');
-      let windows = sp.get('preferredTimeWindows', []);
+      let deadline = sp.get('deadlineDate', null);
+      let windows = sp.get('preferredTimeWindows', null);
       let range = sp.get('customTimeRange', null);
-      let note = sp.get('customInstructions', '');
+      let note = sp.get('customInstructions', null);
       return (freq == null || freq in ['', 'daily', 'selected_days', 'specific_dates', 'flexible', 'deadline_based']) &&
         (urgency == null || urgency in ['', 'must_finish_today', 'must_finish_this_week', 'must_finish_before_deadline', 'gradual', 'no_strict_deadline']) &&
         (flex == null || flex in ['', 'fixed_time', 'preferred_time', 'flexible']) &&
@@ -129,15 +129,15 @@ service cloud.firestore {
     }
 
     function isValidSchedulingPreferenceLimits(sp) {
-      let selected = sp.get('selectedDays', []);
-      let excluded = sp.get('excludedDays', []);
-      let specific = sp.get('specificDates', []);
-      let minSession = sp.get('minSessionMinutes', 5);
-      let maxSession = sp.get('maxSessionMinutes', 5);
-      let breakMinutes = sp.get('requiredBreakMinutes', 0);
-      let perDay = sp.get('maxSessionsPerDay', 1);
-      let before = sp.get('mustHappenBeforeTargetId', '');
-      let after = sp.get('mustHappenAfterTargetId', '');
+      let selected = sp.get('selectedDays', null);
+      let excluded = sp.get('excludedDays', null);
+      let specific = sp.get('specificDates', null);
+      let minSession = sp.get('minSessionMinutes', null);
+      let maxSession = sp.get('maxSessionMinutes', null);
+      let breakMinutes = sp.get('requiredBreakMinutes', null);
+      let perDay = sp.get('maxSessionsPerDay', null);
+      let before = sp.get('mustHappenBeforeTargetId', null);
+      let after = sp.get('mustHappenAfterTargetId', null);
       return sp.get('mustHappenDaily', false) is bool &&
         sp.get('cannotSkipConsecutiveDays', false) is bool &&
         (selected == null || (selected is list && selected.size() <= 7 && (selected.size() == 0 || (selected[0] is number && selected[0] >= 0 && selected[0] <= 6)))) &&
@@ -217,15 +217,15 @@ service cloud.firestore {
     }
 
     function isValidMonthlyTargetDetails(data) {
-      let description = data.get('description', '');
-      let envId = data.get('environmentCategoryId', '');
-      let subId = data.get('subcategoryId', '');
-      let subName = data.get('subcategory', '');
-      let start = data.get('startDate', '');
-      let due = data.get('dueDate', '');
-      let energy = data.get('energyRequirement', '');
-      let difficulty = data.get('difficultyLevel', '');
-      let assignmentDue = data.get('assignmentDeadline', '');
+      let description = data.get('description', null);
+      let envId = data.get('environmentCategoryId', null);
+      let subId = data.get('subcategoryId', null);
+      let subName = data.get('subcategory', null);
+      let start = data.get('startDate', null);
+      let due = data.get('dueDate', null);
+      let energy = data.get('energyRequirement', null);
+      let difficulty = data.get('difficultyLevel', null);
+      let assignmentDue = data.get('assignmentDeadline', null);
       return (description == null || (description is string && description.size() <= 600)) &&
         (envId == null || envId == '' || (envId is string && envId.size() <= 64 && isValidId(envId))) &&
         (subId == null || subId == '' || (subId is string && subId.size() <= 64 && isValidId(subId))) &&
@@ -239,14 +239,14 @@ service cloud.firestore {
     }
 
     function isValidMonthlyTargetExtras(data) {
-      let strategy = data.get('learningStrategy', '');
-      let selected = data.get('selectedDays', []);
-      let context = data.get('additionalContext', '');
+      let strategy = data.get('learningStrategy', null);
+      let selected = data.get('selectedDays', null);
+      let context = data.get('additionalContext', null);
       let prefs = data.get('schedulingPreferences', null);
-      let fromMonth = data.get('carriedOverFromMonth', '');
-      let fromTarget = data.get('carriedOverTargetId', '');
-      let rollover = data.get('remainingUnitsAtRollover', 0);
-      let notes = data.get('notes', '');
+      let fromMonth = data.get('carriedOverFromMonth', null);
+      let fromTarget = data.get('carriedOverTargetId', null);
+      let rollover = data.get('remainingUnitsAtRollover', null);
+      let notes = data.get('notes', null);
       return data.get('requiresPractice', false) is bool &&
         data.get('practiceCompleted', false) is bool &&
         data.get('requiresRepeatedAttempts', false) is bool &&
