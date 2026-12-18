@@ -332,30 +332,33 @@ test('browsers cannot read the server dispatch context', { skip }, async () => {
 });
 
 
-test('diagnose: rule expression counts per target write (isolated project)', { skip }, async () => {
+test('diagnose: which parts of the target rules cost the most (rule variants)', { skip }, async () => {
   const { host, port } = firestoreEmulatorAddress();
-  const projectId = `demo-diag-${process.pid}`;
-  const diagEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules: fs.readFileSync(rulesPath, 'utf8') } });
-  await diagEnv.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(), 'users/u1'), { uid: 'u1', createdAt: seededAt, updatedAt: seededAt });
-  });
-  const store = diagEnv.authenticatedContext('u1', { email_verified: true }).firestore();
-  const covUrl = `http://${host}:${port}/emulator/v1/projects/${projectId}:ruleCoverage`;
-  const total = async () => {
-    const json = JSON.parse(await (await fetch(covUrl)).text());
-    let sum = 0;
-    const walk = (node: unknown) => {
-      if (Array.isArray(node)) return node.forEach(walk);
-      if (!node || typeof node !== 'object') return;
-      const o = node as Record<string, unknown>;
-      if ((o.sourcePosition as { line?: number } | undefined)?.line && Array.isArray(o.values)) {
-        sum += (o.values as Array<{ count?: number }>).reduce((acc, v) => acc + Number(v.count ?? 0), 0);
-      }
-      Object.values(o).forEach(walk);
-    };
-    walk(json);
-    return sum;
+  const base = fs.readFileSync(rulesPath, 'utf8').replace(/\r\n/g, '\n');
+  const cut = (rules: string, from: string, to: string, replacement: string) => {
+    const s = rules.indexOf(from);
+    const e = rules.indexOf(to, s);
+    if (s < 0 || e < 0) throw new Error(`variant anchor missing: ${from.slice(0, 40)}`);
+    return rules.slice(0, s) + replacement + rules.slice(e);
   };
+  const createAnchor = '          incoming().createdAt == request.time &&\n          incoming().updatedAt == request.time;\n        allow update';
+  const pad = (n: number) => (rules: string) => {
+    if (!rules.includes(createAnchor)) throw new Error('create anchor missing');
+    return rules.replace(createAnchor, '          ' + Array.from({ length: n }, () => 'true').join(' && ') + ' &&\n' + createAnchor);
+  };
+  const variants: Array<[string, (rules: string) => string]> = [
+    ['current', (r) => r],
+    ['prefs keys only', (r) => cut(r, 'isValidSchedulingPreferenceChoices(sp) &&', ';\n    }', 'true')],
+    ['no target detail checks', (r) => cut(r, '      return (description == null', 'isValidMonthlyTargetExtras(data);', '      return ')],
+    ['no target extras except prefs', (r) => cut(r, '      return data.get(\'requiresPractice\'', ';\n    }', '      return (prefs == null || isValidSchedulingPreferences(prefs))')],
+    ['no target key lists', (r) => cut(r, '      return keys.hasAll([', 'data.ownerId == userId', '      return ')],
+    ['no create envId/subId re-check', (r) => cut(r, "          (!('environmentCategoryId' in incoming()) || (incoming().environmentCategoryId is string && incoming().environmentCategoryId.size() >= 1", '          exists(/databases', '')],
+    ['pad 50', pad(50)],
+    ['pad 100', pad(100)],
+    ['pad 200', pad(200)],
+    ['pad 300', pad(300)],
+    ['pad 400', pad(400)],
+  ];
   const full = {
     description: 'Long description', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
     startDate: '2026-12-21', dueDate: '2027-04-19', energyRequirement: 'deep_focus', difficultyLevel: 'challenging',
@@ -364,21 +367,30 @@ test('diagnose: rule expression counts per target write (isolated project)', { s
     selectedDays: [], additionalContext: 'y', carriedOverFromMonth: '2026-11', carriedOverTargetId: 't1', remainingUnitsAtRollover: 80,
   };
   const habit = applyDailyHabitGoal(undefined, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' });
-  const cases: Array<[string, Record<string, unknown>]> = [
+  const docs: Array<[string, Record<string, unknown>]> = [
     ['minimal', newTarget()],
-    ['minimal+habit prefs', newTarget({ schedulingPreferences: habit })],
-    ['all fields, no prefs', newTarget(full)],
-    ['all fields + habit prefs', newTarget({ ...full, schedulingPreferences: habit })],
-    ['all fields + every pref', newTarget({ ...full, schedulingPreferences: everyPreference })],
+    ['all-no-prefs', newTarget(full)],
+    ['all+habit', newTarget({ ...full, schedulingPreferences: habit })],
+    ['all+every', newTarget({ ...full, schedulingPreferences: everyPreference })],
   ];
-  let i = 0;
-  for (const [label, data] of cases) {
-    const before = await total();
-    let outcome = 'ok';
-    await setDoc(doc(store, `users/u1/targets/diag_${i++}`), data).catch((e) => {
-      outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : 'denied';
+  let v = 0;
+  for (const [name, make] of variants) {
+    const projectId = `demo-var-${process.pid}-${v++}`;
+    const varEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules: make(base) } });
+    await varEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users/u1'), { uid: 'u1', createdAt: seededAt, updatedAt: seededAt });
     });
-    console.log(`DIAG ${label}: ${outcome}, ${(await total()) - before} counted`);
+    const store = varEnv.authenticatedContext('u1', { email_verified: true }).firestore();
+    const results: string[] = [];
+    let i = 0;
+    for (const [label, data] of docs) {
+      let outcome = 'ok';
+      await setDoc(doc(store, `users/u1/targets/var_${i++}`), data).catch((e) => {
+        outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : 'denied';
+      });
+      results.push(`${label}=${outcome}`);
+    }
+    console.log(`DIAG ${name.padEnd(32)} ${results.join('  ')}`);
+    await varEnv.cleanup();
   }
-  await diagEnv.cleanup();
 });
