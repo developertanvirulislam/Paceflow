@@ -242,3 +242,44 @@ test('apply writes with every optional task field pass firestore.rules', { skip 
   const failures = await commitLikeApply(createOps(drafts, 'drev_rich'));
   assert.deepEqual(failures, []);
 });
+
+// Diagnostic: which optional fields push a task over the rules' limits or fail
+// a rule. Logs a table; does not assert.
+test('diagnose: per-field rule outcome for task creates', { skip }, async () => {
+  const client = emulatorClient();
+  const user = { uid: UID, emailVerified: true, idToken: emulatorIdToken(UID) };
+  const tryWrite = async (data: Record<string, unknown>, id: string) => {
+    try {
+      await client.commitBatch(user as never, [{ kind: 'create', collection: 'tasks', docId: id, relPath: `users/${UID}/tasks/${id}`, data, ruleLookups: 2, withCreatedAt: true, withUpdatedAt: true }] as never);
+      return 'ok';
+    } catch {
+      return lastDeniedBody.includes('maximum of 1000') ? 'LIMIT' : 'DENIED';
+    }
+  };
+  const engine = runDeterministicDistribution(manualRequest()).tasks;
+  const samples: Array<[string, Record<string, unknown>]> = [
+    ['rich', createOps([richDraft(0)], 'drev_diag_rich')[0].data],
+    ...createOps(engine, 'drev_diag_engine').map((op, i) => [`engine${i}`, op.data] as [string, Record<string, unknown>]),
+  ];
+  const base = createOps([{ workKey: 'min', targetId: 'tgt_read', dayDate: DATES[0], title: 'Read', category: 'reading', plannedUnits: 1, unitLabel: 'pages', estimatedMinutes: 30, timeBlock: 'morning', aiRationale: '' } as unknown as DistributionDraftOutput], 'drev_diag_base')[0].data;
+  let n = 0;
+  const seenWhole = new Set<string>();
+  for (const [name, data] of samples) {
+    const whole = await tryWrite(data, `diag_${n++}`);
+    const sig = Object.keys(data).sort().join(',') + whole;
+    if (name !== 'rich' && seenWhole.has(sig)) continue;
+    seenWhole.add(sig);
+    const extras = Object.keys(data).filter((k) => !(k in base) || JSON.stringify(base[k]) !== JSON.stringify(data[k]));
+    const alone: string[] = [];
+    for (const k of extras) alone.push(`${k}=${await tryWrite({ ...base, [k]: data[k] }, `diag_${n++}`)}`);
+    const without: string[] = [];
+    for (const k of extras) {
+      const copy = { ...data };
+      if (k in base) copy[k] = base[k];
+      else delete copy[k];
+      without.push(`-${k}=${await tryWrite(copy, `diag_${n++}`)}`);
+    }
+    console.log(`DIAG ${name} whole=${whole}\nDIAG   alone: ${alone.join(' ')}\nDIAG   without: ${without.join(' ')}`);
+    if (whole === 'DENIED') console.log(`DIAG   data: ${JSON.stringify(data)}`);
+  }
+});
