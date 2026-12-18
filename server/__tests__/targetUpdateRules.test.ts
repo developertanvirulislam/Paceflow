@@ -596,7 +596,8 @@ const LEGACY_EXISTING_TARGET: Record<string, unknown> = {
 
 test('firestore.rules contains required Target validation and preferredTimeWindows <= 7', () => {
   assert.match(RULES_SOURCE, /match \/targets\/\{targetId\}/);
-  assert.match(RULES_SOURCE, /preferredTimeWindows\.size\(\) <= 7/);
+  assert.match(RULES_SOURCE, /let windows = sp\.get\('preferredTimeWindows', \[\]\);/);
+  assert.match(RULES_SOURCE, /windows is list && windows\.size\(\) <= 7/);
   assert.match(RULES_SOURCE, /'schedulingPreferences'/);
   assert.match(RULES_SOURCE, /'subcategoryId'/);
   assert.match(RULES_SOURCE, /'environmentCategoryId'/);
