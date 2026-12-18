@@ -353,78 +353,51 @@ test('browsers cannot read the server dispatch context', { skip }, async () => {
 
 
 
-test('diagnose: list literals against the expression limit', { skip }, async () => {
+test('diagnose: how rule cost grows with document size', { skip }, async () => {
   const { host, port } = firestoreEmulatorAddress();
-  const base = fs.readFileSync(rulesPath, 'utf8').replace(/\r\n/g, '\n');
-  const regionStart = base.indexOf('    function isValidSchedulingPreferences(');
-  const extrasStart = base.indexOf('    function isValidMonthlyTargetExtras(');
-  const regionEnd = base.indexOf('\n    }\n', extrasStart);
-  if (regionStart < 0 || extrasStart < 0 || regionEnd < 0) throw new Error('region');
-  const inRegion = (fn: (region: string) => string) => (rules: string) =>
-    rules.slice(0, regionStart) + fn(rules.slice(regionStart, regionEnd)) + rules.slice(regionEnd);
-  const enumToRegex = (onlyPrefs: boolean) =>
-    inRegion((region) => {
-      const limit = onlyPrefs ? region.indexOf('    function isValidMonthlyTarget(') : region.length;
-      const head = region.slice(0, limit).replace(
-        /((?:sp|data)\.get\('(\w+)', null\)|data\.\w+|\b\w+) in \[((?:null|'[^']*')(?:, (?:null|'[^']*'))*)\]/g,
-        (_m, expr: string, key: string | undefined, list: string) => {
-          const items = list.split(', ');
-          const hasNull = items.includes('null');
-          const strings = items.filter((i) => i !== 'null').map((i) => i.slice(1, -1));
-          const access = key ? `${expr.split('.get(')[0]}.${key}` : expr;
-          const check = `${access}.matches('^(${strings.join('|')})$')`;
-          return hasNull ? `(${expr} == null || ${check})` : check;
-        }
-      );
-      return head + region.slice(limit);
-    });
-  const variants: Array<[string, (rules: string) => string]> = [
-    ['current', (r) => r],
-    ['regex enums (prefs)', enumToRegex(true)],
-    ['regex enums (prefs+target)', enumToRegex(false)],
-    ['no pref key list', inRegion((r) => r.replace(/        sp\.keys\(\)\.hasOnly\(\[[^\]]*\]\) &&\n/, ''))],
-    ['no target key lists', inRegion((r) => r.slice(0, r.indexOf('      return keys.hasAll([')) + '      return ' + r.slice(r.indexOf('data.ownerId == userId')))],
-  ];
-  const full = {
-    description: '', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
-    startDate: '2026-12-21', dueDate: '', energyRequirement: 'moderate_focus', difficultyLevel: 'moderate',
-    requiresPractice: false, practiceCompleted: false, requiresRepeatedAttempts: false, requiresRevision: false,
-    hasAssignment: false, assignmentCompleted: false, assignmentDeadline: '', learningStrategy: '',
-    selectedDays: [], additionalContext: '',
+  const unit = Array.from({ length: 10 }, () => 'sp.n >= 0').join(' && ');
+  const rulesFor = (style: 'direct' | 'let', m: number) => {
+    const calls = (arg: string) => Array.from({ length: m }, () => `g(${arg})`).join(' && ');
+    return [
+      "rules_version = '2';",
+      'service cloud.firestore {',
+      '  match /databases/{database}/documents {',
+      `    function g(sp) { return ${unit}; }`,
+      `    function viaLet() { let sp = request.resource.data.p; return ${calls('sp')}; }`,
+      `    match /t/{id} { allow create: if ${style === 'direct' ? calls('request.resource.data.p') : 'viaLet()'}; }`,
+      '  }',
+      '}',
+    ].join('\n');
   };
-  const habit = applyDailyHabitGoal({ preferenceSource: 'target_explicit', completionUrgency: 'gradual' }, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' });
+  const wide = (n: number, prefix: string) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${prefix}${i}`, 'x']));
   const docs: Array<[string, Record<string, unknown>]> = [
-    ['minimal', newTarget()],
-    ['form+habit', newTarget({ ...full, schedulingPreferences: habit })],
-    ['form+every', newTarget({ ...full, schedulingPreferences: everyPreference })],
-    ['bad-freq', newTarget({ schedulingPreferences: { workFrequency: 'hourly' } })],
-    ['bad-category', newTarget({ category: 'gaming' })],
+    ['small', { p: { n: 1 } }],
+    ['doc+30', { p: { n: 1 }, ...wide(30, 'f') }],
+    ['prefs+15', { p: { n: 1, ...wide(15, 'k') } }],
   ];
   let v = 0;
-  for (const [name, make] of variants) {
-    const rules = make(base);
-    const projectId = `demo-lst-${process.pid}-${v++}`;
-    let varEnv;
-    try {
-      varEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules } });
-    } catch (e) {
-      console.log(`DIAG ${name.padEnd(30)} rules rejected: ${String((e as Error).message).slice(0, 200)}`);
-      continue;
+  for (const style of ['direct', 'let'] as const) {
+    for (const m of [2, 4, 8, 16, 32]) {
+      const projectId = `demo-size-${process.pid}-${v++}`;
+      let varEnv;
+      try {
+        varEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules: rulesFor(style, m) } });
+      } catch (e) {
+        console.log(`DIAG ${style} x${m}: rules rejected ${String((e as Error).message).slice(0, 120)}`);
+        continue;
+      }
+      const store = varEnv.authenticatedContext('u1').firestore();
+      const results: string[] = [];
+      let i = 0;
+      for (const [label, data] of docs) {
+        let outcome = 'ok';
+        await setDoc(doc(store, `t/d${i++}`), data).catch((e) => {
+          outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : `denied`;
+        });
+        results.push(`${label}=${outcome}`);
+      }
+      console.log(`DIAG ${style} ${String(m * 10).padStart(3)} checks: ${results.join('  ')}`);
+      await varEnv.cleanup();
     }
-    await varEnv.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(doc(ctx.firestore(), 'users/u1'), { uid: 'u1', createdAt: seededAt, updatedAt: seededAt });
-    });
-    const store = varEnv.authenticatedContext('u1', { email_verified: true }).firestore();
-    const results: string[] = [];
-    let i = 0;
-    for (const [label, data] of docs) {
-      let outcome = 'ok';
-      await setDoc(doc(store, `users/u1/targets/lst_${i++}`), data).catch((e) => {
-        outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : 'denied';
-      });
-      results.push(`${label}=${outcome}`);
-    }
-    console.log(`DIAG ${name.padEnd(30)} ${results.join('  ')}`);
-    await varEnv.cleanup();
   }
 });
