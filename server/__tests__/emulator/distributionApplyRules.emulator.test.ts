@@ -283,3 +283,35 @@ test('diagnose: per-field rule outcome for task creates', { skip }, async () => 
     if (whole === 'DENIED') console.log(`DIAG   data: ${JSON.stringify(data)}`);
   }
 });
+
+test('diagnose: rule coverage for one minimal task create', { skip }, async () => {
+  const { host, port } = firestoreEmulatorAddress();
+  await env.loadFirestoreRules({ rules: fs.readFileSync(rulesPath, 'utf8') }).catch(() => undefined);
+  const op = createOps([{ workKey: 'min', targetId: 'tgt_read', dayDate: DATES[0], title: 'Read', category: 'reading', plannedUnits: 1, unitLabel: 'pages', estimatedMinutes: 30, timeBlock: 'morning', aiRationale: '' } as unknown as DistributionDraftOutput], 'drev_cov')[0];
+  await emulatorClient().commitBatch({ uid: UID, emailVerified: true, idToken: emulatorIdToken(UID) } as never, [op] as never);
+  for (const suffix of [':ruleCoverage', ':ruleCoverage.html']) {
+    const res = await fetch(`http://${host}:${port}/emulator/v1/projects/${EMULATOR_PROJECT_ID}${suffix}`);
+    const text = await res.text();
+    console.log(`COV ${suffix} HTTP ${res.status} len ${text.length}`);
+    if (suffix === ':ruleCoverage') {
+      console.log(`COV head ${text.slice(0, 3000).replace(/\s+/g, ' ')}`);
+      try {
+        const perLine = new Map<number, number>();
+        const walk = (node: unknown) => {
+          if (Array.isArray(node)) return node.forEach(walk);
+          if (!node || typeof node !== 'object') return;
+          const o = node as Record<string, unknown>;
+          const line = (o.sourcePosition as { line?: number } | undefined)?.line ?? (o.line as number | undefined);
+          const count = (o.values as Array<{ count?: number }> | undefined)?.reduce((s, v) => s + (v.count ?? 0), 0) ?? (o.count as number | undefined);
+          if (typeof line === 'number' && typeof count === 'number') perLine.set(line, (perLine.get(line) ?? 0) + count);
+          Object.values(o).forEach(walk);
+        };
+        walk(JSON.parse(text));
+        const top = [...perLine.entries()].sort((a, b) => b[1] - a[1]);
+        console.log(`COV total ${top.reduce((s, [, c]) => s + c, 0)} over ${top.length} lines; top: ${top.slice(0, 60).map(([l, c]) => `L${l}:${c}`).join(' ')}`);
+      } catch (err) {
+        console.log(`COV parse failed ${(err as Error).message}`);
+      }
+    }
+  }
+});
