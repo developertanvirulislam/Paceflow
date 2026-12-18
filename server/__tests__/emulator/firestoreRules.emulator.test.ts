@@ -350,3 +350,62 @@ test('browsers cannot set dispatch lease or delivery-cycle fields on a queue doc
 test('browsers cannot read the server dispatch context', { skip }, async () => {
   await assertFails(getDoc(doc(db(owner()), 'users/u1/notificationDispatchContext/current')));
 });
+
+test('diagnose: per-line rule cost of target creates (isolated project)', { skip }, async () => {
+  const { host, port } = firestoreEmulatorAddress();
+  const projectId = `demo-line-${process.pid}`;
+  const rulesText = fs.readFileSync(rulesPath, 'utf8');
+  const lines = rulesText.replace(/\r\n/g, '\n').split('\n');
+  const diagEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules: rulesText } });
+  await diagEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'users/u1'), { uid: 'u1', createdAt: seededAt, updatedAt: seededAt });
+  });
+  const store = diagEnv.authenticatedContext('u1', { email_verified: true }).firestore();
+  const covUrl = `http://${host}:${port}/emulator/v1/projects/${projectId}:ruleCoverage`;
+  const snapshot = async () => {
+    const json = JSON.parse(await (await fetch(covUrl)).text());
+    const counts = new Map<string, number>();
+    const walk = (node: unknown) => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (!node || typeof node !== 'object') return;
+      const o = node as Record<string, unknown>;
+      const pos = o.sourcePosition as { line?: number; column?: number } | undefined;
+      if (pos?.line && Array.isArray(o.values)) {
+        const total = (o.values as Array<{ count?: number }>).reduce((sum, v) => sum + Number(v.count ?? 0), 0);
+        const key = `${pos.line}:${pos.column ?? 0}`;
+        counts.set(key, (counts.get(key) ?? 0) + total);
+      }
+      Object.values(o).forEach(walk);
+    };
+    walk(json);
+    return counts;
+  };
+  const habit = applyDailyHabitGoal({ preferenceSource: 'target_explicit', completionUrgency: 'gradual' }, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' });
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ['minimal', newTarget()],
+    ['minimal+habit', newTarget({ schedulingPreferences: habit })],
+  ];
+  let i = 0;
+  for (const [label, data] of cases) {
+    const before = await snapshot();
+    let outcome = 'ok';
+    await setDoc(doc(store, `users/u1/targets/line_${i++}`), data).catch((e) => {
+      outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : 'denied';
+    });
+    const after = await snapshot();
+    const byLine = new Map<number, number>();
+    let total = 0;
+    for (const [key, count] of after) {
+      const delta = count - (before.get(key) ?? 0);
+      if (delta <= 0) continue;
+      total += delta;
+      const line = Number(key.split(':')[0]);
+      byLine.set(line, (byLine.get(line) ?? 0) + delta);
+    }
+    console.log(`DIAG ${label}: ${outcome}, total ${total}`);
+    for (const [line, count] of [...byLine].sort((a, b) => b[1] - a[1]).slice(0, 25)) {
+      console.log(`DIAG   L${line} x${count} ${lines[line - 1]?.trim().slice(0, 120)}`);
+    }
+  }
+  await diagEnv.cleanup();
+});
