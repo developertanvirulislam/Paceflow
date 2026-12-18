@@ -353,31 +353,53 @@ test('browsers cannot read the server dispatch context', { skip }, async () => {
 
 
 
-test('diagnose: preference check levels against the expression limit', { skip }, async () => {
+test('diagnose: preference rule styles against the expression limit', { skip }, async () => {
   const { host, port } = firestoreEmulatorAddress();
   const base = fs.readFileSync(rulesPath, 'utf8').replace(/\r\n/g, '\n');
-  const head = '    function isValidSchedulingPreferences(sp) {\n';
-  const start = base.indexOf(head);
-  const end = base.indexOf('\n    }\n', start);
-  const original = base.slice(start + head.length, end);
-  const keysLine = original.slice(original.indexOf('sp.keys().hasOnly(['), original.indexOf(']) &&', original.indexOf('sp.keys().hasOnly([')) + 2);
-  const pick = (needle: string) => {
-    const line = original.split('\n').find((l) => l.includes(needle));
-    if (!line) throw new Error(`no line ${needle}`);
-    return line.trim().replace(/ &&$/, '').replace(/;$/, '');
+  const sub = (rules: string, from: string, to: string, all = false) => {
+    if (!rules.includes(from)) throw new Error(`variant anchor missing: ${from.slice(0, 50)}`);
+    return all ? rules.split(from).join(to) : rules.replace(from, () => to);
   };
-  const enums = ["sp.get('workFrequency'", "sp.get('completionUrgency'", "sp.get('timeFlexibility'", "sp.get('preferenceSource'", "sp.get('mustHappenDaily'", "sp.get('cannotSkipConsecutiveDays'"].map(pick);
-  const numbers = ["sp.get('minSessionMinutes'", "sp.get('maxSessionMinutes'", "sp.get('requiredBreakMinutes'", "sp.get('maxSessionsPerDay'"].map(pick);
-  const range = "(sp.get('customTimeRange', null) == null || sp.customTimeRange.keys().hasOnly(['startHHMM', 'endHHMM']))";
-  const deadline = pick("sp.get('deadlineDate'");
-  const body = (checks: string[]) => `      return sp is map &&\n        ${[keysLine, ...checks].join(' &&\n        ')};`;
-  const variants: Array<[string, string]> = [
-    ['all checks (current)', original],
-    ['keys only', body([])],
-    ['keys+enums', body(enums)],
-    ['keys+enums+range', body([...enums, range])],
-    ['keys+enums+range+numbers', body([...enums, range, ...numbers])],
-    ['keys+enums+range+numbers+deadline', body([...enums, range, ...numbers, deadline])],
+  const numberFields: Array<[string, number, number]> = [
+    ['minSessionMinutes', 5, 360], ['maxSessionMinutes', 5, 720], ['requiredBreakMinutes', 0, 120], ['maxSessionsPerDay', 1, 12],
+  ];
+  const helperFn = (withLet: boolean) =>
+    withLet
+      ? '    function inRange(v, lo, hi) {\n      let x = v;\n      return x == null || (x is number && x >= lo && x <= hi);\n    }\n'
+      : '    function inRange(v, lo, hi) {\n      return v == null || (v is number && v >= lo && v <= hi);\n    }\n';
+  const useHelper = (withLet: boolean) => (rules: string) => {
+    let out = rules;
+    for (const [k, lo, hi] of numberFields) {
+      out = sub(out, `(sp.get('${k}', null) == null || (sp.${k} is number && sp.${k} >= ${lo} && sp.${k} <= ${hi}))`, `inRange(sp.get('${k}', null), ${lo}, ${hi})`);
+    }
+    return sub(out, '    function isValidSchedulingPreferences(sp) {\n', helperFn(withLet) + '    function isValidSchedulingPreferences(sp) {\n');
+  };
+  const letInside = (rules: string) =>
+    sub(rules, '    function isValidSchedulingPreferences(sp) {\n      return sp is map &&', '    function isValidSchedulingPreferences(spIn) {\n      let sp = spIn;\n      return sp is map &&');
+  const wrapper = (rules: string) => {
+    const out = sub(
+      rules,
+      "(request.resource.data.get('schedulingPreferences', null) == null || isValidSchedulingPreferences(request.resource.data.schedulingPreferences))",
+      "prefsOk(request.resource.data.get('schedulingPreferences', null))",
+      true
+    );
+    return sub(out, '    function isValidSchedulingPreferences(', '    function prefsOk(p) {\n      let sp = p;\n      return sp == null || isValidSchedulingPreferences(sp);\n    }\n\n    function isValidSchedulingPreferences(');
+  };
+  const pad = (n: number) => (rules: string) =>
+    sub(rules, '          incoming().createdAt == request.time &&\n', '          ' + Array.from({ length: n }, () => 'true').join(' && ') + ' &&\n          incoming().createdAt == request.time &&\n');
+  const chain = (...fns: Array<(r: string) => string>) => (r: string) => fns.reduce((acc, fn) => fn(acc), r);
+  const variants: Array<[string, (rules: string) => string]> = [
+    ['current', (r) => r],
+    ['helper', useHelper(false)],
+    ['helper+let', useHelper(true)],
+    ['let inside', letInside],
+    ['wrapper', wrapper],
+    ['let inside+helper+let', chain(letInside, useHelper(true))],
+    ['wrapper+let inside+helper+let', chain(wrapper, letInside, useHelper(true))],
+    ['current pad25', pad(25)],
+    ['current pad50', pad(50)],
+    ['current pad100', pad(100)],
+    ['current pad200', pad(200)],
   ];
   const full = {
     description: '', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
@@ -388,14 +410,28 @@ test('diagnose: preference check levels against the expression limit', { skip },
   };
   const habit = applyDailyHabitGoal({ preferenceSource: 'target_explicit', completionUrgency: 'gradual' }, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' });
   const docs: Array<[string, Record<string, unknown>]> = [
+    ['minimal', newTarget()],
     ['form+habit', newTarget({ ...full, schedulingPreferences: habit })],
     ['form+every', newTarget({ ...full, schedulingPreferences: everyPreference })],
+    ['bad-minutes', newTarget({ schedulingPreferences: { minSessionMinutes: 2 } })],
   ];
   let v = 0;
-  for (const [name, fnBody] of variants) {
-    const rules = base.slice(0, start + head.length) + fnBody + base.slice(end);
-    const projectId = `demo-lvl-${process.pid}-${v++}`;
-    const varEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules } });
+  for (const [name, make] of variants) {
+    let rules: string;
+    try {
+      rules = make(base);
+    } catch (e) {
+      console.log(`DIAG ${name.padEnd(34)} build failed: ${(e as Error).message}`);
+      continue;
+    }
+    const projectId = `demo-sty-${process.pid}-${v++}`;
+    let varEnv;
+    try {
+      varEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules } });
+    } catch (e) {
+      console.log(`DIAG ${name.padEnd(34)} rules rejected: ${String((e as Error).message).slice(0, 160)}`);
+      continue;
+    }
     await varEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), 'users/u1'), { uid: 'u1', createdAt: seededAt, updatedAt: seededAt });
     });
@@ -404,12 +440,12 @@ test('diagnose: preference check levels against the expression limit', { skip },
     let i = 0;
     for (const [label, data] of docs) {
       let outcome = 'ok';
-      await setDoc(doc(store, `users/u1/targets/lvl_${i++}`), data).catch((e) => {
-        outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : `denied`;
+      await setDoc(doc(store, `users/u1/targets/sty_${i++}`), data).catch((e) => {
+        outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : 'denied';
       });
       results.push(`${label}=${outcome}`);
     }
-    console.log(`DIAG ${name.padEnd(40)} ${results.join('  ')}`);
+    console.log(`DIAG ${name.padEnd(34)} ${results.join('  ')}`);
     await varEnv.cleanup();
   }
 });
