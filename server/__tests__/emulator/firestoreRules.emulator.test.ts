@@ -351,51 +351,74 @@ test('browsers cannot read the server dispatch context', { skip }, async () => {
   await assertFails(getDoc(doc(db(owner()), 'users/u1/notificationDispatchContext/current')));
 });
 
-test('diagnose: rule cost model (short-circuit, lists, key lists)', { skip }, async () => {
+test('diagnose: spare rule budget for the heaviest target writes', { skip }, async () => {
   const { host, port } = firestoreEmulatorAddress();
-  const rep = (n: number, s: string, joiner = ' && ') => Array.from({ length: n }, () => s).join(joiner);
-  const items20 = Array.from({ length: 20 }, (_, i) => `'v${i}'`).join(', ');
-  const keys34 = Array.from({ length: 34 }, (_, i) => `'k${i}'`).concat(["'p'", "'s'"]).join(', ');
-  const common = [
-    `    function u(sp) { return ${rep(10, 'sp.n >= 0')}; }`,
-    `    function big() { let sp = request.resource.data.p; return ${rep(32, 'u(sp)')}; }`,
-    '    function listChecks(k) { return true; }',
-  ];
-  const makeRules = (extraFns: string[], condition: string) =>
-    ["rules_version = '2';", 'service cloud.firestore {', '  match /databases/{database}/documents {', ...common, ...extraFns, `    match /t/{id} { allow create: if ${condition}; }`, '  }', '}'].join('\n');
-  const listFn = (k: number, kind: 'list' | 'eq') =>
-    `    function lc() { let s = request.resource.data.s; return ${rep(k, kind === 'list' ? `s in [${items20}]` : "s == 'v0'")}; }`;
-  const keysFn = (k: number) => `    function kc() { let d = request.resource.data; return ${rep(k, `d.keys().hasOnly([${keys34}])`)}; }`;
-  const variants: Array<[string, string]> = [
-    ['big alone (expect LIMIT)', makeRules([], 'big()')],
-    ['true || big', makeRules([], 'true || big()')],
-    ['absent == null || big', makeRules([], "request.resource.data.get('q', null) == null || big()")],
-    ['false && big', makeRules([], 'false && big()')],
-    ['20x eq', makeRules([listFn(20, 'eq')], 'lc()')],
-    ['80x eq', makeRules([listFn(80, 'eq')], 'lc()')],
-    ['20x in 20-list', makeRules([listFn(20, 'list')], 'lc()')],
-    ['40x in 20-list', makeRules([listFn(40, 'list')], 'lc()')],
-    ['80x in 20-list', makeRules([listFn(80, 'list')], 'lc()')],
-    ['10x hasOnly 36', makeRules([keysFn(10)], 'kc()')],
-    ['20x hasOnly 36', makeRules([keysFn(20)], 'kc()')],
-    ['40x hasOnly 36', makeRules([keysFn(40)], 'kc()')],
+  const base = fs.readFileSync(rulesPath, 'utf8').replace(/\r\n/g, '\n');
+  const anchor = '        data.createdAt == request.time &&\n        data.updatedAt == request.time;\n    }\n';
+  if (!base.includes(anchor)) throw new Error('create anchor');
+  // Each pad unit is "t is string &&" on a let-bound value: about 4 counted expressions.
+  const withPad = (units: number) => {
+    if (units === 0) return base;
+    const groups = Math.ceil(units / 25);
+    const fns = Array.from({ length: groups }, (_, g) => {
+      const n = Math.min(25, units - g * 25);
+      return `    function pad${g}() { let s = request.resource.data.title; return ${Array.from({ length: n }, () => 's is string').join(' && ')}; }\n`;
+    }).join('');
+    const calls = Array.from({ length: groups }, (_, g) => `pad${g}()`).join(' && ');
+    return base.replace(anchor, () => anchor.replace('data.updatedAt == request.time;', `data.updatedAt == request.time &&\n        ${calls};`) + fns);
+  };
+  const form = {
+    description: '', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
+    startDate: '2026-12-21', dueDate: '', energyRequirement: 'moderate_focus', difficultyLevel: 'moderate',
+    requiresPractice: false, practiceCompleted: false, requiresRepeatedAttempts: false, requiresRevision: false,
+    hasAssignment: false, assignmentCompleted: false, assignmentDeadline: '', learningStrategy: '',
+    selectedDays: [], additionalContext: '',
+  };
+  const clientMax = {
+    description: 'Edit one video every evening.', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
+    startDate: '2026-12-21', dueDate: '2027-04-19', energyRequirement: 'deep_focus', difficultyLevel: 'challenging',
+    requiresPractice: true, practiceCompleted: false, requiresRepeatedAttempts: true, requiresRevision: true,
+    hasAssignment: true, assignmentCompleted: false, assignmentDeadline: '2027-01-15', learningStrategy: 'Short daily sessions.',
+    selectedDays: [1, 3, 5], additionalContext: 'Laptop only.', carriedOverFromMonth: '2026-11', carriedOverTargetId: 't_prev',
+    remainingUnitsAtRollover: 80, notes: 'Keep going.',
+    schedulingPreferences: {
+      workFrequency: 'daily', selectedDays: [1, 3], specificDates: ['2027-01-01'], completionUrgency: 'must_finish_before_deadline',
+      deadlineDate: '2027-04-19', mustHappenDaily: true, cannotSkipConsecutiveDays: true, preferredTimeWindows: ['custom_range', 'evening'],
+      customTimeRange: { startHHMM: '21:00', endHHMM: '22:00' }, timeFlexibility: 'fixed_time', excludedDays: [5],
+      mustHappenBeforeTargetId: 't1', mustHappenAfterTargetId: 't0', minSessionMinutes: 60, maxSessionMinutes: 60,
+      requiredBreakMinutes: 10, maxSessionsPerDay: 1, customInstructions: 'Edit in the evening.', preferenceSource: 'target_explicit',
+    },
+  };
+  const habit = applyDailyHabitGoal({ preferenceSource: 'target_explicit', completionUrgency: 'gradual' }, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' });
+  const docs: Array<[string, Record<string, unknown>]> = [
+    ['form+habit', newTarget({ ...form, schedulingPreferences: habit })],
+    ['form+every', newTarget({ ...form, schedulingPreferences: everyPreference })],
+    ['client-max', newTarget(clientMax)],
   ];
   let v = 0;
-  for (const [name, rules] of variants) {
-    const projectId = `demo-model-${process.pid}-${v++}`;
+  for (const units of [0, 25, 50, 75, 100, 150, 200]) {
+    const projectId = `demo-pad-${process.pid}-${v++}`;
     let varEnv;
     try {
-      varEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules } });
+      varEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules: withPad(units) } });
     } catch (e) {
-      console.log(`DIAG ${name.padEnd(28)} rules rejected: ${String((e as Error).message).slice(0, 140)}`);
+      console.log(`DIAG pad ${units}: rules rejected ${String((e as Error).message).slice(0, 160)}`);
       continue;
     }
-    const store = varEnv.authenticatedContext('u1').firestore();
-    let outcome = 'ok';
-    await setDoc(doc(store, 't/d'), { p: { n: 1 }, s: 'v0' }).catch((e) => {
-      outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : `denied`;
+    await varEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users/u1'), { uid: 'u1', createdAt: seededAt, updatedAt: seededAt });
     });
-    console.log(`DIAG ${name.padEnd(28)} ${outcome}`);
+    const store = varEnv.authenticatedContext('u1', { email_verified: true }).firestore();
+    const results: string[] = [];
+    let i = 0;
+    for (const [label, data] of docs) {
+      let outcome = 'ok';
+      await setDoc(doc(store, `users/u1/targets/pad_${i++}`), data).catch((e) => {
+        outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : `denied(${String(e?.message).slice(-80)})`;
+      });
+      results.push(`${label}=${outcome}`);
+    }
+    console.log(`DIAG pad ${String(units).padStart(3)}: ${results.join('  ')}`);
     await varEnv.cleanup();
   }
 });

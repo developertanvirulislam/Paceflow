@@ -110,17 +110,17 @@ service cloud.firestore {
           'customInstructions',
           'preferenceSource'
         ]) &&
-        sp.get('workFrequency', null) in [null, '', 'daily', 'selected_days', 'specific_dates', 'flexible', 'deadline_based'] &&
-        sp.get('completionUrgency', null) in [null, '', 'must_finish_today', 'must_finish_this_week', 'must_finish_before_deadline', 'gradual', 'no_strict_deadline'] &&
-        sp.get('timeFlexibility', null) in [null, '', 'fixed_time', 'preferred_time', 'flexible'] &&
-        sp.get('preferenceSource', null) in [null, 'category_default', 'subcategory_default', 'target_explicit', 'target_inherited', 'task_explicit', 'ai_recommended'] &&
+        (sp.get('workFrequency', null) == null || sp.workFrequency.matches('^(|daily|selected_days|specific_dates|flexible|deadline_based)$')) &&
+        (sp.get('completionUrgency', null) == null || sp.completionUrgency.matches('^(|must_finish_today|must_finish_this_week|must_finish_before_deadline|gradual|no_strict_deadline)$')) &&
+        (sp.get('timeFlexibility', null) == null || sp.timeFlexibility.matches('^(|fixed_time|preferred_time|flexible)$')) &&
+        (sp.get('preferenceSource', null) == null || sp.preferenceSource.matches('^(category_default|subcategory_default|target_explicit|target_inherited|task_explicit|ai_recommended)$')) &&
         sp.get('mustHappenDaily', false) is bool &&
         sp.get('cannotSkipConsecutiveDays', false) is bool &&
         (sp.get('deadlineDate', null) == null || sp.deadlineDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
         (selected == null || (selected is list && selected.size() <= 7 && (selected.size() == 0 || selected[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
         (excluded == null || (excluded is list && excluded.size() <= 7 && (excluded.size() == 0 || excluded[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
         (specific == null || (specific is list && specific.size() <= 31 && (specific.size() == 0 || specific[0].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))) &&
-        (windows == null || (windows is list && windows.size() <= 7 && (windows.size() == 0 || windows[0] in ['early_morning', 'morning', 'afternoon', 'evening', 'night', 'custom_range', 'anytime']))) &&
+        (windows == null || (windows is list && windows.size() <= 7 && (windows.size() == 0 || windows[0].matches('^(early_morning|morning|afternoon|evening|night|custom_range|anytime)$')))) &&
         (range == null || (range.keys().hasOnly(['startHHMM', 'endHHMM']) && range.startHHMM.matches('^[0-9]{2}:[0-9]{2}$') && range.endHHMM.matches('^[0-9]{2}:[0-9]{2}$'))) &&
         (minSession == null || (minSession is number && minSession >= 5 && minSession <= 360)) &&
         (maxSession == null || (maxSession is number && maxSession >= 5 && maxSession <= 720)) &&
@@ -178,11 +178,11 @@ service cloud.firestore {
         data.ownerId == userId && isValidId(data.ownerId) &&
         data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
         title is string && title.size() >= 1 && title.size() <= 160 &&
-        data.category in ['reading', 'skills', 'business', 'civic', 'personal', 'health'] &&
+        data.category.matches('^(reading|skills|business|civic|personal|health)$') &&
         unitLabel is string && unitLabel.size() >= 1 && unitLabel.size() <= 40 &&
         total is number && total >= 1 && total <= 100000 &&
         completed is number && completed >= 0 && completed <= 100000 &&
-        data.priority in ['critical', 'high', 'medium', 'low'] &&
+        data.priority.matches('^(critical|high|medium|low)$') &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp &&
         isValidMonthlyTargetDetails(data);
@@ -204,8 +204,8 @@ service cloud.firestore {
         (subName == null || (subName is string && subName.size() <= 80)) &&
         (start == null || start.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
         (due == null || due.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
-        (energy == null || energy in ['', 'deep_focus', 'moderate_focus', 'light', 'low_energy']) &&
-        (difficulty == null || difficulty in ['', 'easy', 'moderate', 'challenging', 'intensive']) &&
+        (energy == null || energy.matches('^(|deep_focus|moderate_focus|light|low_energy)$')) &&
+        (difficulty == null || difficulty.matches('^(|easy|moderate|challenging|intensive)$')) &&
         (assignmentDue == null || assignmentDue.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
         isValidMonthlyTargetExtras(data);
     }
