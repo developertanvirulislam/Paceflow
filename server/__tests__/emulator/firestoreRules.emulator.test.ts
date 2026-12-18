@@ -332,45 +332,53 @@ test('browsers cannot read the server dispatch context', { skip }, async () => {
 });
 
 
-test('diagnose: rule expression counts for one habit target create', { skip }, async () => {
+test('diagnose: rule expression counts per target write (isolated project)', { skip }, async () => {
   const { host, port } = firestoreEmulatorAddress();
-  const covUrl = `http://${host}:${port}/emulator/v1/projects/${EMULATOR_PROJECT_ID}:ruleCoverage`;
-  const snapshot = async () => {
+  const projectId = `demo-diag-${process.pid}`;
+  const diagEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules: fs.readFileSync(rulesPath, 'utf8') } });
+  await diagEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'users/u1'), { uid: 'u1', createdAt: seededAt, updatedAt: seededAt });
+  });
+  const store = diagEnv.authenticatedContext('u1', { email_verified: true }).firestore();
+  const covUrl = `http://${host}:${port}/emulator/v1/projects/${projectId}:ruleCoverage`;
+  const total = async () => {
     const json = JSON.parse(await (await fetch(covUrl)).text());
-    const counts = new Map<string, number>();
+    let sum = 0;
     const walk = (node: unknown) => {
       if (Array.isArray(node)) return node.forEach(walk);
       if (!node || typeof node !== 'object') return;
       const o = node as Record<string, unknown>;
-      const pos = o.sourcePosition as { line?: number; column?: number } | undefined;
-      if (pos?.line && Array.isArray(o.values)) {
-        const total = (o.values as Array<{ count?: number }>).reduce((sum, v) => sum + Number(v.count ?? 0), 0);
-        const key = `${pos.line}:${pos.column ?? 0}`;
-        counts.set(key, (counts.get(key) ?? 0) + total);
+      if ((o.sourcePosition as { line?: number } | undefined)?.line && Array.isArray(o.values)) {
+        sum += (o.values as Array<{ count?: number }>).reduce((acc, v) => acc + Number(v.count ?? 0), 0);
       }
       Object.values(o).forEach(walk);
     };
     walk(json);
-    return { counts, content: (json.rules?.files?.[0]?.content as string) ?? '' };
+    return sum;
   };
-  const before = await snapshot();
-  await setDoc(
-    doc(db(owner()), 'users/u1/targets/diag_habit'),
-    newTarget({ unitLabel: 'days', totalUnits: 120, startDate: '2026-12-21', schedulingPreferences: applyDailyHabitGoal(undefined, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' }) })
-  ).catch((e) => console.log(`DIAG write: ${String(e?.message ?? e).slice(0, 200)}`));
-  const after = await snapshot();
-  const lines = after.content.split('\n');
-  const byLine = new Map<number, number>();
-  let total = 0;
-  for (const [key, count] of after.counts) {
-    const delta = count - (before.counts.get(key) ?? 0);
-    if (delta <= 0) continue;
-    total += delta;
-    const line = Number(key.split(':')[0]);
-    byLine.set(line, (byLine.get(line) ?? 0) + delta);
+  const full = {
+    description: 'Long description', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
+    startDate: '2026-12-21', dueDate: '2027-04-19', energyRequirement: 'deep_focus', difficultyLevel: 'challenging',
+    requiresPractice: true, practiceCompleted: false, requiresRepeatedAttempts: true, requiresRevision: false,
+    hasAssignment: true, assignmentCompleted: false, assignmentDeadline: '2027-01-15', learningStrategy: 'x',
+    selectedDays: [], additionalContext: 'y', carriedOverFromMonth: '2026-11', carriedOverTargetId: 't1', remainingUnitsAtRollover: 80,
+  };
+  const habit = applyDailyHabitGoal(undefined, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' });
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ['minimal', newTarget()],
+    ['minimal+habit prefs', newTarget({ schedulingPreferences: habit })],
+    ['all fields, no prefs', newTarget(full)],
+    ['all fields + habit prefs', newTarget({ ...full, schedulingPreferences: habit })],
+    ['all fields + every pref', newTarget({ ...full, schedulingPreferences: everyPreference })],
+  ];
+  let i = 0;
+  for (const [label, data] of cases) {
+    const before = await total();
+    let outcome = 'ok';
+    await setDoc(doc(store, `users/u1/targets/diag_${i++}`), data).catch((e) => {
+      outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : 'denied';
+    });
+    console.log(`DIAG ${label}: ${outcome}, ${(await total()) - before} counted`);
   }
-  console.log(`DIAG total ${total}`);
-  for (const [line, count] of [...byLine].sort((a, b) => b[1] - a[1]).slice(0, 30)) {
-    console.log(`DIAG L${line} x${count} ${lines[line - 1]?.trim().slice(0, 140)}`);
-  }
+  await diagEnv.cleanup();
 });
