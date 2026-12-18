@@ -286,9 +286,27 @@ test('diagnose: per-field rule outcome for task creates', { skip }, async () => 
 
 test('diagnose: rule coverage for one minimal task create', { skip }, async () => {
   const { host, port } = firestoreEmulatorAddress();
-  await env.loadFirestoreRules({ rules: fs.readFileSync(rulesPath, 'utf8') }).catch(() => undefined);
+  const perLineOf = async () => {
+    const text = await (await fetch(`http://${host}:${port}/emulator/v1/projects/${EMULATOR_PROJECT_ID}:ruleCoverage`)).text();
+    const perLine = new Map<number, number>();
+    const walk = (node: unknown) => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (!node || typeof node !== 'object') return;
+      const o = node as Record<string, unknown>;
+      const line = (o.sourcePosition as { line?: number } | undefined)?.line;
+      const count = (o.values as Array<{ count?: number }> | undefined)?.reduce((s, v) => s + (v.count ?? 0), 0);
+      if (typeof line === 'number' && typeof count === 'number') perLine.set(line, (perLine.get(line) ?? 0) + count);
+      Object.values(o).forEach(walk);
+    };
+    try { walk(JSON.parse(text)); } catch { /* reported below */ }
+    return perLine;
+  };
+  const beforeCov = await perLineOf();
   const op = createOps([{ workKey: 'min', targetId: 'tgt_read', dayDate: DATES[0], title: 'Read', category: 'reading', plannedUnits: 1, unitLabel: 'pages', estimatedMinutes: 30, timeBlock: 'morning', aiRationale: '' } as unknown as DistributionDraftOutput], 'drev_cov')[0];
   await emulatorClient().commitBatch({ uid: UID, emailVerified: true, idToken: emulatorIdToken(UID) } as never, [op] as never);
+  const afterCov = await perLineOf();
+  const delta = [...afterCov.entries()].map(([l, c]) => [l, c - (beforeCov.get(l) ?? 0)] as [number, number]).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]);
+  console.log(`COV delta total ${delta.reduce((s, [, c]) => s + c, 0)} over ${delta.length} lines; top: ${delta.slice(0, 80).map(([l, c]) => `L${l}:${c}`).join(' ')}`);
   for (const suffix of [':ruleCoverage', ':ruleCoverage.html']) {
     const res = await fetch(`http://${host}:${port}/emulator/v1/projects/${EMULATOR_PROJECT_ID}${suffix}`);
     const text = await res.text();
