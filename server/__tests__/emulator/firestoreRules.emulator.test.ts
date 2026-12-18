@@ -331,3 +331,46 @@ test('browsers cannot read the server dispatch context', { skip }, async () => {
   await assertFails(getDoc(doc(db(owner()), 'users/u1/notificationDispatchContext/current')));
 });
 
+
+test('diagnose: rule expression counts for one habit target create', { skip }, async () => {
+  const { host, port } = firestoreEmulatorAddress();
+  const covUrl = `http://${host}:${port}/emulator/v1/projects/${EMULATOR_PROJECT_ID}:ruleCoverage`;
+  const snapshot = async () => {
+    const json = JSON.parse(await (await fetch(covUrl)).text());
+    const counts = new Map<string, number>();
+    const walk = (node: unknown) => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (!node || typeof node !== 'object') return;
+      const o = node as Record<string, unknown>;
+      const pos = o.sourcePosition as { line?: number; column?: number } | undefined;
+      if (pos?.line && Array.isArray(o.values)) {
+        const total = (o.values as Array<{ count?: number }>).reduce((sum, v) => sum + Number(v.count ?? 0), 0);
+        const key = `${pos.line}:${pos.column ?? 0}`;
+        counts.set(key, (counts.get(key) ?? 0) + total);
+      }
+      Object.values(o).forEach(walk);
+    };
+    walk(json);
+    return { counts, content: (json.rules?.files?.[0]?.content as string) ?? '' };
+  };
+  const before = await snapshot();
+  await setDoc(
+    doc(db(owner()), 'users/u1/targets/diag_habit'),
+    newTarget({ unitLabel: 'days', totalUnits: 120, startDate: '2026-12-21', schedulingPreferences: applyDailyHabitGoal(undefined, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' }) })
+  ).catch((e) => console.log(`DIAG write: ${String(e?.message ?? e).slice(0, 200)}`));
+  const after = await snapshot();
+  const lines = after.content.split('\n');
+  const byLine = new Map<number, number>();
+  let total = 0;
+  for (const [key, count] of after.counts) {
+    const delta = count - (before.counts.get(key) ?? 0);
+    if (delta <= 0) continue;
+    total += delta;
+    const line = Number(key.split(':')[0]);
+    byLine.set(line, (byLine.get(line) ?? 0) + delta);
+  }
+  console.log(`DIAG total ${total}`);
+  for (const [line, count] of [...byLine].sort((a, b) => b[1] - a[1]).slice(0, 30)) {
+    console.log(`DIAG L${line} x${count} ${lines[line - 1]?.trim().slice(0, 140)}`);
+  }
+});
