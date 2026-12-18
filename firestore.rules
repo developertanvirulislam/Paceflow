@@ -73,9 +73,11 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // Kept cheap on purpose (see isValidDailyTask): Firestore denies a request after
-    // 1000 evaluated expressions, and a target with many preferences used to hit that.
-    // Same keys, types, enums and ranges as before; each value is read once.
+    // Kept cheap on purpose: Firestore denies a request after 1000 evaluated expressions,
+    // and value checks here are reached through several function arguments, so each read
+    // is expensive. Every field is read once with get(k, null): an absent or null field
+    // passes at that first test; a present field gets the same type, enum and range checks
+    // as before (a wrong type makes the check fail).
     function isValidSchedulingPreferences(sp) {
       return sp is map &&
         sp.keys().hasOnly([
@@ -99,56 +101,29 @@ service cloud.firestore {
           'customInstructions',
           'preferenceSource'
         ]) &&
-        isValidSchedulingPreferenceChoices(sp) &&
-        isValidSchedulingPreferenceLimits(sp);
-    }
-
-    function isValidSchedulingPreferenceChoices(sp) {
-      let freq = sp.get('workFrequency', null);
-      let urgency = sp.get('completionUrgency', null);
-      let flex = sp.get('timeFlexibility', null);
-      let source = sp.get('preferenceSource', null);
-      let deadline = sp.get('deadlineDate', null);
-      let windows = sp.get('preferredTimeWindows', null);
-      let range = sp.get('customTimeRange', null);
-      let note = sp.get('customInstructions', null);
-      return (freq == null || freq in ['', 'daily', 'selected_days', 'specific_dates', 'flexible', 'deadline_based']) &&
-        (urgency == null || urgency in ['', 'must_finish_today', 'must_finish_this_week', 'must_finish_before_deadline', 'gradual', 'no_strict_deadline']) &&
-        (flex == null || flex in ['', 'fixed_time', 'preferred_time', 'flexible']) &&
-        (source == null || source in ['category_default', 'subcategory_default', 'target_explicit', 'target_inherited', 'task_explicit', 'ai_recommended']) &&
-        (deadline == null || deadline == '' || (deadline is string && deadline.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
-        (windows == null || (windows is list && windows.size() <= 7 && (windows.size() == 0 || windows[0] in ['early_morning', 'morning', 'afternoon', 'evening', 'night', 'custom_range', 'anytime']))) &&
-        (range == null || (
-          range is map &&
-          range.keys().hasAll(['startHHMM', 'endHHMM']) &&
-          range.keys().hasOnly(['startHHMM', 'endHHMM']) &&
-          range.startHHMM is string && range.startHHMM.matches('^[0-9]{2}:[0-9]{2}$') &&
-          range.endHHMM is string && range.endHHMM.matches('^[0-9]{2}:[0-9]{2}$')
-        )) &&
-        (note == null || (note is string && note.size() <= 400));
-    }
-
-    function isValidSchedulingPreferenceLimits(sp) {
-      let selected = sp.get('selectedDays', null);
-      let excluded = sp.get('excludedDays', null);
-      let specific = sp.get('specificDates', null);
-      let minSession = sp.get('minSessionMinutes', null);
-      let maxSession = sp.get('maxSessionMinutes', null);
-      let breakMinutes = sp.get('requiredBreakMinutes', null);
-      let perDay = sp.get('maxSessionsPerDay', null);
-      let before = sp.get('mustHappenBeforeTargetId', null);
-      let after = sp.get('mustHappenAfterTargetId', null);
-      return sp.get('mustHappenDaily', false) is bool &&
+        sp.get('workFrequency', null) in [null, '', 'daily', 'selected_days', 'specific_dates', 'flexible', 'deadline_based'] &&
+        sp.get('completionUrgency', null) in [null, '', 'must_finish_today', 'must_finish_this_week', 'must_finish_before_deadline', 'gradual', 'no_strict_deadline'] &&
+        sp.get('timeFlexibility', null) in [null, '', 'fixed_time', 'preferred_time', 'flexible'] &&
+        sp.get('preferenceSource', null) in [null, 'category_default', 'subcategory_default', 'target_explicit', 'target_inherited', 'task_explicit', 'ai_recommended'] &&
+        sp.get('mustHappenDaily', false) is bool &&
         sp.get('cannotSkipConsecutiveDays', false) is bool &&
-        (selected == null || (selected is list && selected.size() <= 7 && (selected.size() == 0 || (selected[0] is number && selected[0] >= 0 && selected[0] <= 6)))) &&
-        (excluded == null || (excluded is list && excluded.size() <= 7 && (excluded.size() == 0 || (excluded[0] is number && excluded[0] >= 0 && excluded[0] <= 6)))) &&
-        (specific == null || (specific is list && specific.size() <= 31 && (specific.size() == 0 || (specific[0] is string && specific[0].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))) &&
-        (minSession == null || (minSession is number && minSession >= 5 && minSession <= 360)) &&
-        (maxSession == null || (maxSession is number && maxSession >= 5 && maxSession <= 720)) &&
-        (breakMinutes == null || (breakMinutes is number && breakMinutes >= 0 && breakMinutes <= 120)) &&
-        (perDay == null || (perDay is number && perDay >= 1 && perDay <= 12)) &&
-        (before == null || before == '' || isValidId(before)) &&
-        (after == null || after == '' || isValidId(after));
+        (sp.get('deadlineDate', null) in [null, ''] || sp.deadlineDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')) &&
+        (sp.get('selectedDays', null) == null || (sp.selectedDays is list && sp.selectedDays.size() <= 7 && (sp.selectedDays.size() == 0 || sp.selectedDays[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
+        (sp.get('excludedDays', null) == null || (sp.excludedDays is list && sp.excludedDays.size() <= 7 && (sp.excludedDays.size() == 0 || sp.excludedDays[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
+        (sp.get('specificDates', null) == null || (sp.specificDates is list && sp.specificDates.size() <= 31 && (sp.specificDates.size() == 0 || sp.specificDates[0].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))) &&
+        (sp.get('preferredTimeWindows', null) == null || (sp.preferredTimeWindows is list && sp.preferredTimeWindows.size() <= 7 && (sp.preferredTimeWindows.size() == 0 || sp.preferredTimeWindows[0] in ['early_morning', 'morning', 'afternoon', 'evening', 'night', 'custom_range', 'anytime']))) &&
+        (sp.get('customTimeRange', null) == null || (
+          sp.customTimeRange.keys().hasOnly(['startHHMM', 'endHHMM']) &&
+          sp.customTimeRange.startHHMM.matches('^[0-9]{2}:[0-9]{2}$') &&
+          sp.customTimeRange.endHHMM.matches('^[0-9]{2}:[0-9]{2}$')
+        )) &&
+        (sp.get('minSessionMinutes', null) == null || (sp.minSessionMinutes is number && sp.minSessionMinutes >= 5 && sp.minSessionMinutes <= 360)) &&
+        (sp.get('maxSessionMinutes', null) == null || (sp.maxSessionMinutes is number && sp.maxSessionMinutes >= 5 && sp.maxSessionMinutes <= 720)) &&
+        (sp.get('requiredBreakMinutes', null) == null || (sp.requiredBreakMinutes is number && sp.requiredBreakMinutes >= 0 && sp.requiredBreakMinutes <= 120)) &&
+        (sp.get('maxSessionsPerDay', null) == null || (sp.maxSessionsPerDay is number && sp.maxSessionsPerDay >= 1 && sp.maxSessionsPerDay <= 12)) &&
+        (sp.get('mustHappenBeforeTargetId', null) in [null, ''] || isValidId(sp.mustHappenBeforeTargetId)) &&
+        (sp.get('mustHappenAfterTargetId', null) in [null, ''] || isValidId(sp.mustHappenAfterTargetId)) &&
+        (sp.get('customInstructions', null) == null || (sp.customInstructions is string && sp.customInstructions.size() <= 400));
     }
 
     // Kept cheap on purpose, like isValidSchedulingPreferences: same keys, types,
@@ -242,7 +217,6 @@ service cloud.firestore {
       let strategy = data.get('learningStrategy', null);
       let selected = data.get('selectedDays', null);
       let context = data.get('additionalContext', null);
-      let prefs = data.get('schedulingPreferences', null);
       let fromMonth = data.get('carriedOverFromMonth', null);
       let fromTarget = data.get('carriedOverTargetId', null);
       let rollover = data.get('remainingUnitsAtRollover', null);
@@ -257,7 +231,7 @@ service cloud.firestore {
         (strategy == null || (strategy is string && strategy.size() <= 400)) &&
         (selected == null || (selected is list && selected.size() <= 7)) &&
         (context == null || (context is string && context.size() <= 600)) &&
-        (prefs == null || isValidSchedulingPreferences(prefs)) &&
+        (data.get('schedulingPreferences', null) == null || isValidSchedulingPreferences(data.schedulingPreferences)) &&
         (fromMonth == null || fromMonth == '' || (fromMonth is string && fromMonth.matches('^[0-9]{4}-[0-9]{2}$'))) &&
         (fromTarget == null || fromTarget == '' || isValidId(fromTarget)) &&
         (rollover == null || (rollover is number && rollover >= 0 && rollover <= 100000)) &&
