@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { aiService as defaultAIService, type MultiProviderAIService } from '../ai/aiService.ts';
 import { type AIProviderId, AIServiceError } from '../ai/types.ts';
+import { isSessionCountUnit } from './taskNormalizer.ts';
 import type {
   AICandidateTaskProposal,
   AIProposalAdapterResult,
@@ -210,6 +211,9 @@ export async function generateAIProposals(
 
   const candidateTargets = (request.targets ?? []).filter((t) => {
     if (!t || !t.id || t.paused) return false;
+    // Daily habits and target-date work are paced by the engine, not split into steps.
+    const frequency = t.schedulingPreferences?.workFrequency;
+    if (frequency === 'deadline_based' || (frequency === 'daily' && isSessionCountUnit(t.unitLabel))) return false;
     const rem = Math.max(0, (Number(t.totalUnits) || 0) - (Number(t.completedUnits) || 0));
     return rem > 0 && !activeExistingTargetIds.has(t.id);
   });

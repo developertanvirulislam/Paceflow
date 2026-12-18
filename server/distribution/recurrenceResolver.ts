@@ -124,6 +124,9 @@ export function resolveRecurrenceSchedule(params: {
     dayDate: string;
   }> = [];
 
+  /** Days taken by a target's own single sessions, so that its recurrence does not add a second one. */
+  const usedDaysByTarget = new Map<string, Set<string>>();
+
   for (const item of params.workItems) {
     // 1. Validate preference contradictions upfront
     const contradictions = validatePreferenceContradictions(item.effectivePrefs, {
@@ -336,17 +339,32 @@ export function resolveRecurrenceSchedule(params: {
 
     // 5. Regular Must / Mandatory recurring items: create required occurrence on EVERY eligible date
     if (item.isRegularMust) {
-      const occurrenceDates =
-        item.maxOccurrences !== undefined
-          ? [...eligibleDates].sort().slice(0, Math.max(0, item.maxOccurrences))
+      const usedDays = usedDaysByTarget.get(item.targetId) ?? new Set<string>();
+      let occurrenceDates: string[];
+      if (item.pinnedDate) {
+        const day = eligibleDates.includes(item.pinnedDate)
+          ? item.pinnedDate
+          : eligibleDates.find((d) => !usedDays.has(d)) ?? eligibleDates[0];
+        occurrenceDates = [day];
+        usedDaysByTarget.set(item.targetId, usedDays.add(day));
+      } else {
+        const skip = new Set(item.skipDates ?? []);
+        const openDates = item.skipDates
+          ? eligibleDates.filter((d) => !skip.has(d) && !usedDays.has(d))
           : eligibleDates;
+        occurrenceDates =
+          item.maxOccurrences !== undefined
+            ? [...openDates].sort().slice(0, Math.max(0, item.maxOccurrences))
+            : openDates;
+      }
       for (const dayDate of occurrenceDates) {
+        const sourceTaskId = item.sourceTaskIdByDate?.[dayDate] ?? item.sourceTaskId;
         const list = mandatoryByDate.get(dayDate) ?? [];
         list.push({
           occurrenceKey: `${item.workKey}@${dayDate}`,
           workKey: item.workKey,
           dayDate,
-          item,
+          item: sourceTaskId === item.sourceTaskId ? item : { ...item, sourceTaskId },
           estimatedMinutes: item.remainingMinutes,
           plannedUnits: item.plannedUnits,
           reason: `Mandatory recurring occurrence on ${dayDate}.`,

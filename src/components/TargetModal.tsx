@@ -19,7 +19,7 @@ import {
 } from '../types';
 import { getTranslatedCategoryLabel, useI18n } from '../i18n';
 import { SchedulingPreferencesEditor } from './SchedulingPreferencesEditor';
-import { DailyHabitGoalPanel } from './DailyHabitGoalPanel';
+import { TargetPlanPanel } from './TargetPlanPanel';
 
 interface TargetModalProps {
   isOpen: boolean;
@@ -110,6 +110,8 @@ export function TargetModal({
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Changes when the form is filled from another target, so that the plan fields start again from it. */
+  const [formVersion, setFormVersion] = useState(0);
 
   const activeEnvs = useMemo(
     () => environmentCategories.filter((c) => !c.archived).sort((a, b) => a.sortOrder - b.sortOrder),
@@ -213,9 +215,22 @@ export function TargetModal({
       setNotes('');
     }
     setError(null);
+    setFormVersion((v) => v + 1);
   }, [editingTarget, isOpen]);
 
   if (!isOpen) return null;
+
+  // A "by target date" plan and the target's due date are the same day; keep both fields equal.
+  const changeDueDate = (next: string) => {
+    setDueDate(next);
+    setSchedulingPreferences((prev) =>
+      prev?.workFrequency === 'deadline_based' ? { ...prev, deadlineDate: next || undefined } : prev
+    );
+  };
+  const changePreferences = (next: SchedulingPreferences | undefined) => {
+    setSchedulingPreferences(next);
+    if (next?.workFrequency === 'deadline_based' && next.deadlineDate) setDueDate(next.deadlineDate);
+  };
 
   const handleEnvironmentChange = (nextEnvId: string) => {
     setEnvironmentCategoryId(nextEnvId);
@@ -280,6 +295,10 @@ export function TargetModal({
     }
 
     const cleanPrefs = sanitizeSchedulingPreferences(schedulingPreferences);
+    if (cleanPrefs?.workFrequency === 'deadline_based' && !cleanPrefs.deadlineDate && !dueDate) {
+      setError(t('plan.errDate'));
+      return;
+    }
     const resolvedPrefs = resolveEffectivePreferences({
       categoryPreferences: selectedEnv?.defaultSchedulingPreferences,
       subcategoryPreferences: mergedSubcategoryPreferences,
@@ -554,7 +573,7 @@ export function TargetModal({
               <input
                 type="date"
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={(e) => changeDueDate(e.target.value)}
                 className="w-full font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
@@ -603,6 +622,24 @@ export function TargetModal({
               />
             </div>
           </div>
+
+          <TargetPlanPanel
+            key={formVersion}
+            prefs={schedulingPreferences}
+            startDate={startDate}
+            dueDate={dueDate}
+            todayIso={localTodayIso()}
+            remainingUnits={Math.max(0, (Number(totalUnits) || 0) - (Number(completedUnits) || 0))}
+            unitLabel={unitLabel}
+            onPrefsChange={changePreferences}
+            onHabitApply={(change) => {
+              setSchedulingPreferences(change.prefs);
+              setStartDate(change.startDate);
+              setTotalUnits(String(change.totalUnits));
+              setUnitLabel(change.unitLabel);
+            }}
+            onTargetDateChange={changeDueDate}
+          />
 
           {/* Target Context & Completion Gates */}
           <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
@@ -717,25 +754,10 @@ export function TargetModal({
             </div>
           </div>
 
-          {schedulingPreferences?.workFrequency === 'daily' && (
-            <DailyHabitGoalPanel
-              key={editingTarget?.id ?? 'new-target'}
-              prefs={schedulingPreferences}
-              startDate={startDate}
-              todayIso={localTodayIso()}
-              onApply={(change) => {
-                setSchedulingPreferences(change.prefs);
-                setStartDate(change.startDate);
-                setTotalUnits(String(change.totalUnits));
-                setUnitLabel(change.unitLabel);
-              }}
-            />
-          )}
-
           <SchedulingPreferencesEditor
             mode="target"
             value={schedulingPreferences}
-            onChange={setSchedulingPreferences}
+            onChange={changePreferences}
             allTargets={allTargets}
             selfTargetId={editingTarget?.id}
             categoryPreferences={selectedEnv?.defaultSchedulingPreferences}

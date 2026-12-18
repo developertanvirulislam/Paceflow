@@ -302,6 +302,7 @@ export function allocateByPriorityAndUrgency(params: {
 
   // PASS 2: Ordinary / Flexible work items in strict priority -> urgency -> deadline order, carrying unfinished work forward
   const sortedFlexible = topologicalSortFlexible(flexibleItems);
+  const sessionDaysByTarget = new Map<string, Set<string>>();
 
   for (const flex of sortedFlexible) {
     const item = flex.item;
@@ -380,6 +381,64 @@ export function allocateByPriorityAndUrgency(params: {
         reason: item.dueDate
           ? `No eligible dates remain on or before deadline (${item.dueDate}) after prerequisite completion (${earliestAllowedDate}).`
           : `No eligible dates remain after prerequisite (${earliestAllowedDate}).`,
+        environmentCategoryId: item.environmentCategoryId,
+        subcategoryId: item.subcategoryId,
+        subcategory: item.subcategory,
+      };
+      unallocatedRecords.push(rec);
+      failedWorkKeys.set(item.workKey, rec);
+      continue;
+    }
+
+    // One session with its own day: that day, else the next day with room, else an earlier one.
+    // Days on which the target already has a session come last.
+    if (item.pinnedDate) {
+      const pinned = item.pinnedDate;
+      const taken = sessionDaysByTarget.get(item.targetId) ?? new Set<string>();
+      const byCloseness = [
+        ...candidateDates.filter((d) => d >= pinned),
+        ...candidateDates.filter((d) => d < pinned).reverse(),
+      ];
+      const hasRoom = (d: string) => {
+        const day = daysByDate.get(d);
+        if (!day || day.remainingCapacityMinutes < item.remainingMinutes) return false;
+        return item.splittable
+          ? sumMinuteTuples(day.baseFreeIntervals) >= item.remainingMinutes
+          : day.baseFreeIntervals.some(([s, e]) => e - s >= item.remainingMinutes);
+      };
+      const dayDate =
+        byCloseness.find((d) => !taken.has(d) && hasRoom(d)) ?? byCloseness.find((d) => hasRoom(d));
+      if (dayDate) {
+        sessionDaysByTarget.set(item.targetId, taken.add(dayDate));
+        recordAllocation({
+          chunkKey: `chk_${item.workKey}_${dayDate}`,
+          workKey: item.workKey,
+          dayDate,
+          item,
+          allocatedMinutes: item.remainingMinutes,
+          plannedUnits: item.plannedUnits,
+          isRegularMust: false,
+          allocationReason:
+            dayDate === pinned
+              ? `Planned for ${dayDate}.`
+              : `Moved from ${pinned} to ${dayDate}, which has room for ${item.remainingMinutes}m.`,
+        });
+        fullyAllocatedWorkKeys.add(item.workKey);
+        continue;
+      }
+      const rec: UnallocatedWorkRecord = {
+        workKey: item.workKey,
+        sourceTaskId: item.sourceTaskId,
+        targetId: item.targetId,
+        dayDate: pinned,
+        title: item.title,
+        priority: item.priority,
+        unallocatedMinutes: item.remainingMinutes,
+        unallocatedUnits: item.plannedUnits,
+        unitLabel: item.unitLabel,
+        dueDate: item.dueDate,
+        reasonCode: 'DAILY_CAPACITY_EXCEEDED',
+        reason: `No planned day has ${item.remainingMinutes}m free for "${item.title}"${item.dueDate ? ` (target date ${item.dueDate})` : ''}.`,
         environmentCategoryId: item.environmentCategoryId,
         subcategoryId: item.subcategoryId,
         subcategory: item.subcategory,
