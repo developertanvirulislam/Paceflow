@@ -5,7 +5,10 @@ import {
   normalizePriorityTier,
   resolveSubcategoryForItem,
 } from '../../shared/environments.ts';
+import { addDaysIso, isIsoDate } from '../../shared/dailyHabitGoal.ts';
+import { isHourUnit, planDeadlinePace } from '../../shared/deadlinePace.ts';
 import {
+  evaluateDateEligibilityForScheduling,
   mergeRecurrenceWithPreferences,
   type SubcategoryEntity,
 } from '../../shared/recurrenceEngine.ts';
@@ -28,6 +31,8 @@ import type {
   NormalizationResult,
   NormalizedWorkItem,
 } from './types.ts';
+
+const MAX_PACE_DAYS = 1100;
 
 export function getTodayDateInTimeZone(timeZone = DEFAULT_USER_TIMEZONE): string {
   try {
@@ -87,6 +92,43 @@ function estimateTargetUnitMinutes(
 export function isSessionCountUnit(unitLabel: string | undefined): boolean {
   const unit = String(unitLabel || '').trim().toLowerCase();
   return /^(day|days|session|sessions|দিন|সেশন)$/u.test(unit);
+}
+
+/**
+ * How a target makes its own sessions, so that planning again refreshes them instead of adding more:
+ * 'every_date' = one on each recurring date, 'paced' = spread evenly up to the target date.
+ */
+function sessionPlanOf(
+  target: DistributionTargetInput,
+  prefs: SchedulingPreferences,
+  sub?: SubcategoryEntity
+): 'every_date' | 'paced' | null {
+  if (target.paused) return null;
+  if ((Number(target.totalUnits) || 0) - (Number(target.completedUnits) || 0) <= 0) return null;
+  if (sub?.recurrenceType === 'weekly_frequency') return null;
+  if (isMandatoryFrequencyOrRecurrence(prefs, sub)) return 'every_date';
+  return prefs.workFrequency === 'deadline_based' && (prefs.deadlineDate || target.dueDate) ? 'paced' : null;
+}
+
+function hasOwnRecurrence(task: DistributionTaskInput): boolean {
+  return Boolean(task.recurrence?.frequency && task.recurrence.frequency !== 'none');
+}
+
+/** An untouched session that the engine made from the target itself (same title, no own settings). */
+function isGeneratedSession(
+  task: DistributionTaskInput,
+  target: DistributionTargetInput,
+  targetIdByTaskId: Map<string, string>
+): boolean {
+  return (
+    task.title.replace(/\s*\(\d+\/\d+\)\s*$/, '').trim() === target.title.trim() &&
+    task.status !== 'partially_complete' &&
+    !(Number(task.completedUnits) > 0) &&
+    !hasOwnRecurrence(task) &&
+    !task.modules?.length &&
+    task.schedulingPreferences?.preferenceSource !== 'task_explicit' &&
+    (task.dependsOnTaskIds ?? []).every((id) => targetIdByTaskId.get(id) === target.id)
+  );
 }
 
 function isMandatoryFrequencyOrRecurrence(
@@ -204,6 +246,23 @@ function getAdaptiveMultiplier(
   return Math.min(1.35, Math.max(0.75, mult));
 }
 
+/** Days a paced target can use: planned days inside the horizon, every day after it. */
+function listEligibleDays(params: {
+  from: string;
+  to: string;
+  horizonSet: Set<string>;
+  lastHorizonDate: string;
+  isEligible: (dayDate: string) => boolean;
+}): string[] {
+  const days: string[] = [];
+  if (!isIsoDate(params.from) || !isIsoDate(params.to)) return days;
+  for (let d = params.from, n = 0; d <= params.to && n < MAX_PACE_DAYS; d = addDaysIso(d, 1), n++) {
+    if (d <= params.lastHorizonDate && !params.horizonSet.has(d)) continue;
+    if (params.isEligible(d)) days.push(d);
+  }
+  return days;
+}
+
 export function normalizeWorkItems(
   request: DistributionEngineRequest,
   aiProposalsByTargetId?: Map<string, AICandidateTaskProposal[]>
@@ -211,6 +270,7 @@ export function normalizeWorkItems(
   const todayDate = request.todayDate || getTodayDateInTimeZone(request.timeZone);
   const fallbackMonthKey = request.monthKey || todayDate.slice(0, 7);
   const horizonSet = new Set(request.datesToPlan);
+  const orderedHorizon = [...horizonSet].sort();
 
   const categories: EnvironmentCategory[] = request.environmentCategories?.length
     ? request.environmentCategories
@@ -233,9 +293,54 @@ export function normalizeWorkItems(
   const workItems: NormalizedWorkItem[] = [];
   let orderCounter = 0;
 
+  const resolveTarget = (target: DistributionTargetInput) => {
+    const envId = inferEnvironmentIdForTask({
+      environmentCategoryId: target.environmentCategoryId,
+      category: target.category,
+      title: target.title,
+    });
+    const matchedCategory = envMap.get(envId);
+    const matchedSubcategory = resolveSubcategoryForItem({
+      subcategoryId: target.subcategoryId,
+      subcategoryName: target.subcategory,
+      categoryId: envId,
+      subcategories,
+    });
+    const prefResult = resolveEffectivePreferences({
+      categoryPreferences: matchedCategory?.defaultSchedulingPreferences,
+      subcategoryPreferences: matchedSubcategory
+        ? mergeRecurrenceWithPreferences(matchedSubcategory.schedulingPreferences, matchedSubcategory)
+        : undefined,
+      targetPreferences: target.schedulingPreferences,
+      targetSelectedDays: target.selectedDays,
+    });
+    return {
+      envId,
+      matchedCategory,
+      matchedSubcategory,
+      prefResult,
+      sessionPlan: sessionPlanOf(target, prefResult.effective, matchedSubcategory),
+    };
+  };
+  const sessionPlanByTargetId = new Map(
+    [...targetMap].map(([id, target]) => [id, resolveTarget(target).sessionPlan])
+  );
+  /** Old generated sessions, to be refreshed from their target. */
+  const oldSessionsByTarget = new Map<string, DistributionTaskInput[]>();
+  /** Days of the horizon on which a target already has a session that stays. */
+  const keptDaysByTarget = new Map<string, Set<string>>();
+  const keepDay = (task: DistributionTaskInput) => {
+    if (!task.targetId || !horizonSet.has(task.dayDate)) return;
+    const days = keptDaysByTarget.get(task.targetId) ?? new Set<string>();
+    days.add(task.dayDate);
+    keptDaysByTarget.set(task.targetId, days);
+  };
+
   const existingTasks = [...(request.existingTasks ?? [])].sort((a, b) =>
     `${a.dayDate}:${a.id}`.localeCompare(`${b.dayDate}:${b.id}`)
   );
+
+  const targetIdByTaskId = new Map(existingTasks.map((t) => [t.id, t.targetId]));
 
   for (const task of existingTasks) {
     if (!task || !task.id) continue;
@@ -245,6 +350,7 @@ export function normalizeWorkItems(
       preservedCompletedTasks.push(task);
       completedSourceIds.add(task.id);
       cancelledSourceIds.add(task.id);
+      keepDay(task);
       continue;
     }
 
@@ -252,6 +358,7 @@ export function normalizeWorkItems(
     if (task.isDone || task.status === 'done') {
       preservedCompletedTasks.push(task);
       completedSourceIds.add(task.id);
+      keepDay(task);
       continue;
     }
 
@@ -263,6 +370,7 @@ export function normalizeWorkItems(
     // Preserve locked or actively running in_progress tasks unconditionally
     if (task.locked) {
       preservedLockedTasks.push(task);
+      keepDay(task);
       if (horizonSet.has(task.dayDate)) {
         lockedOrInProgressUnitsByTarget.set(
           task.targetId,
@@ -273,6 +381,7 @@ export function normalizeWorkItems(
     }
     if (task.status === 'in_progress') {
       preservedInProgressTasks.push(task);
+      keepDay(task);
       if (horizonSet.has(task.dayDate)) {
         lockedOrInProgressUnitsByTarget.set(
           task.targetId,
@@ -300,6 +409,17 @@ export function normalizeWorkItems(
     }
 
     const parentTarget = targetMap.get(task.targetId);
+    const sessionPlan = sessionPlanByTargetId.get(task.targetId) ?? null;
+    const generated = Boolean(parentTarget && isGeneratedSession(task, parentTarget, targetIdByTaskId));
+    if (sessionPlan && generated) {
+      // A missed daily session stays on its day as missed; its work is still part of the target.
+      if (sessionPlan === 'every_date' && isOverduePending && !inHorizon) continue;
+      const list = oldSessionsByTarget.get(task.targetId) ?? [];
+      list.push(task);
+      oldSessionsByTarget.set(task.targetId, list);
+      replacedTaskIds.push(task.id);
+      continue;
+    }
     const envId = inferEnvironmentIdForTask({
       environmentCategoryId: task.environmentCategoryId || parentTarget?.environmentCategoryId,
       category: task.category || parentTarget?.category,
@@ -321,7 +441,8 @@ export function normalizeWorkItems(
       subcategoryPreferences: mergedSubPrefs,
       targetPreferences: parentTarget?.schedulingPreferences,
       targetSelectedDays: parentTarget?.selectedDays,
-      taskPreferences: task.schedulingPreferences,
+      // Generated sessions carry a copy of their target's old preferences; the target decides now.
+      taskPreferences: generated ? undefined : task.schedulingPreferences,
       legacyPreferredTimeOfDay: task.preferredTimeOfDay,
       legacyFlexibility: task.flexibility,
     });
@@ -353,6 +474,13 @@ export function normalizeWorkItems(
       minSessionMinutes,
       clampMinutes(explicitMax ?? Math.max(45, matchedCategory?.defaultSessionMinutes ?? 60), 5, 720)
     );
+
+    // A session of a recurring or paced target happens once. Only a task with its own recurrence repeats.
+    const isSingleSession =
+      Boolean(parentTarget) &&
+      !hasOwnRecurrence(task) &&
+      matchedSubcategory?.recurrenceType !== 'weekly_frequency' &&
+      (isRegularMust || sessionPlan === 'paced');
 
     const workKey = `task:${task.id}`;
     if (Array.isArray(task.dependsOnTaskIds) && task.dependsOnTaskIds.length > 0) {
@@ -409,6 +537,9 @@ export function normalizeWorkItems(
         task.energyRequirement ?? parentTarget?.energyRequirement ?? matchedCategory?.defaultEnergyTier,
       taskRecurrence: task.recurrence,
       existingDayDate: task.dayDate,
+      ...(isSingleSession
+        ? { pinnedDate: inHorizon ? task.dayDate : orderedHorizon[0] }
+        : {}),
       existingScheduledTime: task.scheduledTime,
       aiRationale:
         task.aiRationale?.trim() ||
@@ -417,20 +548,6 @@ export function normalizeWorkItems(
           : `Scheduled deterministically within daily capacity and constraints.`),
       stableOrderIndex: orderCounter++,
     });
-  }
-
-  // Resolve existing task ID dependencies onto workKeys.
-  // Only genuinely completed prerequisites are satisfied; cancelled or missing prerequisites
-  // receive an unresolved work key so downstream validation keeps the dependent blocked.
-  for (const item of workItems) {
-    const depIds = rawTaskDependencies.get(item.workKey) ?? [];
-    for (const depId of depIds) {
-      if (completedSourceIds.has(depId) && !cancelledSourceIds.has(depId)) continue;
-      const depWorkKey = existingTaskIdToWorkKey.get(depId) ?? `task:${depId}`;
-      if (!item.dependsOnWorkKeys.includes(depWorkKey)) {
-        item.dependsOnWorkKeys.push(depWorkKey);
-      }
-    }
   }
 
   // Track units already covered by normalized existing tasks for each target
@@ -471,28 +588,7 @@ export function normalizeWorkItems(
       continue;
     }
 
-    const envId = inferEnvironmentIdForTask({
-      environmentCategoryId: target.environmentCategoryId,
-      category: target.category,
-      title: target.title,
-    });
-    const matchedCategory = envMap.get(envId);
-    const matchedSubcategory = resolveSubcategoryForItem({
-      subcategoryId: target.subcategoryId,
-      subcategoryName: target.subcategory,
-      categoryId: envId,
-      subcategories,
-    });
-    const mergedSubPrefs = matchedSubcategory
-      ? mergeRecurrenceWithPreferences(matchedSubcategory.schedulingPreferences, matchedSubcategory)
-      : undefined;
-
-    const prefResult = resolveEffectivePreferences({
-      categoryPreferences: matchedCategory?.defaultSchedulingPreferences,
-      subcategoryPreferences: mergedSubPrefs,
-      targetPreferences: target.schedulingPreferences,
-      targetSelectedDays: target.selectedDays,
-    });
+    const { envId, matchedCategory, matchedSubcategory, prefResult, sessionPlan } = resolveTarget(target);
     const effPrefs = prefResult.effective;
     const isFixedTime = effPrefs.timeFlexibility === 'fixed_time';
     const isRegularMust = isMandatoryFrequencyOrRecurrence(effPrefs, matchedSubcategory);
@@ -514,7 +610,19 @@ export function normalizeWorkItems(
     );
     const multiplier = isFixedTime ? 1 : getAdaptiveMultiplier(target.category, request);
 
-    if (aiProps && aiProps.length > 0 && alreadyExistingTaskUnits === 0 && uncoveredUnits > 0) {
+    // Daily habits and target-date work are paced from the target itself; AI steps would add extra sessions.
+    const pacedFromTarget =
+      sessionPlan === 'paced' || (sessionPlan === 'every_date' && isSessionCountUnit(target.unitLabel));
+    const oldSessions = oldSessionsByTarget.get(target.id) ?? [];
+
+    if (
+      !pacedFromTarget &&
+      oldSessions.length === 0 &&
+      aiProps &&
+      aiProps.length > 0 &&
+      alreadyExistingTaskUnits === 0 &&
+      uncoveredUnits > 0
+    ) {
       // Map AI proposals into NormalizedWorkItems with zero AI-invented clock slots or IDs
       const proposalWorkKeys: string[] = aiProps.map((_, idx) => `ai:${target.id}:${idx}`);
       aiProps.forEach((prop, idx) => {
@@ -601,6 +709,104 @@ export function normalizeWorkItems(
     const minPerUnit = estimateTargetUnitMinutes(target, categoryDefaultMin);
     const rawTotalMinutes = Math.max(15, Math.round(uncoveredUnits * minPerUnit * multiplier));
 
+    if (sessionPlan === 'paced') {
+      const keptDays = keptDaysByTarget.get(target.id) ?? new Set<string>();
+      for (const item of workItems) {
+        if (item.targetId === target.id && item.pinnedDate) keptDays.add(item.pinnedDate);
+      }
+      const eligibleDays = listEligibleDays({
+        from: [orderedHorizon[0] ?? todayDate, todayDate, target.startDate ?? ''].sort().pop()!,
+        to: effectiveDueDate!,
+        horizonSet,
+        lastHorizonDate: orderedHorizon[orderedHorizon.length - 1] ?? todayDate,
+        isEligible: (dayDate) =>
+          evaluateDateEligibilityForScheduling({
+            dayDate,
+            effectivePrefs: effPrefs,
+            subcategory: matchedSubcategory,
+            environmentArchived: Boolean(matchedCategory?.archived),
+            effectiveDueDate,
+            todayDate,
+          }).eligible,
+      });
+      const freeDays = eligibleDays.filter((d) => !keptDays.has(d));
+      const days = freeDays.length > 0 ? freeDays : eligibleDays;
+      // With a chosen session length each session keeps it; hours always follow from the amount.
+      const timeFromAmount = isHourUnit(target.unitLabel) || explicitMin === undefined;
+      const sessions = planDeadlinePace({
+        remainingUnits: uncoveredUnits,
+        availableDays: days.length,
+        sessionMinutes: explicitMin ?? target.defaultSessionMinutes ?? categoryDefaultMin,
+        ...(timeFromAmount ? { minutesPerUnit: minPerUnit * multiplier } : {}),
+      })
+        .map((s) => ({ ...s, dayDate: days[s.dayIndex] }))
+        .filter((s) => horizonSet.has(s.dayDate));
+
+      if (sessions.length > 0) {
+        const unused = [...oldSessions];
+        const takeOld = (match: (t: DistributionTaskInput) => boolean) => {
+          const idx = unused.findIndex(match);
+          return idx === -1 ? undefined : unused.splice(idx, 1)[0];
+        };
+        // Same-day tasks first, so that each keeps its details; then the others in date order.
+        const sources = sessions.map((s) => takeOld((t) => t.dayDate === s.dayDate));
+        const keys: string[] = [];
+        sessions.forEach((session, idx) => {
+          const source = sources[idx] ?? takeOld(() => true);
+          const workKey = `target:${target.id}:${session.dayDate}`;
+          keys.push(workKey);
+          if (source) existingTaskIdToWorkKey.set(source.id, workKey);
+          workItems.push({
+            workKey,
+            sourceKind: 'target_work',
+            ...(source ? { sourceTaskId: source.id } : {}),
+            pinnedDate: session.dayDate,
+            isPacedSession: true,
+            targetId: target.id,
+            monthKey: target.monthKey || fallbackMonthKey,
+            title: target.title,
+            category: target.category,
+            environmentCategoryId: envId,
+            subcategoryId: matchedSubcategory?.id ?? target.subcategoryId,
+            subcategory: matchedSubcategory?.name ?? target.subcategory,
+            matchedCategory,
+            matchedSubcategory,
+            environmentArchived: Boolean(matchedCategory?.archived),
+            priority: effectivePriority,
+            isRegularMust: false,
+            isOneTime: true,
+            isRecurring: false,
+            isFixedTime,
+            remainingMinutes: session.minutes,
+            originalEstimatedMinutes: session.minutes,
+            alreadyCompletedMinutes: 0,
+            plannedUnits: session.units,
+            preservedCompletedUnits: 0,
+            unitLabel: target.unitLabel || 'unit',
+            startDate: target.startDate || matchedSubcategory?.startDate,
+            dueDate: effectiveDueDate,
+            dependsOnWorkKeys: [],
+            effectivePrefs: effPrefs,
+            provenance: prefResult.provenance,
+            splittable: target.splittable ?? !isFixedTime,
+            explicitMinSessionMinutes: explicitMin,
+            explicitMaxSessionMinutes: explicitMax,
+            minSessionMinutes,
+            maxSessionMinutes,
+            requiredBreakMinutes: clampMinutes(effPrefs.requiredBreakMinutes ?? 0, 0, 120),
+            maxSessionsPerDay: Math.max(1, Math.min(12, effPrefs.maxSessionsPerDay ?? 4)),
+            energyRequirement: target.energyRequirement ?? matchedCategory?.defaultEnergyTier,
+            aiRationale: `${session.units} of ${uncoveredUnits} ${target.unitLabel || 'units'} left, spread evenly until ${effectiveDueDate}.`,
+            stableOrderIndex: orderCounter++,
+          });
+        });
+        for (const surplus of unused) existingTaskIdToWorkKey.set(surplus.id, keys[keys.length - 1]);
+        workKeysByTargetId.set(target.id, [...(workKeysByTargetId.get(target.id) ?? []), ...keys]);
+        continue;
+      }
+      // No possible day in this horizon: the item below reports why.
+    }
+
     if (isRegularMust) {
       // Recurring must-do target: each required date runs a focused session of target/category size
       const perOccurrenceMinutes = clampMinutes(
@@ -618,9 +824,17 @@ export function normalizeWorkItems(
           ? Math.max(1, Math.min(uncoveredUnits, rawOccurrenceUnits))
           : Math.max(0.1, uncoveredUnits);
       const workKey = `target:${target.id}`;
+      const sourceTaskIdByDate: Record<string, string> = {};
+      for (const old of oldSessions) {
+        sourceTaskIdByDate[old.dayDate] ??= old.id;
+        existingTaskIdToWorkKey.set(old.id, workKey);
+      }
       workItems.push({
         workKey,
         sourceKind: 'target_work',
+        ...(sessionPlan === 'every_date'
+          ? { skipDates: [...(keptDaysByTarget.get(target.id) ?? [])], sourceTaskIdByDate }
+          : {}),
         targetId: target.id,
         monthKey: target.monthKey || fallbackMonthKey,
         title: target.title,
@@ -709,6 +923,20 @@ export function normalizeWorkItems(
       const list = workKeysByTargetId.get(target.id) ?? [];
       list.push(workKey);
       workKeysByTargetId.set(target.id, list);
+    }
+  }
+
+  // Resolve existing task ID dependencies onto workKeys.
+  // Only genuinely completed prerequisites are satisfied; cancelled or missing prerequisites
+  // receive an unresolved work key so downstream validation keeps the dependent blocked.
+  for (const item of workItems) {
+    const depIds = rawTaskDependencies.get(item.workKey) ?? [];
+    for (const depId of depIds) {
+      if (completedSourceIds.has(depId) && !cancelledSourceIds.has(depId)) continue;
+      const depWorkKey = existingTaskIdToWorkKey.get(depId) ?? `task:${depId}`;
+      if (!item.dependsOnWorkKeys.includes(depWorkKey)) {
+        item.dependsOnWorkKeys.push(depWorkKey);
+      }
     }
   }
 

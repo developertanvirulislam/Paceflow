@@ -321,11 +321,11 @@ export function hasExtendableUnscheduledWork(params: {
     ...pass.allocation.unallocatedRecords
       .filter((r) => {
         const item = itemsByWorkKey.get(r.workKey);
-        return item && !item.isRegularMust;
+        return item && !item.isRegularMust && !item.isPacedSession;
       })
       .map((r) => r.workKey),
     ...pass.optimization.unplacedSessions
-      .filter((u) => !u.session.isRegularMust)
+      .filter((u) => !u.session.isRegularMust && !itemsByWorkKey.get(u.session.workKey)?.isPacedSession)
       .map((u) => u.session.workKey),
     ...pass.validation.rejectedSessions
       .filter((r) => {

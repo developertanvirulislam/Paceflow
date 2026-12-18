@@ -199,7 +199,7 @@ export const WORK_FREQUENCY_LABELS: Record<WorkFrequency, string> = {
   selected_days: 'Selected Weekdays',
   specific_dates: 'Specific Dates',
   flexible: 'Flexible Across Horizon',
-  deadline_based: 'Deadline Paced',
+  deadline_based: 'By Target Date',
 };
 
 export const COMPLETION_URGENCY_LABELS: Record<CompletionUrgency, string> = {

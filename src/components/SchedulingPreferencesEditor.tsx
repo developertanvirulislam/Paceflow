@@ -47,7 +47,7 @@ const BN_WORK_FREQUENCY: Record<WorkFrequency, string> = {
   daily: 'প্রতিদিন',
   selected_days: 'নির্বাচিত দিন',
   specific_dates: 'নির্দিষ্ট তারিখ',
-  deadline_based: 'ডেডলাইন-ভিত্তিক গতি',
+  deadline_based: 'টার্গেট তারিখের মধ্যে',
 };
 
 const BN_URGENCY: Record<CompletionUrgency, string> = {
