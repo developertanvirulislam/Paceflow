@@ -351,70 +351,51 @@ test('browsers cannot read the server dispatch context', { skip }, async () => {
   await assertFails(getDoc(doc(db(owner()), 'users/u1/notificationDispatchContext/current')));
 });
 
-test('diagnose: per-line rule cost of target creates (isolated project)', { skip }, async () => {
+test('diagnose: rule cost model (short-circuit, lists, key lists)', { skip }, async () => {
   const { host, port } = firestoreEmulatorAddress();
-  const projectId = `demo-line-${process.pid}`;
-  const rulesText = fs.readFileSync(rulesPath, 'utf8') + `\n// ${projectId}\n`;
-  const lines = rulesText.replace(/\r\n/g, '\n').split('\n');
-  const diagEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules: rulesText } });
-  await diagEnv.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(), 'users/u1'), { uid: 'u1', createdAt: seededAt, updatedAt: seededAt });
-  });
-  const store = diagEnv.authenticatedContext('u1', { email_verified: true }).firestore();
-  const covUrl = `http://${host}:${port}/emulator/v1/projects/${projectId}:ruleCoverage`;
-  const snapshot = async () => {
-    const json = JSON.parse(await (await fetch(covUrl)).text());
-    const counts = new Map<string, number>();
-    const walk = (node: unknown) => {
-      if (Array.isArray(node)) return node.forEach(walk);
-      if (!node || typeof node !== 'object') return;
-      const o = node as Record<string, unknown>;
-      const pos = o.sourcePosition as { line?: number; column?: number } | undefined;
-      if (pos?.line && Array.isArray(o.values)) {
-        const total = (o.values as Array<{ count?: number }>).reduce((sum, v) => sum + Number(v.count ?? 0), 0);
-        const key = `${pos.line}:${pos.column ?? 0}`;
-        counts.set(key, (counts.get(key) ?? 0) + total);
-      }
-      Object.values(o).forEach(walk);
-    };
-    walk(json);
-    return counts;
-  };
-  const habit = applyDailyHabitGoal({ preferenceSource: 'target_explicit', completionUrgency: 'gradual' }, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' });
-  const form = {
-    description: '', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
-    startDate: '2026-12-21', dueDate: '', energyRequirement: 'moderate_focus', difficultyLevel: 'moderate',
-    requiresPractice: false, practiceCompleted: false, requiresRepeatedAttempts: false, requiresRevision: false,
-    hasAssignment: false, assignmentCompleted: false, assignmentDeadline: '', learningStrategy: '',
-    selectedDays: [], additionalContext: '',
-  };
-  const cases: Array<[string, Record<string, unknown>]> = [
-    ['minimal', newTarget()],
-    ['minimal+habit', newTarget({ schedulingPreferences: habit })],
-    ['form+habit', newTarget({ ...form, schedulingPreferences: habit })],
-    ['form+every', newTarget({ ...form, schedulingPreferences: everyPreference })],
+  const rep = (n: number, s: string, joiner = ' && ') => Array.from({ length: n }, () => s).join(joiner);
+  const items20 = Array.from({ length: 20 }, (_, i) => `'v${i}'`).join(', ');
+  const keys34 = Array.from({ length: 34 }, (_, i) => `'k${i}'`).concat(["'p'", "'s'"]).join(', ');
+  const common = [
+    `    function u(sp) { return ${rep(10, 'sp.n >= 0')}; }`,
+    `    function big() { let sp = request.resource.data.p; return ${rep(32, 'u(sp)')}; }`,
+    '    function listChecks(k) { return true; }',
   ];
-  let i = 0;
-  for (const [label, data] of cases) {
-    const before = await snapshot();
+  const makeRules = (extraFns: string[], condition: string) =>
+    ["rules_version = '2';", 'service cloud.firestore {', '  match /databases/{database}/documents {', ...common, ...extraFns, `    match /t/{id} { allow create: if ${condition}; }`, '  }', '}'].join('\n');
+  const listFn = (k: number, kind: 'list' | 'eq') =>
+    `    function lc() { let s = request.resource.data.s; return ${rep(k, kind === 'list' ? `s in [${items20}]` : "s == 'v0'")}; }`;
+  const keysFn = (k: number) => `    function kc() { let d = request.resource.data; return ${rep(k, `d.keys().hasOnly([${keys34}])`)}; }`;
+  const variants: Array<[string, string]> = [
+    ['big alone (expect LIMIT)', makeRules([], 'big()')],
+    ['true || big', makeRules([], 'true || big()')],
+    ['absent == null || big', makeRules([], "request.resource.data.get('q', null) == null || big()")],
+    ['false && big', makeRules([], 'false && big()')],
+    ['20x eq', makeRules([listFn(20, 'eq')], 'lc()')],
+    ['80x eq', makeRules([listFn(80, 'eq')], 'lc()')],
+    ['20x in 20-list', makeRules([listFn(20, 'list')], 'lc()')],
+    ['40x in 20-list', makeRules([listFn(40, 'list')], 'lc()')],
+    ['80x in 20-list', makeRules([listFn(80, 'list')], 'lc()')],
+    ['10x hasOnly 36', makeRules([keysFn(10)], 'kc()')],
+    ['20x hasOnly 36', makeRules([keysFn(20)], 'kc()')],
+    ['40x hasOnly 36', makeRules([keysFn(40)], 'kc()')],
+  ];
+  let v = 0;
+  for (const [name, rules] of variants) {
+    const projectId = `demo-model-${process.pid}-${v++}`;
+    let varEnv;
+    try {
+      varEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules } });
+    } catch (e) {
+      console.log(`DIAG ${name.padEnd(28)} rules rejected: ${String((e as Error).message).slice(0, 140)}`);
+      continue;
+    }
+    const store = varEnv.authenticatedContext('u1').firestore();
     let outcome = 'ok';
-    await setDoc(doc(store, `users/u1/targets/line_${i++}`), data).catch((e) => {
-      outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : 'denied';
+    await setDoc(doc(store, 't/d'), { p: { n: 1 }, s: 'v0' }).catch((e) => {
+      outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : `denied`;
     });
-    const after = await snapshot();
-    const byLine = new Map<number, number>();
-    let total = 0;
-    for (const [key, count] of after) {
-      const delta = count - (before.get(key) ?? 0);
-      if (delta <= 0) continue;
-      total += delta;
-      const line = Number(key.split(':')[0]);
-      byLine.set(line, (byLine.get(line) ?? 0) + delta);
-    }
-    console.log(`DIAG ${label}: ${outcome}, total ${total}`);
-    for (const [line, count] of [...byLine].sort((a, b) => b[1] - a[1]).slice(0, 12)) {
-      console.log(`DIAG   L${line} x${count} ${lines[line - 1]?.trim().slice(0, 120)}`);
-    }
+    console.log(`DIAG ${name.padEnd(28)} ${outcome}`);
+    await varEnv.cleanup();
   }
-  await diagEnv.cleanup();
 });
