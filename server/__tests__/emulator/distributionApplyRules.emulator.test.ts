@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { createDefaultSleepSchedule } from '../../../shared/sleepSchedule.ts';
 import { runDeterministicDistribution } from '../../distribution/orchestrator.ts';
 import {
@@ -29,6 +28,8 @@ const skip = !isFirestoreEmulatorConfigured() && 'needs the Firestore emulator (
 const rulesPath = new URL('../../../firestore.rules', import.meta.url);
 const UID = 'u1';
 const TARGET_IDS = ['tgt_read', 'tgt_skill', 'tgt_biz'];
+// Own database: other emulator test files clear (default) while running in parallel.
+const DATABASE_ID = `apply-rules-${process.pid}`;
 
 let env: RulesTestEnvironment;
 let lastDeniedBody = '';
@@ -54,12 +55,12 @@ function emulatorIdToken(uid: string): string {
   })}.`;
 }
 
-/** Routes the production REST client to the emulator's (default) database. */
+/** Routes the production REST client to this file's own emulator database. */
 function emulatorClient(): ProductionDistributionFirestoreClient {
   const cfg = getFirebaseAppletConfig();
   const { host, port } = firestoreEmulatorAddress();
   const prodDocs = `projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}`;
-  const emuDocs = `projects/${EMULATOR_PROJECT_ID}/databases/(default)`;
+  const emuDocs = `projects/${EMULATOR_PROJECT_ID}/databases/${DATABASE_ID}`;
   const rewrite = (s: string) => s.split(prodDocs).join(emuDocs);
   const fetchImpl: typeof fetch = (input, init) => {
     const url = rewrite(String(input)).replace('https://firestore.googleapis.com', `http://${host}:${port}`);
@@ -70,6 +71,37 @@ function emulatorClient(): ProductionDistributionFirestoreClient {
     });
   };
   return new ProductionDistributionFirestoreClient({ fetchImpl, adminDb: null });
+}
+
+function encode(value: unknown): Record<string, unknown> {
+  if (value instanceof Date) return { timestampValue: value.toISOString() };
+  if (typeof value === 'boolean') return { booleanValue: value };
+  if (typeof value === 'number') return Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
+  return { stringValue: String(value) };
+}
+
+/** One REST write to this file's database: owner token bypasses rules; a user token is judged by them. */
+async function restWrite(
+  relPath: string,
+  fields: Record<string, unknown>,
+  options: { token: string; mask?: boolean; transformUpdatedAt?: boolean }
+): Promise<Response> {
+  const { host, port } = firestoreEmulatorAddress();
+  const docs = `projects/${EMULATOR_PROJECT_ID}/databases/${DATABASE_ID}/documents`;
+  const write: Record<string, unknown> = {
+    update: { name: `${docs}/${relPath}`, fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, encode(v)])) },
+  };
+  if (options.mask) {
+    write.updateMask = { fieldPaths: Object.keys(fields) };
+    write.currentDocument = { exists: true };
+  }
+  if (options.transformUpdatedAt) write.updateTransforms = [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }];
+  if (options.transformUpdatedAt && options.mask) (write.updateMask as { fieldPaths: string[] }).fieldPaths.push('updatedAt');
+  return fetch(`http://${host}:${port}/v1/${docs}:commit`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${options.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ writes: [write] }),
+  });
 }
 
 const DATES = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27'];
@@ -214,14 +246,13 @@ after(async () => {
 
 beforeEach(async () => {
   if (skip) return;
-  await env.clearFirestore();
-  await env.withSecurityRulesDisabled(async (ctx) => {
-    const db = ctx.firestore();
-    await setDoc(doc(db, `users/${UID}`), { uid: UID, displayName: 'Test user', createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
-    for (const id of TARGET_IDS) {
-      await setDoc(doc(db, `users/${UID}/targets/${id}`), { ownerId: UID, title: id, createdAt: serverTimestamp() });
-    }
-  });
+  const seededAt = new Date('2026-12-01T00:00:00.000Z');
+  const seed = async (relPath: string, fields: Record<string, unknown>) => {
+    const res = await restWrite(relPath, fields, { token: 'owner' });
+    assert.equal(res.ok, true, `seeding ${relPath}: ${await res.text()}`);
+  };
+  await seed(`users/${UID}`, { uid: UID, displayName: 'Test user', createdAt: seededAt, updatedAt: seededAt });
+  for (const id of TARGET_IDS) await seed(`users/${UID}/targets/${id}`, { ownerId: UID, title: id, createdAt: seededAt });
 });
 
 test('apply writes of an engine-generated manual week pass firestore.rules', { skip }, async () => {
@@ -247,13 +278,13 @@ test('apply writes with every optional task field pass firestore.rules', { skip 
 test('the owner can complete and reschedule a fully detailed scheduled task', { skip }, async () => {
   const ops = createOps([richDraft(0)], 'drev_update');
   assert.deepEqual(await commitLikeApply(ops), []);
-  const owner = env.authenticatedContext(UID, { email_verified: true }).firestore();
-  const ref = doc(owner, ops[0].relPath);
-  await updateDoc(ref, { isDone: true, completedUnits: 20, status: 'done', updatedAt: serverTimestamp() });
-  await updateDoc(ref, { dayDate: DATES[3], monthKey: '2026-12', scheduledTime: '18:00', timeBlock: 'evening', updatedAt: serverTimestamp() });
-  const saved = (await getDoc(ref)).data();
-  assert.equal(saved?.isDone, true);
-  assert.equal(saved?.dayDate, DATES[3]);
+  const token = emulatorIdToken(UID);
+  const done = await restWrite(ops[0].relPath, { isDone: true, completedUnits: 20, status: 'done' }, { token, mask: true, transformUpdatedAt: true });
+  assert.equal(done.ok, true, `complete: ${await done.text()}`);
+  const moved = await restWrite(ops[0].relPath, { dayDate: DATES[3], monthKey: '2026-12', scheduledTime: '18:00', timeBlock: 'evening' }, { token, mask: true, transformUpdatedAt: true });
+  assert.equal(moved.ok, true, `reschedule: ${await moved.text()}`);
+  const forged = await restWrite(ops[0].relPath, { ownerId: 'u2' }, { token, mask: true, transformUpdatedAt: true });
+  assert.equal(forged.ok, false, 'changing the owner must be refused');
 });
 
 test('the leaner task rules still refuse shadow fields, foreign owners and bad nested keys', { skip }, async () => {
@@ -272,47 +303,3 @@ test('the leaner task rules still refuse shadow fields, foreign owners and bad n
   assert.equal(await attempt(op.data, 'guard_ok'), 'ok');
 });
 
-test('diagnose: which rule expressions evaluate false for a detailed task', { skip }, async () => {
-  const { host, port } = firestoreEmulatorAddress();
-  const covUrl = `http://${host}:${port}/emulator/v1/projects/${EMULATOR_PROJECT_ID}:ruleCoverage`;
-  const snapshot = async () => {
-    const json = JSON.parse(await (await fetch(covUrl)).text());
-    const out = new Map<string, { line: number; col: number; values: Record<string, number> }>();
-    let sample = '';
-    const walk = (node: unknown) => {
-      if (Array.isArray(node)) return node.forEach(walk);
-      if (!node || typeof node !== 'object') return;
-      const o = node as Record<string, unknown>;
-      const pos = o.sourcePosition as { line?: number; column?: number } | undefined;
-      if (pos?.line && Array.isArray(o.values)) {
-        if (!sample) sample = JSON.stringify(o).slice(0, 400);
-        const key = `${pos.line}:${pos.column}`;
-        const values: Record<string, number> = {};
-        for (const v of o.values as Array<Record<string, unknown>>) {
-          const label = JSON.stringify(v.value ?? v.boolValue ?? v).slice(0, 40);
-          values[label] = (values[label] ?? 0) + Number(v.count ?? 0);
-        }
-        out.set(key, { line: pos.line, col: pos.column ?? 0, values });
-      }
-      Object.values(o).forEach(walk);
-    };
-    walk(json);
-    return { out, sample, content: (json.rules?.files?.[0]?.content as string) ?? '' };
-  };
-  const before = await snapshot();
-  console.log(`FALSE sample ${before.sample}`);
-  const engine = runDeterministicDistribution(manualRequest()).tasks;
-  const [op] = createOps([engine[0]], 'drev_false');
-  await emulatorClient()
-    .commitBatch({ uid: UID, emailVerified: true, idToken: emulatorIdToken(UID) } as never, [op] as never)
-    .catch(() => undefined);
-  const afterSnap = await snapshot();
-  const lines = afterSnap.content.split('\n');
-  for (const [key, entry] of afterSnap.out) {
-    const prior = before.out.get(key)?.values ?? {};
-    const newFalse = Object.entries(entry.values).filter(([label, count]) => /false/i.test(label) && count > (prior[label] ?? 0));
-    if (newFalse.length && entry.line >= 230 && entry.line <= 420) {
-      console.log(`FALSE L${key} ${lines[entry.line - 1]?.trim().slice(0, 160)} :: ${JSON.stringify(newFalse)}`);
-    }
-  }
-});
