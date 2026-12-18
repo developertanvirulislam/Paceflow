@@ -128,7 +128,7 @@ service cloud.firestore {
 
     // Kept cheap on purpose, like isValidSchedulingPreferences: same keys, types,
     // enums and ranges as before; optional fields are read once with data.get.
-    // Callers check schedulingPreferences themselves, straight from request.resource.data.
+    // Callers check schedulingPreferences themselves (isValidTargetCreate / isValidTargetUpdate).
     function isValidMonthlyTarget(data, userId) {
       let keys = data.keys();
       return keys.hasAll([
@@ -236,6 +236,71 @@ service cloud.firestore {
         (fromTarget == null || fromTarget == '' || isValidId(fromTarget)) &&
         (rollover == null || (rollover is number && rollover >= 0 && rollover <= 100000)) &&
         (notes == null || (notes is string && notes.size() <= 1000));
+    }
+
+    // Target writes bind the document once with let: a function argument is
+    // re-evaluated every time it is read, a let only once, and Firestore denies
+    // a request after 1000 evaluated expressions. Same checks as before.
+    function isValidTargetCreate(userId) {
+      let data = request.resource.data;
+      let prefs = data.get('schedulingPreferences', null);
+      return isValidMonthlyTarget(data, userId) &&
+        (prefs == null || isValidSchedulingPreferences(prefs)) &&
+        data.paused is bool &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        (!('environmentCategoryId' in data) || (data.environmentCategoryId is string && data.environmentCategoryId != '')) &&
+        (!('subcategoryId' in data) || (data.subcategoryId is string && data.subcategoryId != '')) &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidTargetUpdate(userId) {
+      let data = request.resource.data;
+      let before = resource.data;
+      let changed = data.diff(before).affectedKeys();
+      let prefs = data.get('schedulingPreferences', null);
+      return isValidMonthlyTarget(data, userId) &&
+        (prefs == null || isValidSchedulingPreferences(prefs)) &&
+        data.ownerId == before.ownerId &&
+        data.createdAt == before.createdAt &&
+        data.updatedAt == request.time &&
+        (!('environmentCategoryId' in changed) || !('environmentCategoryId' in data) || (data.environmentCategoryId is string && data.environmentCategoryId != '')) &&
+        (!('subcategoryId' in changed) || !('subcategoryId' in data) || (data.subcategoryId is string && data.subcategoryId != '')) &&
+        (
+          // Action: Log progress units or completion gates
+          changed.hasOnly(['completedUnits', 'practiceCompleted', 'assignmentCompleted', 'updatedAt']) ||
+          // Action: Edit target details
+          changed.hasOnly([
+            'title',
+            'description',
+            'category',
+            'environmentCategoryId',
+            'subcategoryId',
+            'subcategory',
+            'unitLabel',
+            'totalUnits',
+            'completedUnits',
+            'priority',
+            'startDate',
+            'dueDate',
+            'energyRequirement',
+            'difficultyLevel',
+            'requiresPractice',
+            'practiceCompleted',
+            'requiresRepeatedAttempts',
+            'requiresRevision',
+            'hasAssignment',
+            'assignmentCompleted',
+            'assignmentDeadline',
+            'learningStrategy',
+            'selectedDays',
+            'additionalContext',
+            'schedulingPreferences',
+            'paused',
+            'notes',
+            'updatedAt'
+          ])
+        );
     }
 
     // Kept cheap on purpose: Firestore stops evaluating a request after 1000
@@ -1741,60 +1806,12 @@ service cloud.firestore {
         allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
         allow create: if isVerifiedOwner(userId) &&
           isValidId(targetId) &&
-          isValidMonthlyTarget(request.resource.data, userId) &&
-          (request.resource.data.get('schedulingPreferences', null) == null || isValidSchedulingPreferences(request.resource.data.schedulingPreferences)) &&
-          incoming().paused is bool &&
-          incoming().notes is string && incoming().notes.size() <= 1000 &&
-          (!('environmentCategoryId' in incoming()) || (incoming().environmentCategoryId is string && incoming().environmentCategoryId.size() >= 1 && isValidId(incoming().environmentCategoryId))) &&
-          (!('subcategoryId' in incoming()) || (incoming().subcategoryId is string && incoming().subcategoryId.size() >= 1 && isValidId(incoming().subcategoryId))) &&
-          exists(/databases/$(database)/documents/users/$(userId)) &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
+          isValidTargetCreate(userId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
         allow update: if isVerifiedOwner(userId) &&
           isValidId(targetId) &&
-          isValidMonthlyTarget(request.resource.data, userId) &&
-          (request.resource.data.get('schedulingPreferences', null) == null || isValidSchedulingPreferences(request.resource.data.schedulingPreferences)) &&
-          exists(/databases/$(database)/documents/users/$(userId)) &&
-          incoming().ownerId == existing().ownerId &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          (!('environmentCategoryId' in incoming().diff(existing()).affectedKeys()) || !('environmentCategoryId' in incoming()) || (incoming().environmentCategoryId is string && incoming().environmentCategoryId.size() >= 1 && isValidId(incoming().environmentCategoryId))) &&
-          (!('subcategoryId' in incoming().diff(existing()).affectedKeys()) || !('subcategoryId' in incoming()) || (incoming().subcategoryId is string && incoming().subcategoryId.size() >= 1 && isValidId(incoming().subcategoryId))) &&
-          (
-            // Action: Log progress units or completion gates
-            incoming().diff(existing()).affectedKeys().hasOnly(['completedUnits', 'practiceCompleted', 'assignmentCompleted', 'updatedAt']) ||
-            // Action: Edit target details
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'title',
-              'description',
-              'category',
-              'environmentCategoryId',
-              'subcategoryId',
-              'subcategory',
-              'unitLabel',
-              'totalUnits',
-              'completedUnits',
-              'priority',
-              'startDate',
-              'dueDate',
-              'energyRequirement',
-              'difficultyLevel',
-              'requiresPractice',
-              'practiceCompleted',
-              'requiresRepeatedAttempts',
-              'requiresRevision',
-              'hasAssignment',
-              'assignmentCompleted',
-              'assignmentDeadline',
-              'learningStrategy',
-              'selectedDays',
-              'additionalContext',
-              'schedulingPreferences',
-              'paused',
-              'notes',
-              'updatedAt'
-            ])
-          );
+          isValidTargetUpdate(userId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
         allow delete: if isVerifiedOwner(userId) && isValidId(targetId) &&
           exists(/databases/$(database)/documents/users/$(userId));
       }
