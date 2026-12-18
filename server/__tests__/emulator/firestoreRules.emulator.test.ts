@@ -351,74 +351,49 @@ test('browsers cannot read the server dispatch context', { skip }, async () => {
   await assertFails(getDoc(doc(db(owner()), 'users/u1/notificationDispatchContext/current')));
 });
 
-test('diagnose: spare rule budget for the heaviest target writes', { skip }, async () => {
-  const { host, port } = firestoreEmulatorAddress();
-  const base = fs.readFileSync(rulesPath, 'utf8').replace(/\r\n/g, '\n');
-  const anchor = '        data.createdAt == request.time &&\n        data.updatedAt == request.time;\n    }\n';
-  if (!base.includes(anchor)) throw new Error('create anchor');
-  // Each pad unit is "t is string &&" on a let-bound value: about 4 counted expressions.
-  const withPad = (units: number) => {
-    if (units === 0) return base;
-    const groups = Math.ceil(units / 25);
-    const fns = Array.from({ length: groups }, (_, g) => {
-      const n = Math.min(25, units - g * 25);
-      return `    function pad${g}() { let s = request.resource.data.title; return ${Array.from({ length: n }, () => 's is string').join(' && ')}; }\n`;
-    }).join('');
-    const calls = Array.from({ length: groups }, (_, g) => `pad${g}()`).join(' && ');
-    return base.replace(anchor, () => anchor.replace('data.updatedAt == request.time;', `data.updatedAt == request.time &&\n        ${calls};`) + fns);
-  };
-  const form = {
-    description: '', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
-    startDate: '2026-12-21', dueDate: '', energyRequirement: 'moderate_focus', difficultyLevel: 'moderate',
-    requiresPractice: false, practiceCompleted: false, requiresRepeatedAttempts: false, requiresRevision: false,
-    hasAssignment: false, assignmentCompleted: false, assignmentDeadline: '', learningStrategy: '',
-    selectedDays: [], additionalContext: '',
-  };
-  const clientMax = {
-    description: 'Edit one video every evening.', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
-    startDate: '2026-12-21', dueDate: '2027-04-19', energyRequirement: 'deep_focus', difficultyLevel: 'challenging',
-    requiresPractice: true, practiceCompleted: false, requiresRepeatedAttempts: true, requiresRevision: true,
-    hasAssignment: true, assignmentCompleted: false, assignmentDeadline: '2027-01-15', learningStrategy: 'Short daily sessions.',
-    selectedDays: [1, 3, 5], additionalContext: 'Laptop only.', carriedOverFromMonth: '2026-11', carriedOverTargetId: 't_prev',
-    remainingUnitsAtRollover: 80, notes: 'Keep going.',
-    schedulingPreferences: {
-      workFrequency: 'daily', selectedDays: [1, 3], specificDates: ['2027-01-01'], completionUrgency: 'must_finish_before_deadline',
-      deadlineDate: '2027-04-19', mustHappenDaily: true, cannotSkipConsecutiveDays: true, preferredTimeWindows: ['custom_range', 'evening'],
-      customTimeRange: { startHHMM: '21:00', endHHMM: '22:00' }, timeFlexibility: 'fixed_time', excludedDays: [5],
-      mustHappenBeforeTargetId: 't1', mustHappenAfterTargetId: 't0', minSessionMinutes: 60, maxSessionMinutes: 60,
-      requiredBreakMinutes: 10, maxSessionsPerDay: 1, customInstructions: 'Edit in the evening.', preferenceSource: 'target_explicit',
-    },
-  };
-  const habit = applyDailyHabitGoal({ preferenceSource: 'target_explicit', completionUrgency: 'gradual' }, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' });
-  const docs: Array<[string, Record<string, unknown>]> = [
-    ['form+habit', newTarget({ ...form, schedulingPreferences: habit })],
-    ['form+every', newTarget({ ...form, schedulingPreferences: everyPreference })],
-    ['client-max', newTarget(clientMax)],
-  ];
-  let v = 0;
-  for (const units of [0, 25, 50, 75, 100, 150, 200]) {
-    const projectId = `demo-pad-${process.pid}-${v++}`;
-    let varEnv;
-    try {
-      varEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules: withPad(units) } });
-    } catch (e) {
-      console.log(`DIAG pad ${units}: rules rejected ${String((e as Error).message).slice(0, 160)}`);
-      continue;
-    }
-    await varEnv.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(doc(ctx.firestore(), 'users/u1'), { uid: 'u1', createdAt: seededAt, updatedAt: seededAt });
-    });
-    const store = varEnv.authenticatedContext('u1', { email_verified: true }).firestore();
-    const results: string[] = [];
-    let i = 0;
-    for (const [label, data] of docs) {
-      let outcome = 'ok';
-      await setDoc(doc(store, `users/u1/targets/pad_${i++}`), data).catch((e) => {
-        outcome = /maximum of 1000/.test(String(e?.message)) ? 'LIMIT' : `denied(${String(e?.message).slice(-80)})`;
-      });
-      results.push(`${label}=${outcome}`);
-    }
-    console.log(`DIAG pad ${String(units).padStart(3)}: ${results.join('  ')}`);
-    await varEnv.cleanup();
-  }
+// The heaviest document the app can write: every optional field and every
+// preference filled in. It must fit Firestore's 1000-expression limit.
+const fullTarget = () => ({
+  ...newTarget(),
+  description: 'Edit one video every evening.', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'ভিডিও',
+  startDate: '2026-12-21', dueDate: '2027-04-19', energyRequirement: 'deep_focus', difficultyLevel: 'challenging',
+  requiresPractice: true, practiceCompleted: false, requiresRepeatedAttempts: true, requiresRevision: true,
+  hasAssignment: true, assignmentCompleted: false, assignmentDeadline: '2027-01-15', learningStrategy: 'Short daily sessions.',
+  selectedDays: [1, 3, 5], additionalContext: 'Laptop only.\nSecond line.', carriedOverFromMonth: '2026-11',
+  carriedOverTargetId: 't_prev', remainingUnitsAtRollover: 80, notes: 'Keep going.',
+  schedulingPreferences: {
+    ...everyPreference, selectedDays: [1, 3], excludedDays: [0, 5], specificDates: ['2027-01-01', '2027-01-02'], mustHappenAfterTargetId: 't0',
+  },
+});
+
+test('a completely filled-in target can be created, fully edited and progressed', { skip }, async () => {
+  const ref = doc(db(owner()), 'users/u1/targets/filled_in');
+  await assertSucceeds(setDoc(ref, fullTarget()));
+  await assertSucceeds(updateDoc(ref, { completedUnits: 3, updatedAt: serverTimestamp() }));
+  await assertSucceeds(
+    updateDoc(ref, {
+      title: 'Edit two videos', description: 'Changed', environmentCategoryId: 'env_other', subcategoryId: 'sub_other', subcategory: 'Other',
+      unitLabel: 'days', totalUnits: 90, priority: 'medium', startDate: '2026-12-22', dueDate: '2027-03-21', paused: true, notes: 'Changed',
+      schedulingPreferences: { ...fullTarget().schedulingPreferences, minSessionMinutes: 30, selectedDays: [2] },
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(updateDoc(ref, { schedulingPreferences: { minSessionMinutes: 2 }, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { paused: 'no', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { environmentCategoryId: null, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { extra: 1, updatedAt: serverTimestamp() }));
+});
+
+test('every item of a preference list is checked, and values of the wrong type are refused', { skip }, async () => {
+  const create = (schedulingPreferences: Record<string, unknown>, id: string) =>
+    setDoc(doc(db(owner()), `users/u1/targets/${id}`), newTarget({ schedulingPreferences }));
+  await assertSucceeds(create({ selectedDays: [], excludedDays: [], specificDates: [], preferredTimeWindows: [], deadlineDate: null }, 'list_empty'));
+  await assertSucceeds(create({ selectedDays: [0, 1, 2, 3, 4, 5, 6] }, 'list_week'));
+  await assertFails(create({ selectedDays: [1, 9] }, 'list_day'));
+  await assertFails(create({ selectedDays: '1' }, 'list_text'));
+  await assertFails(create({ excludedDays: [1, 1, 1, 1, 1, 1, 1, 1] }, 'list_long'));
+  await assertFails(create({ preferredTimeWindows: ['evening', 'midnight'] }, 'list_window'));
+  await assertFails(create({ specificDates: ['2027-01-01', 'soon'] }, 'list_date'));
+  await assertFails(create({ minSessionMinutes: '60' }, 'number_text'));
+  await assertFails(create({ customInstructions: 5 }, 'text_number'));
 });

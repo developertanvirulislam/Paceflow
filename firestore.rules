@@ -78,8 +78,10 @@ service cloud.firestore {
     // (measured in the emulator). An absent or null optional field passes at
     // data.get(k, null) == null; a present one is checked directly. Text, id,
     // date and choice fields use one anchored regex for type, length and value:
-    // a value of another type fails matches() and so fails the rule. The
-    // argument is bound with let because arguments are re-read on every use.
+    // a value of another type fails matches() and so fails the rule, as does
+    // comparing a non-number with a number. Lists are joined so that one regex
+    // checks the count and every item. The argument is bound with let because
+    // arguments are re-read on every use.
     function isValidSchedulingPreferences(input) {
       let sp = input;
       return sp.keys().hasOnly([
@@ -110,15 +112,15 @@ service cloud.firestore {
         sp.get('mustHappenDaily', false) is bool &&
         sp.get('cannotSkipConsecutiveDays', false) is bool &&
         (sp.get('deadlineDate', null) == null || sp.deadlineDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
-        (sp.get('selectedDays', null) == null || (sp.selectedDays is list && sp.selectedDays.size() <= 7 && (sp.selectedDays.size() == 0 || sp.selectedDays[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
-        (sp.get('excludedDays', null) == null || (sp.excludedDays is list && sp.excludedDays.size() <= 7 && (sp.excludedDays.size() == 0 || sp.excludedDays[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
-        (sp.get('specificDates', null) == null || (sp.specificDates is list && sp.specificDates.size() <= 31 && (sp.specificDates.size() == 0 || sp.specificDates[0].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))) &&
-        (sp.get('preferredTimeWindows', null) == null || (sp.preferredTimeWindows is list && sp.preferredTimeWindows.size() <= 7 && (sp.preferredTimeWindows.size() == 0 || sp.preferredTimeWindows[0].matches('^(early_morning|morning|afternoon|evening|night|custom_range|anytime)$')))) &&
+        (sp.get('selectedDays', null) == null || sp.selectedDays.join(',').matches('^([0-6](,[0-6]){0,6})?$')) &&
+        (sp.get('excludedDays', null) == null || sp.excludedDays.join(',').matches('^([0-6](,[0-6]){0,6})?$')) &&
+        (sp.get('specificDates', null) == null || sp.specificDates.join(',').matches('^([0-9]{4}-[0-9]{2}-[0-9]{2}(,[0-9]{4}-[0-9]{2}-[0-9]{2}){0,30})?$')) &&
+        (sp.get('preferredTimeWindows', null) == null || sp.preferredTimeWindows.join(',').matches('^((early_morning|morning|afternoon|evening|night|custom_range|anytime)(,(early_morning|morning|afternoon|evening|night|custom_range|anytime)){0,6})?$')) &&
         (sp.get('customTimeRange', null) == null || (sp.customTimeRange.keys().hasOnly(['startHHMM', 'endHHMM']) && sp.customTimeRange.startHHMM.matches('^[0-9]{2}:[0-9]{2}$') && sp.customTimeRange.endHHMM.matches('^[0-9]{2}:[0-9]{2}$'))) &&
-        (sp.get('minSessionMinutes', null) == null || (sp.minSessionMinutes is number && sp.minSessionMinutes >= 5 && sp.minSessionMinutes <= 360)) &&
-        (sp.get('maxSessionMinutes', null) == null || (sp.maxSessionMinutes is number && sp.maxSessionMinutes >= 5 && sp.maxSessionMinutes <= 720)) &&
-        (sp.get('requiredBreakMinutes', null) == null || (sp.requiredBreakMinutes is number && sp.requiredBreakMinutes >= 0 && sp.requiredBreakMinutes <= 120)) &&
-        (sp.get('maxSessionsPerDay', null) == null || (sp.maxSessionsPerDay is number && sp.maxSessionsPerDay >= 1 && sp.maxSessionsPerDay <= 12)) &&
+        (sp.get('minSessionMinutes', null) == null || (sp.minSessionMinutes >= 5 && sp.minSessionMinutes <= 360)) &&
+        (sp.get('maxSessionMinutes', null) == null || (sp.maxSessionMinutes >= 5 && sp.maxSessionMinutes <= 720)) &&
+        (sp.get('requiredBreakMinutes', null) == null || (sp.requiredBreakMinutes >= 0 && sp.requiredBreakMinutes <= 120)) &&
+        (sp.get('maxSessionsPerDay', null) == null || (sp.maxSessionsPerDay >= 1 && sp.maxSessionsPerDay <= 12)) &&
         (sp.get('mustHappenBeforeTargetId', null) == null || sp.mustHappenBeforeTargetId.matches('^[a-zA-Z0-9_\\-]{0,128}$')) &&
         (sp.get('mustHappenAfterTargetId', null) == null || sp.mustHappenAfterTargetId.matches('^[a-zA-Z0-9_\\-]{0,128}$')) &&
         (sp.get('customInstructions', null) == null || sp.customInstructions.matches('^[\\s\\S]{0,400}$'));
@@ -126,15 +128,16 @@ service cloud.firestore {
 
     // Same style as isValidSchedulingPreferences. The key list is checked by
     // isValidTargetCreate; every required field is read here, so a missing one
-    // fails the rule.
+    // fails the rule. Category ids, paused, notes and schedulingPreferences are
+    // checked by isValidTargetCreate and isValidTargetUpdate.
     function isValidMonthlyTarget(data, userId) {
       return data.ownerId == userId && isValidId(data.ownerId) &&
         data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
         data.title.matches('^[\\s\\S]{1,160}$') &&
         data.category.matches('^(reading|skills|business|civic|personal|health)$') &&
         data.unitLabel.matches('^[\\s\\S]{1,40}$') &&
-        data.totalUnits is number && data.totalUnits >= 1 && data.totalUnits <= 100000 &&
-        data.completedUnits is number && data.completedUnits >= 0 && data.completedUnits <= 100000 &&
+        data.totalUnits >= 1 && data.totalUnits <= 100000 &&
+        data.completedUnits >= 0 && data.completedUnits <= 100000 &&
         data.priority.matches('^(critical|high|medium|low)$') &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp &&
@@ -143,8 +146,6 @@ service cloud.firestore {
 
     function isValidMonthlyTargetDetails(data) {
       return (data.get('description', null) == null || data.description.matches('^[\\s\\S]{0,600}$')) &&
-        (data.get('environmentCategoryId', null) == null || data.environmentCategoryId.matches('^[a-zA-Z0-9_\\-]{0,64}$')) &&
-        (data.get('subcategoryId', null) == null || data.subcategoryId.matches('^[a-zA-Z0-9_\\-]{0,64}$')) &&
         (data.get('subcategory', null) == null || data.subcategory.matches('^[\\s\\S]{0,80}$')) &&
         (data.get('startDate', null) == null || data.startDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
         (data.get('dueDate', null) == null || data.dueDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
@@ -161,19 +162,18 @@ service cloud.firestore {
         data.get('requiresRevision', false) is bool &&
         data.get('hasAssignment', false) is bool &&
         data.get('assignmentCompleted', false) is bool &&
-        data.get('paused', false) is bool &&
         (data.get('learningStrategy', null) == null || data.learningStrategy.matches('^[\\s\\S]{0,400}$')) &&
         (data.get('selectedDays', null) == null || (data.selectedDays is list && data.selectedDays.size() <= 7)) &&
         (data.get('additionalContext', null) == null || data.additionalContext.matches('^[\\s\\S]{0,600}$')) &&
         (data.get('carriedOverFromMonth', null) == null || data.carriedOverFromMonth.matches('^([0-9]{4}-[0-9]{2})?$')) &&
         (data.get('carriedOverTargetId', null) == null || data.carriedOverTargetId.matches('^[a-zA-Z0-9_\\-]{0,128}$')) &&
-        (data.get('remainingUnitsAtRollover', null) == null || (data.remainingUnitsAtRollover is number && data.remainingUnitsAtRollover >= 0 && data.remainingUnitsAtRollover <= 100000)) &&
-        (data.get('notes', null) == null || data.notes.matches('^[\\s\\S]{0,1000}$'));
+        (data.get('remainingUnitsAtRollover', null) == null || (data.remainingUnitsAtRollover >= 0 && data.remainingUnitsAtRollover <= 100000));
     }
 
     // Target writes bind the document once with let: a function argument is
     // re-evaluated every time it is read, a let only once, and Firestore denies
-    // a request after 1000 evaluated expressions. Same checks as before.
+    // a request after 1000 evaluated expressions. A target with every field and
+    // every preference filled in must stay below that (see the emulator tests).
     function isValidTargetCreate(userId) {
       let data = request.resource.data;
       let prefs = data.get('schedulingPreferences', null);
@@ -235,6 +235,8 @@ service cloud.firestore {
         (!('schedulingPreferences' in changed) || prefs == null || isValidSchedulingPreferences(prefs)) &&
         data.ownerId == before.ownerId &&
         data.createdAt == before.createdAt &&
+        data.get('paused', false) is bool &&
+        (data.get('notes', null) == null || data.notes.matches('^[\\s\\S]{0,1000}$')) &&
         data.updatedAt == request.time &&
         (!('environmentCategoryId' in changed) || !('environmentCategoryId' in data) || data.environmentCategoryId.matches('^[a-zA-Z0-9_\\-]{1,64}$')) &&
         (!('subcategoryId' in changed) || !('subcategoryId' in data) || data.subcategoryId.matches('^[a-zA-Z0-9_\\-]{1,64}$')) &&
