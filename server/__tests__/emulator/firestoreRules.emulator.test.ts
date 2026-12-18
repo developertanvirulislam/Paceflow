@@ -217,6 +217,26 @@ test('a target using every scheduling preference and every optional field can be
   );
 });
 
+test('a daily habit target saved from the full form (every target field) can be created and edited', { skip }, async () => {
+  const ref = doc(db(owner()), 'users/u1/targets/habit_full_form');
+  const habit = (goalDays: number) =>
+    applyDailyHabitGoal({ preferenceSource: 'target_explicit', completionUrgency: 'gradual' }, { startDate: '2026-12-21', goalDays, sessionMinutes: 60, dailyTime: '21:00' });
+  await assertSucceeds(
+    setDoc(
+      ref,
+      newTarget({
+        title: 'Edit video daily', category: 'skills', unitLabel: 'days', totalUnits: 120,
+        description: '', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
+        startDate: '2026-12-21', dueDate: '', energyRequirement: 'moderate_focus', difficultyLevel: 'moderate',
+        requiresPractice: false, practiceCompleted: false, requiresRepeatedAttempts: false, requiresRevision: false,
+        hasAssignment: false, assignmentCompleted: false, assignmentDeadline: '', learningStrategy: '',
+        selectedDays: [], additionalContext: '', schedulingPreferences: habit(120),
+      })
+    )
+  );
+  await assertSucceeds(updateDoc(ref, { totalUnits: 90, schedulingPreferences: habit(90), updatedAt: serverTimestamp() }));
+});
+
 test('target preferences still refuse unknown keys, bad choices and out-of-range values', { skip }, async () => {
   const create = (schedulingPreferences: Record<string, unknown>, id: string) =>
     setDoc(doc(db(owner()), `users/u1/targets/${id}`), newTarget({ schedulingPreferences }));
