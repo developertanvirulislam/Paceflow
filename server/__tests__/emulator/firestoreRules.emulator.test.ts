@@ -354,7 +354,7 @@ test('browsers cannot read the server dispatch context', { skip }, async () => {
 test('diagnose: per-line rule cost of target creates (isolated project)', { skip }, async () => {
   const { host, port } = firestoreEmulatorAddress();
   const projectId = `demo-line-${process.pid}`;
-  const rulesText = fs.readFileSync(rulesPath, 'utf8');
+  const rulesText = fs.readFileSync(rulesPath, 'utf8') + `\n// ${projectId}\n`;
   const lines = rulesText.replace(/\r\n/g, '\n').split('\n');
   const diagEnv = await initializeTestEnvironment({ projectId, firestore: { host, port, rules: rulesText } });
   await diagEnv.withSecurityRulesDisabled(async (ctx) => {
@@ -381,9 +381,18 @@ test('diagnose: per-line rule cost of target creates (isolated project)', { skip
     return counts;
   };
   const habit = applyDailyHabitGoal({ preferenceSource: 'target_explicit', completionUrgency: 'gradual' }, { startDate: '2026-12-21', goalDays: 120, sessionMinutes: 60, dailyTime: '21:00' });
+  const form = {
+    description: '', environmentCategoryId: 'env_skills', subcategoryId: 'sub_video', subcategory: 'Video',
+    startDate: '2026-12-21', dueDate: '', energyRequirement: 'moderate_focus', difficultyLevel: 'moderate',
+    requiresPractice: false, practiceCompleted: false, requiresRepeatedAttempts: false, requiresRevision: false,
+    hasAssignment: false, assignmentCompleted: false, assignmentDeadline: '', learningStrategy: '',
+    selectedDays: [], additionalContext: '',
+  };
   const cases: Array<[string, Record<string, unknown>]> = [
     ['minimal', newTarget()],
     ['minimal+habit', newTarget({ schedulingPreferences: habit })],
+    ['form+habit', newTarget({ ...form, schedulingPreferences: habit })],
+    ['form+every', newTarget({ ...form, schedulingPreferences: everyPreference })],
   ];
   let i = 0;
   for (const [label, data] of cases) {
@@ -403,7 +412,7 @@ test('diagnose: per-line rule cost of target creates (isolated project)', { skip
       byLine.set(line, (byLine.get(line) ?? 0) + delta);
     }
     console.log(`DIAG ${label}: ${outcome}, total ${total}`);
-    for (const [line, count] of [...byLine].sort((a, b) => b[1] - a[1]).slice(0, 25)) {
+    for (const [line, count] of [...byLine].sort((a, b) => b[1] - a[1]).slice(0, 12)) {
       console.log(`DIAG   L${line} x${count} ${lines[line - 1]?.trim().slice(0, 120)}`);
     }
   }

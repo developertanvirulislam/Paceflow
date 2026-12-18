@@ -73,14 +73,23 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // Kept cheap on purpose: Firestore denies a request after 1000 evaluated expressions,
-    // and value checks here are reached through several function arguments, so each read
-    // is expensive. Every field is read once with get(k, null): an absent or null field
-    // passes at that first test; a present field gets the same type, enum and range checks
-    // as before (a wrong type makes the check fail).
+    // Kept cheap on purpose: Firestore denies a request after 1000 evaluated expressions
+    // (every name, literal and operator counts). Values used more than once are read once
+    // with let; an absent or null field passes at its first test; a present field gets the
+    // same type, enum and range checks as before. "Empty or valid" strings use one regex
+    // with an optional body, and a value of the wrong type fails matches() and the rule.
     function isValidSchedulingPreferences(sp) {
-      return sp is map &&
-        sp.keys().hasOnly([
+      let selected = sp.get('selectedDays', null);
+      let excluded = sp.get('excludedDays', null);
+      let specific = sp.get('specificDates', null);
+      let windows = sp.get('preferredTimeWindows', null);
+      let range = sp.get('customTimeRange', null);
+      let minSession = sp.get('minSessionMinutes', null);
+      let maxSession = sp.get('maxSessionMinutes', null);
+      let breakMinutes = sp.get('requiredBreakMinutes', null);
+      let perDay = sp.get('maxSessionsPerDay', null);
+      let note = sp.get('customInstructions', null);
+      return sp.keys().hasOnly([
           'workFrequency',
           'selectedDays',
           'specificDates',
@@ -107,43 +116,30 @@ service cloud.firestore {
         sp.get('preferenceSource', null) in [null, 'category_default', 'subcategory_default', 'target_explicit', 'target_inherited', 'task_explicit', 'ai_recommended'] &&
         sp.get('mustHappenDaily', false) is bool &&
         sp.get('cannotSkipConsecutiveDays', false) is bool &&
-        (sp.get('deadlineDate', null) in [null, ''] || sp.deadlineDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')) &&
-        (sp.get('selectedDays', null) == null || (sp.selectedDays is list && sp.selectedDays.size() <= 7 && (sp.selectedDays.size() == 0 || sp.selectedDays[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
-        (sp.get('excludedDays', null) == null || (sp.excludedDays is list && sp.excludedDays.size() <= 7 && (sp.excludedDays.size() == 0 || sp.excludedDays[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
-        (sp.get('specificDates', null) == null || (sp.specificDates is list && sp.specificDates.size() <= 31 && (sp.specificDates.size() == 0 || sp.specificDates[0].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))) &&
-        (sp.get('preferredTimeWindows', null) == null || (sp.preferredTimeWindows is list && sp.preferredTimeWindows.size() <= 7 && (sp.preferredTimeWindows.size() == 0 || sp.preferredTimeWindows[0] in ['early_morning', 'morning', 'afternoon', 'evening', 'night', 'custom_range', 'anytime']))) &&
-        (sp.get('customTimeRange', null) == null || (
-          sp.customTimeRange.keys().hasOnly(['startHHMM', 'endHHMM']) &&
-          sp.customTimeRange.startHHMM.matches('^[0-9]{2}:[0-9]{2}$') &&
-          sp.customTimeRange.endHHMM.matches('^[0-9]{2}:[0-9]{2}$')
-        )) &&
-        (sp.get('minSessionMinutes', null) == null || (sp.minSessionMinutes is number && sp.minSessionMinutes >= 5 && sp.minSessionMinutes <= 360)) &&
-        (sp.get('maxSessionMinutes', null) == null || (sp.maxSessionMinutes is number && sp.maxSessionMinutes >= 5 && sp.maxSessionMinutes <= 720)) &&
-        (sp.get('requiredBreakMinutes', null) == null || (sp.requiredBreakMinutes is number && sp.requiredBreakMinutes >= 0 && sp.requiredBreakMinutes <= 120)) &&
-        (sp.get('maxSessionsPerDay', null) == null || (sp.maxSessionsPerDay is number && sp.maxSessionsPerDay >= 1 && sp.maxSessionsPerDay <= 12)) &&
-        (sp.get('mustHappenBeforeTargetId', null) in [null, ''] || isValidId(sp.mustHappenBeforeTargetId)) &&
-        (sp.get('mustHappenAfterTargetId', null) in [null, ''] || isValidId(sp.mustHappenAfterTargetId)) &&
-        (sp.get('customInstructions', null) == null || (sp.customInstructions is string && sp.customInstructions.size() <= 400));
+        (sp.get('deadlineDate', null) == null || sp.deadlineDate.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
+        (selected == null || (selected is list && selected.size() <= 7 && (selected.size() == 0 || selected[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
+        (excluded == null || (excluded is list && excluded.size() <= 7 && (excluded.size() == 0 || excluded[0] in [0, 1, 2, 3, 4, 5, 6]))) &&
+        (specific == null || (specific is list && specific.size() <= 31 && (specific.size() == 0 || specific[0].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))) &&
+        (windows == null || (windows is list && windows.size() <= 7 && (windows.size() == 0 || windows[0] in ['early_morning', 'morning', 'afternoon', 'evening', 'night', 'custom_range', 'anytime']))) &&
+        (range == null || (range.keys().hasOnly(['startHHMM', 'endHHMM']) && range.startHHMM.matches('^[0-9]{2}:[0-9]{2}$') && range.endHHMM.matches('^[0-9]{2}:[0-9]{2}$'))) &&
+        (minSession == null || (minSession is number && minSession >= 5 && minSession <= 360)) &&
+        (maxSession == null || (maxSession is number && maxSession >= 5 && maxSession <= 720)) &&
+        (breakMinutes == null || (breakMinutes is number && breakMinutes >= 0 && breakMinutes <= 120)) &&
+        (perDay == null || (perDay is number && perDay >= 1 && perDay <= 12)) &&
+        (sp.get('mustHappenBeforeTargetId', null) == null || sp.mustHappenBeforeTargetId.matches('^[a-zA-Z0-9_\\-]{0,128}$')) &&
+        (sp.get('mustHappenAfterTargetId', null) == null || sp.mustHappenAfterTargetId.matches('^[a-zA-Z0-9_\\-]{0,128}$')) &&
+        (note == null || (note is string && note.size() <= 400));
     }
 
     // Kept cheap on purpose, like isValidSchedulingPreferences: same keys, types,
     // enums and ranges as before; optional fields are read once with data.get.
     // Callers check schedulingPreferences themselves (isValidTargetCreate / isValidTargetUpdate).
     function isValidMonthlyTarget(data, userId) {
-      let keys = data.keys();
-      return keys.hasAll([
-          'ownerId',
-          'monthKey',
-          'title',
-          'category',
-          'unitLabel',
-          'totalUnits',
-          'completedUnits',
-          'priority',
-          'createdAt',
-          'updatedAt'
-        ]) &&
-        keys.hasOnly([
+      let title = data.title;
+      let unitLabel = data.unitLabel;
+      let total = data.totalUnits;
+      let completed = data.completedUnits;
+      return data.keys().hasOnly([
           'ownerId',
           'monthKey',
           'title',
@@ -180,12 +176,12 @@ service cloud.firestore {
           'updatedAt'
         ]) &&
         data.ownerId == userId && isValidId(data.ownerId) &&
-        data.monthKey is string && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+        title is string && title.size() >= 1 && title.size() <= 160 &&
         data.category in ['reading', 'skills', 'business', 'civic', 'personal', 'health'] &&
-        data.unitLabel is string && data.unitLabel.size() >= 1 && data.unitLabel.size() <= 40 &&
-        data.totalUnits is number && data.totalUnits >= 1 && data.totalUnits <= 100000 &&
-        data.completedUnits is number && data.completedUnits >= 0 && data.completedUnits <= 100000 &&
+        unitLabel is string && unitLabel.size() >= 1 && unitLabel.size() <= 40 &&
+        total is number && total >= 1 && total <= 100000 &&
+        completed is number && completed >= 0 && completed <= 100000 &&
         data.priority in ['critical', 'high', 'medium', 'low'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp &&
@@ -203,14 +199,14 @@ service cloud.firestore {
       let difficulty = data.get('difficultyLevel', null);
       let assignmentDue = data.get('assignmentDeadline', null);
       return (description == null || (description is string && description.size() <= 600)) &&
-        (envId == null || envId == '' || (envId is string && envId.size() <= 64 && isValidId(envId))) &&
-        (subId == null || subId == '' || (subId is string && subId.size() <= 64 && isValidId(subId))) &&
+        (envId == null || envId.matches('^[a-zA-Z0-9_\\-]{0,64}$')) &&
+        (subId == null || subId.matches('^[a-zA-Z0-9_\\-]{0,64}$')) &&
         (subName == null || (subName is string && subName.size() <= 80)) &&
-        (start == null || start == '' || (start is string && start.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
-        (due == null || due == '' || (due is string && due.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (start == null || start.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
+        (due == null || due.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
         (energy == null || energy in ['', 'deep_focus', 'moderate_focus', 'light', 'low_energy']) &&
         (difficulty == null || difficulty in ['', 'easy', 'moderate', 'challenging', 'intensive']) &&
-        (assignmentDue == null || assignmentDue == '' || (assignmentDue is string && assignmentDue.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        (assignmentDue == null || assignmentDue.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')) &&
         isValidMonthlyTargetExtras(data);
     }
 
@@ -232,8 +228,8 @@ service cloud.firestore {
         (strategy == null || (strategy is string && strategy.size() <= 400)) &&
         (selected == null || (selected is list && selected.size() <= 7)) &&
         (context == null || (context is string && context.size() <= 600)) &&
-        (fromMonth == null || fromMonth == '' || (fromMonth is string && fromMonth.matches('^[0-9]{4}-[0-9]{2}$'))) &&
-        (fromTarget == null || fromTarget == '' || isValidId(fromTarget)) &&
+        (fromMonth == null || fromMonth.matches('^([0-9]{4}-[0-9]{2})?$')) &&
+        (fromTarget == null || fromTarget.matches('^[a-zA-Z0-9_\\-]{0,128}$')) &&
         (rollover == null || (rollover is number && rollover >= 0 && rollover <= 100000)) &&
         (notes == null || (notes is string && notes.size() <= 1000));
     }
