@@ -542,6 +542,8 @@ export const enLocale = {
   'emergency.saveFailed': 'This could not be saved. Check your connection and try again.',
   'emergency.planning': 'The emergency work is saved. Arranging the rest of your work around it…',
   'emergency.savedOnly': 'This is saved. Nothing else has changed yet.',
+  'emergency.planRemade':
+    'The server no longer had that plan, so it made a new one. The emergency work is saved; the rest of your schedule has not changed yet.',
   'emergency.planFailed': 'The emergency work is saved, but the rest could not be arranged again.',
   'emergency.nothingElse': 'Nothing else has to move. All other work keeps its time.',
   'emergency.cannotUse': 'This plan cannot be used as it is.',
@@ -1685,6 +1687,7 @@ export const enLocale = {
   'dist.retryPreview': 'Retry Preview',
   'dist.applyDidNotComplete': 'Schedule application did not complete',
   'dist.applyFailedMsg': 'Failed to apply schedule.',
+  'dist.planRemade': 'The server no longer had that plan, so it made a new one that starts now. Nothing is saved yet: have a look and apply it.',
   'dist.autoRolledBackNote': 'Staged writes were automatically rolled back so your previous schedule stayed intact.',
   'dist.partialStateLeftNotice': '{{staged}} staged task(s) and {{retired}} retired task snapshot(s) remain from an interrupted apply.',
   'dist.partialChangesRemainNote': 'Staged writes or retired tasks remain active. You can resume applying safely or roll back all partial changes.',

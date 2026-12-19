@@ -15,6 +15,11 @@ import {
 import type { SubcategoryEntity } from '../../../shared/recurrenceEngine.ts';
 import { createServerApp } from '../../app.ts';
 import type { AuthenticatedFirebaseUser } from '../../integrations/notion/notionTypes.ts';
+import {
+  createDistributionApiClient,
+  type DistributionPreviewRequest,
+} from '../../../src/services/distributionApiCore.ts';
+import { isPlanGone, requestForSameDays } from '../../../src/utils/distributionViewHelpers.ts';
 import type { DistributionRouterDeps } from '../../routes/distributionRoutes.ts';
 import type { ProposalAIService } from '../aiProposalAdapter.ts';
 import {
@@ -5204,4 +5209,70 @@ test('Default persistence factory: explicit Admin Firestore selects shared job s
   assert.equal(diagnostics.storageScope, 'firestore_admin');
   assert.equal(diagnostics.multiInstanceShared, true);
   assert.equal(diagnostics.isEphemeralStorage, false);
+});
+
+test('After a restart the server has lost a plan that was not applied; a new one can be applied', async () => {
+  const client = new MockDistributionFirestoreClient();
+  client.ensureUser(USER_1.uid).tasks.set('task_own', {
+    id: 'task_own',
+    ownerId: USER_1.uid,
+    targetId: 'general',
+    monthKey: '2026-12',
+    dayDate: '2026-12-01',
+    title: 'Passport renewal',
+    category: 'personal',
+    plannedUnits: 1,
+    completedUnits: 0,
+    unitLabel: 'step',
+    estimatedMinutes: 60,
+    timeBlock: 'afternoon',
+    isDone: false,
+    status: 'pending',
+  } as unknown as DistributionTaskInput & Record<string, unknown>);
+  const start = async () => {
+    const server = await withDistributionServer({ client });
+    const api = createDistributionApiClient({
+      baseUrl: server.baseUrl,
+      getAuthToken: async () => USER_1.idToken,
+    });
+    const preview = (todayDate: string, days: Partial<DistributionPreviewRequest>) =>
+      api.previewDistribution({
+        horizon: 'week',
+        mode: 'plan',
+        distributionMode: 'manual',
+        todayDate,
+        monthKey: '2026-12',
+        loadFromFirestore: true,
+        forceRefresh: true,
+        ...days,
+      });
+    return { ...api, preview, close: server.close };
+  };
+
+  // Once before anything was ever applied, and once after it.
+  for (const status of [404, 410]) {
+    const before = await start();
+    const lost = await before.preview('2026-12-01', {
+      horizon: 'custom',
+      customStartDate: '2026-12-01',
+      customEndDate: '2026-12-13',
+    });
+    await before.close();
+
+    const after = await start();
+    try {
+      await assert.rejects(after.applyDistribution({ jobId: lost.jobId }), (err: unknown) => {
+        assert.equal((err as { status: number }).status, status);
+        return isPlanGone(err);
+      });
+      // The next day: the same days again, without the one that is over.
+      const remade = await after.preview('2026-12-02', requestForSameDays(lost.job, '2026-12-02'));
+      const days = remade.result.dailyBreakdown.map((day) => day.dayDate);
+      assert.deepEqual([days.length, days[0], days.at(-1)], [12, '2026-12-02', '2026-12-13']);
+      assert.equal((await after.applyDistribution({ jobId: remade.jobId })).ok, true);
+    } finally {
+      await after.close();
+    }
+  }
+  assert.equal(isPlanGone(new Error('Distribution job not found.')), false);
 });

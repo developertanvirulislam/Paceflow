@@ -35,6 +35,7 @@ import {
   describePreviewError,
   formatClockRange,
   formatDurationCompact,
+  isPlanGone,
 } from '../utils/distributionViewHelpers';
 import {
   describePlanChanges,
@@ -478,7 +479,7 @@ export function EmergencyReview({
 type Stage =
   | { name: 'form' }
   | { name: 'planning' }
-  | { name: 'review'; preview: DistributionPreviewResponse }
+  | { name: 'review'; preview: DistributionPreviewResponse; isRemade: boolean }
   | { name: 'applying' }
   /** The emergency work is saved, but the rest of the day could not be arranged. */
   | { name: 'failed'; reason: string }
@@ -534,7 +535,7 @@ export function EmergencyTaskModal({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const planAround = async () => {
+  const planAround = async (isRemade = false) => {
     setError(null);
     setStage({ name: 'planning' });
     try {
@@ -550,7 +551,7 @@ export function EmergencyTaskModal({
         unlimitedHorizon: false,
         forceRefresh: true,
       });
-      setStage({ name: 'review', preview });
+      setStage({ name: 'review', preview, isRemade });
     } catch (err) {
       setStage({ name: 'failed', reason: describePreviewError(err, t) });
     }
@@ -591,6 +592,10 @@ export function EmergencyTaskModal({
       setStage({ name: 'done' });
       onPlanApplied();
     } catch (err) {
+      if (isPlanGone(err)) {
+        await planAround(true);
+        return;
+      }
       setStage({ name: 'failed', reason: describePreviewError(err, t) });
     }
   };
@@ -699,7 +704,9 @@ export function EmergencyTaskModal({
               {stage.name === 'review' && !hasChanges && goodNews('emergency.nothingElse')}
               {stage.name === 'review' && hasChanges && (
                 <>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{t('emergency.savedOnly')}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
+                    {t(stage.isRemade ? 'emergency.planRemade' : 'emergency.savedOnly')}
+                  </p>
                   {eligibility && !eligibility.allowed && eligibility.reasonKey && (
                     <Notice>
                       <p>{t('emergency.cannotUse')}</p>

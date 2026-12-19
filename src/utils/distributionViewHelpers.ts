@@ -125,6 +125,27 @@ export function formatClockRange(
   return endTime ? `${to12h(scheduledTime)} – ${to12h(endTime)}` : to12h(scheduledTime);
 }
 
+/** The server keeps a plan that is not applied only until it restarts. After that it is gone. */
+export function isPlanGone(err: unknown): boolean {
+  return (
+    err instanceof DistributionApiError &&
+    (err.code === 'not_found' || err.code === 'job_state_unavailable')
+  );
+}
+
+/** What to ask for to plan the days of an earlier plan again, from today on. */
+export function requestForSameDays(job: DistributionJobSummary, todayDate: string) {
+  const lastDate = job.result?.dailyBreakdown.at(-1)?.dayDate ?? todayDate;
+  return {
+    horizon: 'custom' as const,
+    customStartDate: todayDate,
+    customEndDate: lastDate > todayDate ? lastDate : todayDate,
+    distributionMode: job.distributionMode,
+    unlimitedHorizon: job.unlimitedHorizon,
+    maxHorizonDays: job.unlimitedHorizon ? job.maxHorizonDays : undefined,
+  };
+}
+
 /** Why a preview could not be made, in the words of the user. */
 export function describePreviewError(
   err: unknown,
