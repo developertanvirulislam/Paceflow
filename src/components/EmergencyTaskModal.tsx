@@ -18,6 +18,7 @@ import {
 import { addDaysToIsoDate, hhmmToMinutes, minutesToHHMM } from '../../shared/sleepSchedule';
 import { useWallClock } from '../hooks/useWallClock';
 import { type TranslationKey, useI18n } from '../i18n';
+import type { AppliedPlan } from '../hooks/useCalendarFollowsPlan';
 import { applyDistribution, previewDistribution } from '../services/distributionApi';
 import type {
   DistributionPreviewResponse,
@@ -492,7 +493,7 @@ interface EmergencyTaskModalProps {
   routine: DayRoutineInputs;
   onCreateTask: (task: ReturnType<typeof toEmergencyTask>) => Promise<string | null>;
   onDeleteTask: (taskId: string) => Promise<void>;
-  onPlanApplied: () => void;
+  onPlanApplied: (plan: AppliedPlan) => void;
   onGoToSleep: () => void;
   onGoToClasses: () => void;
   onClose: () => void;
@@ -583,14 +584,17 @@ export function EmergencyTaskModal({
     setError(null);
     setStage({ name: 'applying' });
     try {
-      await applyDistribution({
+      const applied = await applyDistribution({
         jobId: preview.jobId,
         revisionId: preview.revisionId,
         triggerReason: `Emergency work: ${work.title}`.slice(0, 240),
         rollbackOnFailure: true,
       });
       setStage({ name: 'done' });
-      onPlanApplied();
+      onPlanApplied({
+        createdTaskIds: applied.createdTaskIds,
+        replacedTaskIds: preview.result.replacedTaskIds,
+      });
     } catch (err) {
       if (isPlanGone(err)) {
         await planAround(true);

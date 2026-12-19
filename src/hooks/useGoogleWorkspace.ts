@@ -23,12 +23,19 @@ import {
   IntegrationConnectionStatus,
 } from '../types';
 import {
+  buildCalendarFollowPlan,
   buildCalendarSyncPlan,
+  CALENDAR_LOOKUP_DAYS,
+  type CalendarFollowResult,
   detectCalendarConflicts,
   getBusyMinutesByDay,
   toBusyBlockInputs,
 } from '../utils/calendarConflicts';
 import { getRollingWeekDates } from '../utils/dateUtils';
+import { addDaysToDateStr } from '../../shared/classRoutine.ts';
+
+/** Google takes about a third of a second per entry, so each request stays short. */
+const CALENDAR_ACTIONS_PER_REQUEST = 25;
 
 export function useGoogleWorkspace(tasks: DailyTask[], todayDate: string, explicitUser?: User | null) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(explicitUser ?? auth.currentUser);
@@ -478,6 +485,53 @@ export function useGoogleWorkspace(tasks: DailyTask[], todayDate: string, explic
     ]
   );
 
+  /** Makes the chosen calendar show these tasks; throws when Google refuses. */
+  const followSchedule = useCallback(
+    async (savedTasks: DailyTask[]): Promise<CalendarFollowResult> => {
+      const ownerId = (explicitUser ?? firebaseUser ?? auth.currentUser)?.uid ?? '';
+      const { status } = await googleRequest<{ status: GoogleWorkspaceStatus }>('/status', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      const calendarId = status.selectedCalendarId || 'primary';
+      const query = new URLSearchParams({
+        calendarId,
+        ...buildWindowBounds(
+          todayDate,
+          addDaysToDateStr(todayDate, CALENDAR_LOOKUP_DAYS),
+          DEFAULT_TIMEZONE
+        ),
+        timeZone: DEFAULT_TIMEZONE,
+      });
+      const found = await googleRequest<{ events: GoogleCalendarEvent[] }>(
+        `/calendar/events?${query.toString()}`,
+        { method: 'GET', cache: 'no-store' }
+      );
+      const actions = buildCalendarFollowPlan({
+        tasks: savedTasks,
+        events: found.events,
+        todayDate,
+        ownerId,
+      });
+      for (let i = 0; i < actions.length; i += CALENDAR_ACTIONS_PER_REQUEST) {
+        await googleRequest('/calendar/sync', {
+          method: 'POST',
+          bodyJson: {
+            calendarId,
+            timeZone: DEFAULT_TIMEZONE,
+            actions: actions.slice(i, i + CALENDAR_ACTIONS_PER_REQUEST),
+          },
+        });
+      }
+      if (actions.length > 0) {
+        void refreshWorkspace(calendarId, status.selectedTaskListId || undefined);
+      }
+      const count = (action: string) => actions.filter((item) => item.action === action).length;
+      return { created: count('create'), updated: count('update'), removed: count('delete') };
+    },
+    [explicitUser, firebaseUser, googleRequest, refreshWorkspace, todayDate]
+  );
+
   const previewGoogleTasksExport = useCallback(
     (selectedTasks: DailyTask[]) => buildGoogleTasksSyncPlan(selectedTasks, googleTasks),
     [googleTasks]
@@ -563,6 +617,7 @@ export function useGoogleWorkspace(tasks: DailyTask[], todayDate: string, explic
     selectTaskList,
     previewCalendarExport,
     executeCalendarSyncActions,
+    followSchedule,
     previewGoogleTasksExport,
     executeGoogleTasksActions,
   };

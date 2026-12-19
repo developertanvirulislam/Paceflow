@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, RotateCcw, ShieldCheck, X } from 'lucide-react';
 import { useI18n } from '../../i18n';
 import type { DistributionJobSummary } from '../../services/distributionApiCore';
+import { CALENDAR_FOLLOW_DAYS } from '../../utils/calendarConflicts';
 import {
   canApplyDistributionJob,
   classifyPreviewIssues,
@@ -17,6 +18,8 @@ export interface DistributionApplyConfirmModalProps {
   rolledBack?: boolean;
   rollingBack?: boolean;
   defaultRollbackOnFailure?: boolean;
+  /** Left out for people who do not use Google Calendar. */
+  calendarFollow?: { isOn: boolean; onChange: (isOn: boolean) => void };
   onConfirm: (params: {
     revisionTag?: string;
     rollbackOnFailure?: boolean;
@@ -33,6 +36,7 @@ export const DistributionApplyConfirmModal: React.FC<DistributionApplyConfirmMod
   rolledBack = false,
   rollingBack = false,
   defaultRollbackOnFailure = true,
+  calendarFollow,
   onConfirm,
   onRollbackPartial,
   onClose,
@@ -227,6 +231,30 @@ export const DistributionApplyConfirmModal: React.FC<DistributionApplyConfirmMod
               </span>
             </span>
           </label>
+
+          {calendarFollow && (
+            <label
+              htmlFor="dist-calendar-follow"
+              className="flex items-start gap-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 px-3.5 py-2.5 text-xs cursor-pointer"
+            >
+              <input
+                id="dist-calendar-follow"
+                type="checkbox"
+                disabled={busy}
+                checked={calendarFollow.isOn}
+                onChange={(e) => calendarFollow.onChange(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+              />
+              <span className="space-y-0.5">
+                <span className="block font-medium text-slate-800 dark:text-slate-200">
+                  {t('calFollow.option')}
+                </span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  {t('calFollow.optionHint', { days: formatNumber(CALENDAR_FOLLOW_DAYS) })}
+                </span>
+              </span>
+            </label>
+          )}
 
           {error && (
             <div

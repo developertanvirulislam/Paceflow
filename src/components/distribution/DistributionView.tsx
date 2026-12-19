@@ -85,6 +85,7 @@ import {
   toLocalizedDigits,
 } from '../../utils/distributionViewHelpers';
 import { DayTimeline, DayTotals, DayWorkRow } from '../DayTimeline';
+import type { AppliedPlan } from '../../hooks/useCalendarFollowsPlan';
 import { DistributionApplyConfirmModal } from './DistributionApplyConfirmModal';
 import { DistributionHistoryPanel } from './DistributionHistoryPanel';
 
@@ -151,6 +152,9 @@ export interface DistributionViewProps {
   initialCapabilities?: AICapabilitiesResponse | null;
   onGoToTargets?: () => void;
   onAddEmergency?: () => void;
+  calendarFollow?: { isOn: boolean; onChange: (isOn: boolean) => void };
+  /** The saved tasks changed: a plan was applied or taken back. */
+  onScheduleChanged?: (plan: AppliedPlan) => void;
 }
 
 function buildClientKey(prefix: string): string {
@@ -274,6 +278,8 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
   initialCapabilities = null,
   onGoToTargets,
   onAddEmergency,
+  calendarFollow,
+  onScheduleChanged,
 }) => {
   const { t, language, formatDate, formatNumber } = useI18n();
 
@@ -596,6 +602,10 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
         if (res.job) {
           setActiveJob(res.job);
         }
+        onScheduleChanged?.({
+          createdTaskIds: res.createdTaskIds,
+          replacedTaskIds: activeJob.result?.replacedTaskIds ?? [],
+        });
         await Promise.all([
           refreshPersistedJob(activeJob.jobId),
           loadRevisions(),
@@ -649,6 +659,7 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
       buildPreviewPayload,
       formatNumber,
       loadRevisions,
+      onScheduleChanged,
       refreshPersistedJob,
       rollbackOnFailurePref,
       runPreview,
@@ -683,6 +694,10 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
 
       try {
         const res = await api.rollbackDistributionRevision(revisionId);
+        onScheduleChanged?.({
+          createdTaskIds: res.restoredTaskIds,
+          replacedTaskIds: res.deletedStagedTaskIds,
+        });
         if (res.job && activeJob?.jobId === res.job.jobId) {
           setActiveJob(res.job);
         } else if (activeJob?.revisionId === revisionId) {
@@ -716,6 +731,7 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
       formatNumber,
       handleSelectRevision,
       loadRevisions,
+      onScheduleChanged,
       refreshPersistedJob,
       rollingBackRevisionId,
       selectedRevisionDetail,
@@ -1853,6 +1869,7 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
         rolledBack={applyError?.rolledBack ?? activeJob?.applyProgress?.rolledBack}
         rollingBack={Boolean(activeJob && rollingBackRevisionId === activeJob.revisionId)}
         defaultRollbackOnFailure={rollbackOnFailurePref}
+        calendarFollow={calendarFollow}
         onConfirm={handleConfirmApply}
         onRollbackPartial={
           activeJob

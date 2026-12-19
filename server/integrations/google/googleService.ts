@@ -30,6 +30,12 @@ export const DEFAULT_GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/tasks.readonly',
 ];
 
+/** Google grants over 20 scopes at sign-in, more than the database rules accept; these are the ones used. */
+function usedScopes(granted: string[]): string[] {
+  const used = granted.filter((scope) => DEFAULT_GOOGLE_SCOPES.includes(scope));
+  return used.length > 0 ? used : granted.slice(0, 20);
+}
+
 const REQUIRED_PERMISSION_DESCRIPTIONS = [
   'View and edit your Google Calendars & Events',
   'Read busy/free availability blocks for conflict detection',
@@ -289,6 +295,7 @@ export function normalizeCalendarEvent(raw: Record<string, unknown>, calendarId:
   const end = (raw.end || {}) as { date?: string; dateTime?: string };
   const extended = (raw.extendedProperties || {}) as { private?: Record<string, string> };
   const paceflowTaskId = extended.private?.paceflowTaskId;
+  const paceflowOwnerId = extended.private?.paceflowOwnerId;
 
   if (start.date && !start.dateTime) {
     return {
@@ -307,6 +314,7 @@ export function normalizeCalendarEvent(raw: Record<string, unknown>, calendarId:
       isAllDay: true,
       isBusy: raw.transparency !== 'transparent',
       paceflowTaskId,
+      paceflowOwnerId,
       status,
     };
   }
@@ -333,6 +341,7 @@ export function normalizeCalendarEvent(raw: Record<string, unknown>, calendarId:
     isAllDay: false,
     isBusy: raw.transparency !== 'transparent',
     paceflowTaskId,
+    paceflowOwnerId,
     status,
   };
 }
@@ -501,9 +510,9 @@ export class GoogleWorkspaceService {
       .catch(() => ({ email: authUser.email, scopes: [], expiresInSeconds: tokenData.expires_in }));
 
     const scopes = tokenData.scope
-      ? tokenData.scope.split(/\s+/).filter(Boolean)
+      ? usedScopes(tokenData.scope.split(/\s+/).filter(Boolean))
       : inspected.scopes.length > 0
-      ? inspected.scopes
+      ? usedScopes(inspected.scopes)
       : [...DEFAULT_GOOGLE_SCOPES];
 
     const expiresInSec = Math.max(60, Number(tokenData.expires_in || inspected.expiresInSeconds || 3500));
@@ -567,7 +576,8 @@ export class GoogleWorkspaceService {
     );
     const expiresAtIso = new Date(Date.now() + expiresInSec * 1000).toISOString();
     const nowIso = new Date().toISOString();
-    const scopes = inspected.scopes.length > 0 ? inspected.scopes : [...DEFAULT_GOOGLE_SCOPES];
+    const scopes =
+      inspected.scopes.length > 0 ? usedScopes(inspected.scopes) : [...DEFAULT_GOOGLE_SCOPES];
 
     await this.store.saveSecret(authUser, {
       encryptedAccessToken: encryptServerSecret(accessToken),
@@ -686,8 +696,8 @@ export class GoogleWorkspaceService {
       const nextExpiresAtIso = new Date(Date.now() + nextExpiresIn * 1000).toISOString();
       const nowIso = new Date().toISOString();
       const nextScopes = refreshed.scope
-        ? refreshed.scope.split(/\s+/).filter(Boolean)
-        : secret.scopes;
+        ? usedScopes(refreshed.scope.split(/\s+/).filter(Boolean))
+        : usedScopes(secret.scopes);
 
       await this.store.saveSecret(authUser, {
         ...secret,
@@ -879,15 +889,23 @@ export class GoogleWorkspaceService {
       timeMin: input.timeMin,
       timeMax: input.timeMax,
       timeZone,
-      maxResults: '250',
+      maxResults: '2500',
     });
 
-    const data = await this.fetchGoogleJson<{ items?: Array<Record<string, unknown>> }>(
-      authUser,
-      `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events?${params.toString()}`
-    );
+    const items: Array<Record<string, unknown>> = [];
+    let pageToken: string | undefined;
+    do {
+      if (pageToken) params.set('pageToken', pageToken);
+      const page: { items?: Array<Record<string, unknown>>; nextPageToken?: string } =
+        await this.fetchGoogleJson(
+          authUser,
+          `${CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events?${params.toString()}`
+        );
+      items.push(...(page.items || []));
+      pageToken = page.nextPageToken;
+    } while (pageToken);
 
-    const events = (data.items || [])
+    const events = items
       .map((raw) => normalizeCalendarEvent(raw, calendarId, timeZone))
       .filter((ev): ev is NonNullable<typeof ev> => ev !== null);
 
@@ -933,7 +951,12 @@ export class GoogleWorkspaceService {
             item.eventId
           )}`,
           { method: 'DELETE' }
-        );
+        ).catch((err: unknown) => {
+          // Deleted by hand in the meantime: the calendar is already as it should be.
+          const isGone =
+            err instanceof GoogleIntegrationError && (err.statusCode === 404 || err.statusCode === 410);
+          if (!isGone) throw err;
+        });
         results.push({ action: 'delete', ok: true, eventId: item.eventId });
         continue;
       }
@@ -962,6 +985,7 @@ export class GoogleWorkspaceService {
           end: { dateTime: `${endDayDate}T${endTimeStr}:00${offset}`, timeZone },
           extendedProperties: {
             private: {
+              paceflowOwnerId: authUser.uid,
               ...(item.taskId ? { paceflowTaskId: item.taskId } : {}),
               ...(item.category ? { paceflowCategory: item.category } : {}),
             },

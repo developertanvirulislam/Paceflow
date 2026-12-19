@@ -5,7 +5,18 @@ import {
   DailyTask,
   GoogleCalendarEvent,
 } from '../types';
+import { addDaysToDateStr } from '../../shared/classRoutine.ts';
 import { getTaskScheduledTime } from './alarmUtils';
+
+/** How many days of the schedule are put in the calendar, and how far ahead old entries are looked for. */
+export const CALENDAR_FOLLOW_DAYS = 31;
+export const CALENDAR_LOOKUP_DAYS = 92;
+
+export interface CalendarFollowResult {
+  created: number;
+  updated: number;
+  removed: number;
+}
 
 export function timeToMinutes(hhmm: string): number {
   const [hStr, mStr] = hhmm.split(':');
@@ -116,6 +127,44 @@ export function detectCalendarConflicts(
   }
 
   return conflicts;
+}
+
+/** What has to change so that the calendar shows the saved schedule and nothing PaceFlow left behind. */
+export function buildCalendarFollowPlan(params: {
+  tasks: DailyTask[];
+  events: GoogleCalendarEvent[];
+  todayDate: string;
+  ownerId: string;
+}): CalendarSyncActionItem[] {
+  const { tasks, events, todayDate, ownerId } = params;
+  const onCalendar = new Map(
+    tasks.filter((t) => t.status !== 'cancelled' && t.status !== 'unscheduled').map((t) => [t.id, t])
+  );
+  const kept = new Map<string, GoogleCalendarEvent>();
+  const removals: CalendarSyncActionItem[] = [];
+  for (const ev of events) {
+    if (!ev.paceflowTaskId || ev.dayDate < todayDate) continue;
+    if (ev.paceflowOwnerId && ev.paceflowOwnerId !== ownerId) continue;
+    if (onCalendar.has(ev.paceflowTaskId) && !kept.has(ev.paceflowTaskId)) {
+      kept.set(ev.paceflowTaskId, ev);
+      continue;
+    }
+    removals.push({
+      action: 'delete',
+      eventId: ev.id,
+      title: ev.summary,
+      dayDate: ev.dayDate,
+      startTime: ev.startTime,
+      endTime: ev.endTime,
+      durationMinutes: ev.durationMinutes,
+    });
+  }
+
+  const lastDay = addDaysToDateStr(todayDate, CALENDAR_FOLLOW_DAYS - 1);
+  const selected = [...onCalendar.values()].filter(
+    (t) => !t.isDone && t.dayDate >= todayDate && (t.dayDate <= lastDay || kept.has(t.id))
+  );
+  return [...removals, ...buildCalendarSyncPlan(selected, [...kept.values()]).actions];
 }
 
 export function buildCalendarSyncPlan(
