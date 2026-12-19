@@ -74,23 +74,6 @@ export function formatDurationCompact(minutes: number, language: AppLanguage = '
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
-export function formatHoursAndMinutes(minutes: number, language: AppLanguage = 'en'): string {
-  const safe = Math.max(0, Math.round(Number(minutes) || 0));
-  const hours = safe / 60;
-  if (language === 'bn') {
-    if (safe === 0) return '০মি.';
-    if (safe < 60) return `${toLocalizedDigits(safe, 'bn')}মি.`;
-    const hrsLabel = Number.isInteger(hours)
-      ? `${toLocalizedDigits(hours, 'bn')}ঘ.`
-      : `${toLocalizedDigits(hours.toFixed(1), 'bn')}ঘ.`;
-    return `${hrsLabel} (${formatDurationCompact(safe, 'bn')})`;
-  }
-  if (safe === 0) return '0m';
-  if (safe < 60) return `${safe}m`;
-  const hrsLabel = Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
-  return `${hrsLabel} (${formatDurationCompact(safe, 'en')})`;
-}
-
 export function formatClockRange(
   scheduledTime?: string,
   endTime?: string,

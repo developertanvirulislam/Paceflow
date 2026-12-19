@@ -574,7 +574,9 @@ test('Phase 4 view helpers separate capacity deferrals, safety-limit incomplete 
   );
 });
 
-test('Phase 4 UI renders Mode, Date Range, Capacity Overview, Daily Schedule, Pending vs Incomplete, and Collapsed History', () => {
+test('Phase 4 UI renders Mode, Date Range, Capacity Overview, Daily Schedule, Pending vs Incomplete, and Collapsed History', (ctx) => {
+  // 08:00 in Dhaka, so that one hour since the assumed end of the night is over.
+  ctx.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-30T02:00:00Z') });
   const sampleJob = makeSampleJob({
     result: makeSamplePreviewResult({
       horizonStatus: 'incomplete',
@@ -667,13 +669,13 @@ test('Phase 4 UI renders Mode, Date Range, Capacity Overview, Daily Schedule, Pe
   assert.ok(html.includes('Month'));
   assert.ok(html.includes('Custom'));
 
-  // Capacity Overview
-  assert.ok(html.includes('Available Capacity'));
-  assert.ok(html.includes('Assigned Workload'));
-  assert.ok(html.includes('Remaining Capacity'));
-  assert.ok(html.includes('8.5h (8h 30m)'));
-  assert.ok(html.includes('2h (2h)'));
-  assert.ok(html.includes('6.5h (6h 30m)'));
+  // The overview and every day count all 24 hours, not only the time left for work
+  const text = html.replace(/<!-- -->/g, '').replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
+  assert.match(text, /\|Total Time\|48h\|2 days of 24 hours\|Sleep 16h · class 0m · free 29h · already over 1h\|/);
+  assert.match(text, /\|Assigned Workload\|2h\|2 sessions · 6% of the time outside sleep and classes\|/);
+  assert.match(text, /\|Free time\|29h\|/);
+  assert.match(text, /\|2026-11-30\|1h 30m \/ 24h\|1 session\|Sleep 8h · class 0m · free 13h 30m · already over 1h\|/);
+  assert.match(text, /\|2026-12-01\|30m \/ 24h\|1 session\|Sleep 8h · class 0m · free 15h 30m\|/);
 
   // Daily Schedule sessions
   assert.ok(html.includes('Daily Schedule'));
@@ -1136,12 +1138,13 @@ test('Phase 5.6 Bangla Localization: DistributionView, Apply Modal, and History 
   assert.ok(bnHtml.includes('সময়সূচি বণ্টন'));
   assert.ok(bnHtml.includes('ম্যানুয়াল'));
   assert.ok(bnHtml.includes('এআই সহায়তা'));
-  assert.ok(bnHtml.includes('সক্ষমতার সারসংক্ষেপ'));
+  assert.ok(bnHtml.includes('সময়ের হিসাব'));
+  assert.ok(bnHtml.includes('২ দিন × ২৪ ঘণ্টা'));
   assert.ok(bnHtml.includes('দৈনিক সময়সূচি'));
   assert.ok(bnHtml.includes('অপেক্ষমাণ কাজ'));
   assert.ok(bnHtml.includes('বণ্টনের ইতিহাস'));
   assert.ok(bnHtml.includes('সময়সূচি প্রয়োগ নিশ্চিত করুন'));
-  assert.ok(bnHtml.includes('৮.৫ঘ.'));
+  assert.ok(bnHtml.includes('৪৮ঘ.'));
 
   // User-created content must remain verbatim without automatic translation
   assert.ok(bnHtml.includes('Finalize Fabricode Winter Tech Pack'));

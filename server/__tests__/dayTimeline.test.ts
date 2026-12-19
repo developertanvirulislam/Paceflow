@@ -10,6 +10,7 @@ import {
   type DayWork,
   findNowAndNext,
   passedMinutesOf,
+  sumDayMinutes,
   tasksAsDayWork,
 } from '../../src/utils/dayTimeline.ts';
 
@@ -132,6 +133,15 @@ test('empty hours that are over are not free time', () => {
   assert.equal(passedMinutesOf('2026-12-18', '2026-12-19', 600), 1440);
   assert.equal(passedMinutesOf('2026-12-19', '2026-12-19', 600), 600);
   assert.equal(passedMinutesOf('2026-12-20', '2026-12-19', 600), 0);
+});
+
+test('days together add up to 24 hours each', () => {
+  const tuesday = buildDayTimeline({ dayDate: '2026-12-22', routine, work: [work('C++', '15:00', 120)] });
+  const monday = buildDayTimeline({ dayDate: MONDAY, routine, work: [work('Video', '20:00', 60)] });
+  const both = sumDayMinutes([monday.minutes, tuesday.minutes]);
+  assert.equal(both.work, 180);
+  assert.equal(both.calendar, 120);
+  assert.equal(sumOf(both), 2 * 1440);
 });
 
 test('now and next follow the clock', () => {

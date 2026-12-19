@@ -24,7 +24,7 @@ import type {
 import type { CalendarBusyBlockInput, DailyTask } from '../types.ts';
 import { getTaskScheduledTime } from './alarmUtils.ts';
 
-const DAY_MINUTES = 1440;
+export const DAY_MINUTES = 1440;
 /** Nights when no sleep time is set, the same as in the planner. */
 const ASSUMED_NIGHT: Array<[number, number]> = [
   [0, 7 * 60],
@@ -84,6 +84,15 @@ export interface DayTimelineData<W = unknown> {
     free: number;
     passed: number;
   };
+}
+
+/** Several days together; the values add up to 24 hours for each of them. */
+export function sumDayMinutes(days: DayTimelineData['minutes'][]): DayTimelineData['minutes'] {
+  const total = { sleep: 0, class: 0, calendar: 0, work: 0, free: 0, passed: 0 };
+  for (const day of days) {
+    for (const kind of Object.keys(total) as Array<keyof typeof total>) total[kind] += day[kind];
+  }
+  return total;
 }
 
 /** How much of a day is over: all of an earlier day, none of a later one. */
