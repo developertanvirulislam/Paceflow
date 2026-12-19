@@ -74,6 +74,8 @@ import {
   formatHoursAndMinutes,
   groupPreviewDays,
   isCapabilityProviderAvailable,
+  isPlanGone,
+  requestForSameDays,
   summarizeOverallCapacity,
   toLocalizedDigits,
 } from '../../utils/distributionViewHelpers';
@@ -316,6 +318,7 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
     storageLossDetected?: boolean;
   } | null>(null);
   const [applyBanner, setApplyBanner] = useState<string | null>(null);
+  const [planRemade, setPlanRemade] = useState(false);
   const applyInFlightRef = useRef<boolean>(false);
   const applyIdempotencyKeyRef = useRef<string | null>(null);
 
@@ -493,10 +496,11 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
     setPreviewError(null);
   }, []);
 
+  /** Resolves to true once the new plan is on the screen. */
   const runPreview = useCallback(
-    async (overridePayload?: DistributionPreviewRequest) => {
+    async (overridePayload?: DistributionPreviewRequest): Promise<boolean> => {
       if (!overridePayload && isSelectedAiProviderUnavailable) {
-        return;
+        return false;
       }
 
       const seq = ++previewSeqRef.current;
@@ -511,23 +515,25 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
       setPreviewError(null);
       setApplyError(null);
       setApplyBanner(null);
+      setPlanRemade(false);
       setRollbackBanner(null);
 
       try {
         const res = await api.previewDistribution(payload, controller.signal);
         if (seq !== previewSeqRef.current || controller.signal.aborted) {
-          return;
+          return false;
         }
         setActiveJob(res.job);
         applyIdempotencyKeyRef.current = buildClientKey(`apply_${res.jobId}`);
         const firstDay = res.result.dailyBreakdown[0]?.dayDate ?? todayDate;
         setSelectedDayDate(firstDay);
+        return true;
       } catch (err) {
         if (seq !== previewSeqRef.current || controller.signal.aborted) {
-          return;
+          return false;
         }
         if (err instanceof DistributionApiError && err.isCancelled) {
-          return;
+          return false;
         }
         const apiErr = err instanceof DistributionApiError ? err : null;
         setPreviewError({
@@ -535,6 +541,7 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
           retryable: apiErr ? apiErr.retryable : true,
           isTimeout: apiErr?.isTimeout,
         });
+        return false;
       } finally {
         if (seq === previewSeqRef.current) {
           if (previewAbortRef.current === controller) {
@@ -560,6 +567,7 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
       setApplySubmitting(true);
       setApplyError(null);
       setApplyBanner(null);
+      setPlanRemade(false);
       setRollbackError(null);
 
       const effectiveRollbackOnFailure = rollbackOnFailure ?? rollbackOnFailurePref;
@@ -600,6 +608,21 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
               })
         );
       } catch (err) {
+        if (isPlanGone(err)) {
+          // Its times may be over by now, so the user sees the new plan before it is saved.
+          setApplyModalOpen(false);
+          const isRemade = await runPreview({
+            ...(lastPreviewRequestRef.current ?? {
+              ...buildPreviewPayload(),
+              ...requestForSameDays(activeJob, todayDate),
+            }),
+            todayDate,
+            idempotencyKey: buildClientKey('prev'),
+            forceRefresh: true,
+          });
+          setPlanRemade(isRemade);
+          return;
+        }
         const apiErr = err instanceof DistributionApiError ? err : null;
         if (apiErr?.job) {
           setActiveJob(apiErr.job);
@@ -615,7 +638,18 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
         setApplySubmitting(false);
       }
     },
-    [activeJob, api, formatNumber, loadRevisions, refreshPersistedJob, rollbackOnFailurePref, t]
+    [
+      activeJob,
+      api,
+      buildPreviewPayload,
+      formatNumber,
+      loadRevisions,
+      refreshPersistedJob,
+      rollbackOnFailurePref,
+      runPreview,
+      t,
+      todayDate,
+    ]
   );
 
   const handleSelectRevision = useCallback(
@@ -1186,6 +1220,16 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
               <span>{t('dist.retryApply')}</span>
             </button>
           )}
+        </div>
+      )}
+
+      {planRemade && (
+        <div
+          role="status"
+          className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50 dark:bg-blue-950/30 px-4 py-3 text-xs sm:text-sm text-blue-900 dark:text-blue-200 flex items-center gap-2.5"
+        >
+          <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
+          <span>{t('dist.planRemade')}</span>
         </div>
       )}
 
