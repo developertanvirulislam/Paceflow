@@ -18,7 +18,7 @@ import {
   type TimeWindowKey,
 } from '../../shared/adaptiveLearning';
 import {
-  type AvailabilityMode,
+  type CapacityMode,
   type CapacityBusyBlockInput,
   computeDailyCapacitySchedule,
 } from '../../shared/capacityEngine';
@@ -66,7 +66,7 @@ interface ExecutionHistoryInsightsViewProps {
   schedulingFeedback: SchedulingFeedback[];
   dailyCapacityMinutes: number;
   weekendCapacityMinutes: number;
-  availabilityMode: AvailabilityMode;
+  availabilityMode: CapacityMode;
   classRoutines: ClassRoutine[];
   classExceptions: ClassScheduleException[];
   sleepSchedules: SleepScheduleDay[];

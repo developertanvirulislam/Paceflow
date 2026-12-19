@@ -9,6 +9,7 @@ import type { ClassRoutine, ClassScheduleException, WeekdayNumber } from '../../
 import type { EnvironmentCategory } from '../../shared/environments.ts';
 import type { SubcategoryEntity } from '../../shared/recurrenceEngine.ts';
 import type { SleepOverride, SleepScheduleDay } from '../../shared/sleepSchedule.ts';
+import { stepsForSessions } from '../../shared/taskSteps.ts';
 import type { DailyTask } from '../../src/types.ts';
 import { chunkBatchOpsByLookupBudget, FIRESTORE_SAFE_BATCH_LOOKUPS } from '../../src/utils/firestoreSanitizers.ts';
 import { sanitizeSecretText } from '../ai/validation.ts';
@@ -2620,6 +2621,10 @@ export async function applyDistributionRevision(params: {
       makeDeterministicTaskId(job.revisionId, i)
     );
 
+    const stepsByDraft = stepsForSessions(
+      job.result.tasks,
+      liveTaskById as ReadonlyMap<string, Pick<DailyTask, 'dayDate' | 'modules'>>
+    );
     const validatedCreateOps: Array<{ taskId: string; op: BatchWriteOperation }> = [];
     const preflightErrors: string[] = [];
 
@@ -2654,6 +2659,7 @@ export async function applyDistributionRevision(params: {
         resolvedDependsOnTaskIds,
         scheduleRevision: scheduleRevisionNumber,
         existingSourceTask: existingSource as Partial<DailyTask> | undefined,
+        steps: stepsByDraft[i],
       });
 
       const validation = validateTaskDocForFirestoreRules({

@@ -18,7 +18,7 @@ import {
   validateSleepScheduleEntry,
   WEEKDAY_NAMES_SHORT,
 } from '../../shared/sleepSchedule';
-import type { AvailabilityMode } from '../../shared/capacityEngine';
+import type { CapacityMode } from '../../shared/capacityEngine';
 import type { WeekdayNumber } from '../../shared/classRoutine';
 import { proposeScheduleRevision } from '../services/apiClient';
 import type {
@@ -50,7 +50,7 @@ interface SleepScheduleViewProps {
   externalBusyBlocks?: CalendarBusyBlockInput[];
   dailyCapacityMinutes?: number;
   weekendCapacityMinutes?: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   onSaveSleepDay: (input: Omit<SleepScheduleDay, 'ownerId' | 'id'> & { id?: string }) => Promise<void>;
   onResetDefaults: () => Promise<void>;
   onUpsertOverride: (input: Omit<SleepOverride, 'ownerId' | 'id'> & { id?: string }) => Promise<void>;

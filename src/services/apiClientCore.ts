@@ -4,7 +4,7 @@ import type {
   AIPlanningMode,
   AIProvidersCatalogResponse,
   AIProviderTestResponse,
-  AvailabilityMode,
+  CapacityMode,
   BlockedTimeWindow,
   CalendarBusyBlockInput,
   ClassRoutine,
@@ -406,7 +406,7 @@ export interface DistributeWorkloadParams {
   customDates?: string[];
   availableMinutes: number;
   weekendMinutes?: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   dailyAvailabilityOverrides?: Record<string, number>;
   recurringWeeklyAvailability?: Partial<Record<WeekdayNumber, RecurringWeekdayAvailability>>;
   dailyEnergyOverrides?: Record<string, EnergyLevel>;
@@ -559,7 +559,7 @@ export interface ProposeScheduleRevisionParams {
   triggerReason: string;
   availableMinutes: number;
   weekendMinutes?: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   recurringWeeklyAvailability?: Partial<Record<WeekdayNumber, RecurringWeekdayAvailability>>;
   recoveryBufferMinutes?: number;
   targets: MonthlyTarget[];

@@ -2,6 +2,9 @@ import type { WeekdayNumber } from './classRoutine.ts';
 
 export const DEFAULT_SLEEP_TIMEZONE = 'Asia/Dhaka';
 
+/** An earlier bedtime than this belongs to the night before, not to a sleep during the day. */
+const LATEST_AFTER_MIDNIGHT_BEDTIME = 6 * 60;
+
 export interface SleepScheduleDay {
   id: string;
   ownerId: string;
@@ -355,14 +358,28 @@ export function expandSleepWindowsForDates(params: {
   const ruleByDate = new Map<string, ReturnType<typeof resolveNightRule>>();
 
   for (const nightDate of candidateNightDates) {
-    const rule = resolveNightRule(nightDate, schedulesByDay, overridesByDate);
-    ruleByDate.set(nightDate, rule);
+    ruleByDate.set(nightDate, resolveNightRule(nightDate, schedulesByDay, overridesByDate));
+  }
+  const addNight = (
+    sourceDate: string,
+    rule: NonNullable<ReturnType<typeof resolveNightRule>>
+  ) => {
+    for (const [targetDate, segs] of projectRuleAcrossDates(sourceDate, rule)) {
+      intervalsByDate.set(targetDate, [...(intervalsByDate.get(targetDate) ?? []), ...segs]);
+    }
+  };
+  for (const [nightDate, rule] of ruleByDate) {
     if (!rule) continue;
-    const projected = projectRuleAcrossDates(nightDate, rule);
-    for (const [targetDate, segs] of projected.entries()) {
-      const existing = intervalsByDate.get(targetDate) ?? [];
-      existing.push(...segs);
-      intervalsByDate.set(targetDate, existing);
+    addNight(nightDate, rule);
+
+    // A bedtime after midnight covers the morning of its own day. When the next day's bedtime is in
+    // the evening again, the night between the two would have no sleep: it gets the same hours.
+    const nextDate = addDaysToIsoDate(nightDate, 1);
+    const nextRule = ruleByDate.get(nextDate);
+    const isAfterMidnight =
+      rule.sleepStart < LATEST_AFTER_MIDNIGHT_BEDTIME && rule.sleepStart < rule.wakeUp;
+    if (isAfterMidnight && nextRule && nextRule.sleepStart >= nextRule.wakeUp) {
+      addNight(nextDate, rule);
     }
   }
 

@@ -10,7 +10,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { AvailabilityMode } from '../../shared/capacityEngine';
+import type { CapacityMode } from '../../shared/capacityEngine';
 import { computeEffectiveClassSessions } from '../../shared/classRoutine';
 import { inferEnvironmentIdForTask, resolveSubcategoryForItem } from '../../shared/environments';
 import { addDaysToIsoDate } from '../../shared/sleepSchedule';
@@ -55,7 +55,7 @@ interface CustomWorkloadModalProps {
   externalBusyBlocks: CalendarBusyBlockInput[];
   dailyCapacityMinutes: number;
   weekendCapacityMinutes: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   onCreateCustomTask: (input: {
     targetId?: string;
     monthKey?: string;

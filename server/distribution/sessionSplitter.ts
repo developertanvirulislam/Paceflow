@@ -1,3 +1,4 @@
+import { isPlannedAsOneBlock } from './sessionLengths.ts';
 import type {
   AllocatedWorkChunk,
   DayAvailability,
@@ -69,28 +70,14 @@ export function splitIntoSchedulableSessions(params: {
       const totalMin = chunk.allocatedMinutes;
       const explicitMin = item.explicitMinSessionMinutes;
       const explicitMax = item.explicitMaxSessionMinutes;
-
-      // 1. Small one-time tasks <= 45m stay in ONE session whenever feasible
-      const smallOneTimeKeepIntact =
-        item.isOneTime &&
-        totalMin <= 45 &&
-        totalMin <= maxContiguousGap &&
-        (explicitMax === undefined || explicitMax >= totalMin);
-
-      // 2. Non-splittable or fixed-time items stay in ONE session
-      const cannotSplit = !item.splittable || item.isFixedTime || item.maxSessionsPerDay <= 1;
-
-      if (smallOneTimeKeepIntact || cannotSplit) {
+      const prerequisiteKeys = Array.from(
+        new Set([
+          ...item.dependsOnWorkKeys.flatMap((dk) => lastSessionKeysByWorkKey.get(dk) ?? []),
+          ...(chunk.isRegularMust ? [] : (lastSessionKeysByWorkKey.get(item.workKey) ?? [])),
+        ])
+      );
+      const addWholeSession = () => {
         const sKey = `sess_${chunk.chunkKey}_1`;
-        const prevSelfDeps = !chunk.isRegularMust
-          ? (lastSessionKeysByWorkKey.get(item.workKey) ?? [])
-          : [];
-        const prevDeps = Array.from(
-          new Set([
-            ...item.dependsOnWorkKeys.flatMap((dk) => lastSessionKeysByWorkKey.get(dk) ?? []),
-            ...prevSelfDeps,
-          ])
-        );
         daySessions.push({
           sessionKey: sKey,
           chunkKey: chunk.chunkKey,
@@ -98,12 +85,28 @@ export function splitIntoSchedulableSessions(params: {
           dayDate,
           item,
           estimatedMinutes: totalMin,
+          ...(chunk.shortenedFromMinutes ? { shortenedFromMinutes: chunk.shortenedFromMinutes } : {}),
           plannedUnits: chunk.plannedUnits,
           isRegularMust: chunk.isRegularMust,
-          dependsOnSessionKeys: prevDeps,
+          dependsOnSessionKeys: prerequisiteKeys,
           allocationReason: chunk.allocationReason,
         });
         lastSessionKeysByWorkKey.set(item.workKey, [sKey]);
+      };
+
+      // 1. Small one-time tasks <= 45m, and tasks that were already planned as one block, stay in
+      // ONE session whenever feasible
+      const keepIntact =
+        ((item.isOneTime && totalMin <= 45) ||
+          (isPlannedAsOneBlock(item) && totalMin === item.remainingMinutes)) &&
+        totalMin <= maxContiguousGap &&
+        (explicitMax === undefined || explicitMax >= totalMin);
+
+      // 2. Non-splittable or fixed-time items stay in ONE session
+      const cannotSplit = !item.splittable || item.isFixedTime || item.maxSessionsPerDay <= 1;
+
+      if (keepIntact || cannotSplit) {
+        addWholeSession();
         continue;
       }
 
@@ -133,29 +136,7 @@ export function splitIntoSchedulableSessions(params: {
         Math.ceil(totalMin / flexibleMaxSession) <= item.maxSessionsPerDay;
 
       if (!needsSplitForMaxOrGap && !shouldUseFlexible30To40) {
-        const sKey = `sess_${chunk.chunkKey}_1`;
-        const prevSelfDeps = !chunk.isRegularMust
-          ? (lastSessionKeysByWorkKey.get(item.workKey) ?? [])
-          : [];
-        const prevDeps = Array.from(
-          new Set([
-            ...item.dependsOnWorkKeys.flatMap((dk) => lastSessionKeysByWorkKey.get(dk) ?? []),
-            ...prevSelfDeps,
-          ])
-        );
-        daySessions.push({
-          sessionKey: sKey,
-          chunkKey: chunk.chunkKey,
-          workKey: item.workKey,
-          dayDate,
-          item,
-          estimatedMinutes: totalMin,
-          plannedUnits: chunk.plannedUnits,
-          isRegularMust: chunk.isRegularMust,
-          dependsOnSessionKeys: prevDeps,
-          allocationReason: chunk.allocationReason,
-        });
-        lastSessionKeysByWorkKey.set(item.workKey, [sKey]);
+        addWholeSession();
         continue;
       }
 
@@ -168,44 +149,13 @@ export function splitIntoSchedulableSessions(params: {
       });
 
       if (chunkDurations.length <= 1) {
-        const sKey = `sess_${chunk.chunkKey}_1`;
-        const prevSelfDeps = !chunk.isRegularMust
-          ? (lastSessionKeysByWorkKey.get(item.workKey) ?? [])
-          : [];
-        const prevDeps = Array.from(
-          new Set([
-            ...item.dependsOnWorkKeys.flatMap((dk) => lastSessionKeysByWorkKey.get(dk) ?? []),
-            ...prevSelfDeps,
-          ])
-        );
-        daySessions.push({
-          sessionKey: sKey,
-          chunkKey: chunk.chunkKey,
-          workKey: item.workKey,
-          dayDate,
-          item,
-          estimatedMinutes: totalMin,
-          plannedUnits: chunk.plannedUnits,
-          isRegularMust: chunk.isRegularMust,
-          dependsOnSessionKeys: prevDeps,
-          allocationReason: chunk.allocationReason,
-        });
-        lastSessionKeysByWorkKey.set(item.workKey, [sKey]);
+        addWholeSession();
         continue;
       }
 
       splitGroupCount++;
       const splitGroupId = `sg_${chunk.chunkKey}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
       const partTotal = chunkDurations.length;
-      const prevSelfDeps = !chunk.isRegularMust
-        ? (lastSessionKeysByWorkKey.get(item.workKey) ?? [])
-        : [];
-      const baseDeps = Array.from(
-        new Set([
-          ...item.dependsOnWorkKeys.flatMap((dk) => lastSessionKeysByWorkKey.get(dk) ?? []),
-          ...prevSelfDeps,
-        ])
-      );
       let prevPartKey: string | undefined;
       let unitsRemaining = chunk.plannedUnits;
 
@@ -213,7 +163,7 @@ export function splitIntoSchedulableSessions(params: {
         const partIndex = idx + 1;
         const sKey = `sess_${chunk.chunkKey}_${partIndex}`;
         const partUnits =
-          partIndex === partTotal
+          partIndex === partTotal || chunk.plannedUnits === 0
             ? Math.max(0, Number(unitsRemaining.toFixed(2)))
             : Math.max(0.1, Number(((chunk.plannedUnits * dur) / totalMin).toFixed(2)));
         unitsRemaining = Math.max(0, Number((unitsRemaining - partUnits).toFixed(2)));
@@ -225,12 +175,15 @@ export function splitIntoSchedulableSessions(params: {
           dayDate,
           item,
           estimatedMinutes: dur,
+          ...(chunk.shortenedFromMinutes
+            ? { shortenedFromMinutes: Math.round((chunk.shortenedFromMinutes * dur) / totalMin) }
+            : {}),
           plannedUnits: partUnits,
           isRegularMust: chunk.isRegularMust,
           splitGroupId,
           partIndex,
           partTotal,
-          dependsOnSessionKeys: prevPartKey ? [prevPartKey] : baseDeps,
+          dependsOnSessionKeys: prevPartKey ? [prevPartKey] : prerequisiteKeys,
           allocationReason: `${chunk.allocationReason} (Part ${partIndex}/${partTotal}, ${dur}m).`,
         });
         prevPartKey = sKey;

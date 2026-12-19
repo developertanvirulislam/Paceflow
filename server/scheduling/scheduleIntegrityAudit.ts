@@ -1,5 +1,5 @@
 import {
-  type AvailabilityMode,
+  type CapacityMode,
   computeDailyCapacitySchedule,
   isValidIsoDateStr,
   type RecurringWeekdayAvailability,
@@ -616,7 +616,7 @@ export function validateDraftPlanForApply(params: {
   todayDate: string;
   availableMinutes: number;
   weekendMinutes?: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   dailyAvailabilityOverrides?: Record<string, number>;
   recurringWeeklyAvailability?: Partial<Record<WeekdayNumber, RecurringWeekdayAvailability>>;
   recoveryBufferMinutes?: number;

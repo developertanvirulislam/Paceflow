@@ -165,7 +165,7 @@ test('a missed habit day stays on its day, and the habit goes on', () => {
   assert.ok(missed.length === 2 && missed.every((id) => !later.replacedTaskIds.includes(id)));
 });
 
-test('a full day moves the session; too little room is reported, not hidden', () => {
+test('a full day moves the session; too little room fills the days and reports the rest', () => {
   const fullDay = { ...makeTarget('other', { unitLabel: 'days', totalUnits: 1 }), schedulingPreferences: applyDailyHabitGoal(undefined, { startDate: WEEK[0], goalDays: 1, sessionMinutes: 60 }) };
   const two = book({ totalUnits: 2 }, { targetDate: WEEK[6], sessionMinutes: 60 });
   const moved = plan([fullDay, two], { minutes: 60 });
@@ -174,8 +174,9 @@ test('a full day moves the session; too little room is reported, not hidden', ()
   assert.ok(!bookDays.includes(WEEK[0]));
 
   const tight = plan([book({ unitLabel: 'hours', totalUnits: 14 }, { targetDate: WEEK[6], sessionMinutes: 60 })], { minutes: 60 });
-  assert.equal(tight.tasks.length, 0);
-  assert.equal(tight.unscheduledItems.length, 7);
+  assert.deepEqual([...new Set(days(tight))], WEEK);
+  assert.equal(sum(tight.tasks.map((t) => t.estimatedMinutes)), 7 * 60);
+  assert.equal(sum(tight.unscheduledItems.map((u) => u.estimatedMinutes)), 7 * 60);
 });
 
 test('a target date that has passed is reported', () => {

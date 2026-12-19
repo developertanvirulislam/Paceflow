@@ -1906,6 +1906,61 @@ test('Phase 3 Data Integrity: preserves done/cancelled/locked/in_progress, parti
   }
 });
 
+test('Apply keeps what the user wrote on a task: description, notes and steps', async () => {
+  const ctx = await withDistributionServer({});
+  try {
+    const db = ctx.client.ensureUser(USER_1.uid);
+    const modules = [
+      { id: 'mod_1', title: 'Find the papers', estimatedMinutes: 20, status: 'done' },
+      { id: 'mod_2', title: 'Fill in the form', estimatedMinutes: 40, status: 'pending', notes: 'Page 2 too' },
+    ];
+    db.tasks.set('task_own', {
+      id: 'task_own',
+      ownerId: USER_1.uid,
+      targetId: 'general',
+      monthKey: '2026-12',
+      dayDate: '2026-12-01',
+      title: 'Passport renewal',
+      category: 'personal',
+      plannedUnits: 1,
+      completedUnits: 0,
+      unitLabel: 'step',
+      estimatedMinutes: 60,
+      timeBlock: 'afternoon',
+      scheduledTime: '16:00',
+      isDone: false,
+      status: 'pending',
+      description: 'At the regional office',
+      notes: 'Bring two photos',
+      measurementUnit: 'units',
+      isCustom: true,
+      modules,
+      aiRationale: 'Added manually by user.',
+    } as unknown as DistributionTaskInput & Record<string, unknown>);
+
+    const res = await apiJson(ctx.baseUrl, '/api/distribution/apply', {
+      method: 'POST',
+      token: USER_1.idToken,
+      body: {
+        previewRequest: { horizon: 'week', mode: 'plan', todayDate: '2026-11-30', loadFromFirestore: true },
+      },
+    });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal(db.tasks.has('task_own'), false, 'the old document is replaced');
+    const planned = Array.from(db.tasks.values()).filter((t) => t.title === 'Passport renewal');
+    assert.equal(planned.length, 1);
+    const [task] = planned;
+    assert.deepEqual([task.dayDate, task.scheduledTime], ['2026-12-01', '16:00']);
+    assert.equal(task.description, 'At the regional office');
+    assert.equal(task.notes, 'Bring two photos');
+    assert.equal(task.measurementUnit, 'units');
+    assert.equal(task.isCustom, true);
+    assert.deepEqual(task.modules, modules);
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('Phase 3.5 Rules Audit: validates nested task maps/lists, target existence, user profile existence, and revision optional fields', () => {
   const validTask = {
     ownerId: USER_1.uid,
@@ -4157,7 +4212,8 @@ test('Security & Ownership: rejects unauthorized target/task/AI IDs and forged s
       assert.equal(res.json.code, 'forbidden', `${tc.label}: expected forbidden`);
     }
 
-    // 3. Authoritative server-loaded preview (no forged fields): respects 120m profile (110m net after default 10m recovery), class 09:00-11:00, and server GCal 14:00-15:00
+    // 3. Authoritative server-loaded preview (no forged fields): awake 06:50-23:00 (970m) minus class 09:00-11:00,
+    // server GCal 14:00-15:00 and the 45m reserve. The 120m budget of the profile does not limit the day.
     const authPreview = await apiJson(ctx.baseUrl, '/api/distribution/preview', {
       method: 'POST',
       token: USER_1.idToken,
@@ -4179,13 +4235,15 @@ test('Security & Ownership: rejects unauthorized target/task/AI IDs and forged s
         configuredBudgetMinutes?: number;
       }>;
     };
-    assert.equal(authResult.dailyBreakdown[0]?.availableCapacityMinutes, 110);
-    const totalDayMinutes = authResult.tasks.reduce((sum, t) => sum + t.estimatedMinutes, 0);
-    assert.ok(totalDayMinutes > 0 && totalDayMinutes <= 110);
+    assert.equal(authResult.dailyBreakdown[0]?.availableCapacityMinutes, 970 - 120 - 60 - 45);
+    // Both labs fit into the day, and never collide with the server class or the server GCal block
+    assert.equal(authResult.tasks.reduce((sum, t) => sum + t.estimatedMinutes, 0), 120);
     for (const t of authResult.tasks) {
-      // Must never collide with server class (09:00-11:00) or server GCal block (14:00-15:00)
-      assert.notEqual(t.scheduledTime, '09:00');
-      assert.notEqual(t.scheduledTime, '14:00');
+      const [h, m] = t.scheduledTime!.split(':').map(Number);
+      const start = h * 60 + m;
+      for (const [busyStart, busyEnd] of [[9 * 60, 11 * 60], [14 * 60, 15 * 60]]) {
+        assert.ok(start >= busyEnd || start + t.estimatedMinutes <= busyStart, t.scheduledTime);
+      }
     }
 
     // Bounded downward check-in on horizon='today' succeeds cleanly (60m budget -> 54m net after 6m recovery)

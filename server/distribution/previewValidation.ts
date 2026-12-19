@@ -605,6 +605,7 @@ export const previewRequestSchema = z
     loadFromFirestore: z.boolean().optional(),
     targets: z.array(inlineTargetSchema).max(100).optional(),
     existingTasks: z.array(inlineTaskSchema).max(500).optional(),
+    includeBacklog: z.boolean().optional(),
     environmentCategories: z.array(environmentCategorySchema).max(50).optional(),
     subcategories: z.array(subcategorySchema).max(200).optional(),
     classRoutines: z.array(classRoutineSchema).max(100).optional(),

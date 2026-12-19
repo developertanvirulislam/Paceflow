@@ -1,4 +1,5 @@
 import type { TranslationKey } from '../i18n/locales/en';
+import { DistributionApiError } from '../services/distributionApiCore';
 import type {
   AICapabilitiesResponse,
   DistributionDraftTask,
@@ -98,20 +99,44 @@ export function formatClockRange(
   if (!scheduledTime) return language === 'bn' ? 'নমনীয় সময়' : 'Flexible';
   const to12h = (hhmm: string) => {
     const [hStr, mStr] = hhmm.split(':');
-    const h = Number(hStr);
+    const h = Number(hStr) % 24; // A day ends at 24:00.
     const m = Number(mStr);
     if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
     const hour12 = h % 12 === 0 ? 12 : h % 12;
     const minStr = String(m).padStart(2, '0');
     if (language === 'bn') {
       const periodBn =
-        h < 12 ? 'সকাল' : h < 16 ? 'দুপুর' : h < 18 ? 'বিকাল' : h < 20 ? 'সন্ধ্যা' : 'রাত';
+        h < 4 || h >= 20
+          ? 'রাত'
+          : h < 6
+          ? 'ভোর'
+          : h < 12
+          ? 'সকাল'
+          : h < 16
+          ? 'দুপুর'
+          : h < 18
+          ? 'বিকাল'
+          : 'সন্ধ্যা';
       return `${toLocalizedDigits(hour12, 'bn')}:${toLocalizedDigits(minStr, 'bn')} ${periodBn}`;
     }
     const period = h >= 12 ? 'PM' : 'AM';
     return `${hour12}:${minStr} ${period}`;
   };
   return endTime ? `${to12h(scheduledTime)} – ${to12h(endTime)}` : to12h(scheduledTime);
+}
+
+/** Why a preview could not be made, in the words of the user. */
+export function describePreviewError(
+  err: unknown,
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string
+): string {
+  const apiErr = err instanceof DistributionApiError ? err : null;
+  if (apiErr?.isTimeout) return t('dist.previewTimeoutMsg');
+  if (apiErr?.code === 'network_error') return t('dist.previewNetworkMsg');
+  if (apiErr?.code === 'unauthorized' || apiErr?.code === 'unauthenticated') {
+    return t('dist.previewAuthMsg');
+  }
+  return err instanceof Error && err.message ? err.message : t('dist.previewGenericError');
 }
 
 export function isCapabilityProviderAvailable(

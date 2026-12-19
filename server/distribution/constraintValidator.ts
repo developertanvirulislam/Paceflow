@@ -143,10 +143,18 @@ export function validateSchedule(params: {
       continue;
     }
 
-    // 3. Pre-dawn protection guard (00:00-04:59 forbidden unless explicitly configured)
+    // 3. Pre-dawn protection guard (00:00-04:59 forbidden unless explicitly configured, or when
+    // the sleep schedule says that the user is awake then)
+    const dayComputation = daysByDate.get(session.dayDate)?.computation;
+    const isKnownAwakeTime =
+      dayComputation?.availabilityMode === 'full_day' &&
+      dayComputation.freeWindowIntervals.some(
+        ([s, e]) => session.startMin >= s && session.endMin <= e
+      );
     if (
       session.startMin < STANDARD_DAYTIME_START_MIN &&
-      !allowsLateNightPreDawnSlots(session.effectivePrefs)
+      !allowsLateNightPreDawnSlots(session.effectivePrefs) &&
+      !isKnownAwakeTime
     ) {
       reject(
         session,

@@ -59,6 +59,8 @@ export interface DistributionDraftTask {
   alreadyCompletedMinutes?: number;
   unitLabel: string;
   estimatedMinutes: number;
+  /** The wanted length, when the session had to be shorter so that the day's work fits. */
+  shortenedFromMinutes?: number;
   timeBlock: TimeBlock;
   scheduledTime?: string;
   endTime?: string;
@@ -216,6 +218,8 @@ export interface DistributionPreviewRequest {
   recurringWeeklyAvailability?: Partial<Record<WeekdayNumber, RecurringWeekdayAvailability>>;
   recoveryBufferMinutes?: number;
   loadFromFirestore?: boolean;
+  /** `false`: tasks waiting in the backlog stay there. */
+  includeBacklog?: boolean;
   targets?: MonthlyTarget[];
   environmentCategories?: EnvironmentCategory[];
   subcategories?: SubcategoryEntity[];

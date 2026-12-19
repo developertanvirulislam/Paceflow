@@ -210,6 +210,9 @@ export const FIELD_LIMITS = {
 
 export type AvailabilityMode = 'focus_budget' | 'raw_window';
 
+/** 'full_day' is how the app counts a day when it plans; a profile never stores it. */
+export type CapacityMode = AvailabilityMode | 'full_day';
+
 export type AvailabilitySource =
   | 'daily_override'
   | 'recurring_weekday'
@@ -620,7 +623,7 @@ export interface DailyCapacityBreakdown {
   userAvailabilityMinutes: number;
   configuredBudgetMinutes?: number;
   rawAvailabilityMinutes?: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   availabilitySource?: AvailabilitySource;
   sleepMinutes?: number;
   windDownMinutes?: number;

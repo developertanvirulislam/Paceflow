@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight, Calendar, Minus, Pause, Pencil, Play, Plus, Trash2, Wand2 } from 'lucide-react';
 import {
-  type AvailabilityMode,
+  type CapacityMode,
   computeDailyCapacitySchedule,
 } from '../../shared/capacityEngine';
 import { formatPreferenceSummary } from '../../shared/schedulingPreferences';
@@ -36,7 +36,7 @@ interface MonthlyViewProps {
   tasks?: DailyTask[];
   dailyCapacityMinutes?: number;
   weekendCapacityMinutes?: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   classRoutines?: ClassRoutine[];
   classExceptions?: ClassScheduleException[];
   sleepSchedules?: SleepScheduleDay[];

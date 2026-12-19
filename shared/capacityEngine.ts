@@ -19,6 +19,12 @@ import {
 
 export type AvailabilityMode = 'focus_budget' | 'raw_window';
 
+/**
+ * How the minutes of a day are counted. 'full_day' counts all awake time outside classes, calendar
+ * events and locked tasks. The app chooses it when it plans; it is never saved in a profile.
+ */
+export type CapacityMode = AvailabilityMode | 'full_day';
+
 export type AvailabilitySource =
   | 'daily_override'
   | 'recurring_weekday'
@@ -63,7 +69,7 @@ export interface CapacityLockedTaskInput {
 export interface DailyCapacityRequest {
   dates: string[];
   timeZone?: string;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   availableMinutes?: number | null;
   weekendMinutes?: number | null;
   weekendDays?: WeekdayNumber[];
@@ -78,13 +84,15 @@ export interface DailyCapacityRequest {
   sleepSchedules?: SleepScheduleDay[];
   sleepOverrides?: SleepOverride[];
   lockedTasks?: CapacityLockedTaskInput[];
+  /** Minutes of this date that have already passed; nothing can be planned in them. */
+  elapsedToday?: { dayDate: string; minutes: number };
 }
 
 export interface DayCapacityComputation {
   dayDate: string;
   dayOfWeek: WeekdayNumber;
   isWeekend: boolean;
-  availabilityMode: AvailabilityMode;
+  availabilityMode: CapacityMode;
   availabilitySource: AvailabilitySource;
   configuredBudgetMinutes: number;
   rawAvailabilityMinutes: number;
@@ -118,6 +126,9 @@ export interface DayCapacityComputation {
 export const DEFAULT_WEEKEND_DAYS: WeekdayNumber[] = [5, 6]; // Friday & Saturday (Asia/Dhaka default)
 const DEFAULT_WAKE_START_MIN = 7 * 60;
 const DEFAULT_WAKE_END_MIN = 23 * 60;
+/** Hours before this are used only when the sleep schedule says the user is awake then. */
+const DAYTIME_START_MIN = 5 * 60;
+const LAST_USABLE_MIN = 23 * 60 + 55;
 const BLOCK_DEFAULT_START_MIN: Record<string, number> = {
   morning: 8 * 60 + 30,
   afternoon: 14 * 60 + 30,
@@ -274,7 +285,7 @@ export function computeDailyCapacitySchedule(
 ): Map<string, DayCapacityComputation> {
   const uniqueDates = Array.from(new Set((request.dates ?? []).filter(Boolean))).sort();
   const weekendDays = request.weekendDays?.length ? request.weekendDays : DEFAULT_WEEKEND_DAYS;
-  const availabilityMode: AvailabilityMode =
+  const availabilityMode: CapacityMode =
     request.availabilityMode ??
     (request.recurringWeeklyAvailability && Object.keys(request.recurringWeeklyAvailability).length > 0
       ? 'focus_budget'
@@ -438,18 +449,29 @@ export function computeDailyCapacitySchedule(
       ? (sleepDay?.freeAwakeIntervals ?? []).map((iv) => [iv.startMinutes, iv.endMinutes])
       : [[DEFAULT_WAKE_START_MIN, DEFAULT_WAKE_END_MIN]];
 
-    const awakeWorkingIntervals = hasSleepConfig
+    let awakeWorkingIntervals = hasSleepConfig
       ? subtractMinuteTuples(baseWorkingIntervals, sleepIntervals)
       : baseWorkingIntervals;
+    if (availabilityMode === 'full_day') {
+      const nightIsKnown = sleepIntervals.some(([start]) => start < DAYTIME_START_MIN);
+      awakeWorkingIntervals = intersectMinuteTuples(awakeWorkingIntervals, [
+        [nightIsKnown ? 0 : DAYTIME_START_MIN, LAST_USABLE_MIN],
+      ]);
+    }
+    if (request.elapsedToday?.dayDate === dayDate) {
+      awakeWorkingIntervals = subtractMinuteTuples(awakeWorkingIntervals, [
+        [0, Math.max(0, Math.min(1440, Math.round(request.elapsedToday.minutes)))],
+      ]);
+    }
 
     const freeWindowIntervals = subtractMinuteTuples(awakeWorkingIntervals, externalBusyIntervals);
     const freeAwakeMinutes = sumMinuteTuples(freeWindowIntervals);
 
-    // Clip external busy commitments to awake working window when measuring commitments inside focus_budget
+    // Commitments count only inside the awake window, except in 'raw_window' mode
     const effectiveBusyInWorkingWindow =
-      availabilityMode === 'focus_budget'
-        ? intersectMinuteTuples(awakeWorkingIntervals, externalBusyIntervals)
-        : externalBusyIntervals;
+      availabilityMode === 'raw_window'
+        ? externalBusyIntervals
+        : intersectMinuteTuples(awakeWorkingIntervals, externalBusyIntervals);
 
     const classMinutes = sumMinuteTuples(classIntervals);
     const fixedCalendarMinutes = sumMinuteTuples(gcalIntervals);
@@ -462,7 +484,7 @@ export function computeDailyCapacitySchedule(
     let capacityStatus: DayCapacityStatus = 'ok';
     let zeroCapacityReason: string | undefined;
 
-    if (isMissingConfig) {
+    if (isMissingConfig && availabilityMode !== 'full_day') {
       rawAvailabilityMinutes = 0;
       availableCapacityMinutes = 0;
       capacityStatus = 'no_availability_configured';
@@ -470,7 +492,8 @@ export function computeDailyCapacitySchedule(
       warnings.push(`${dayDate}: ${zeroCapacityReason}`);
     } else if (
       (availabilitySource === 'daily_override' && configuredBudgetMinutes === 0) ||
-      (availabilitySource === 'recurring_weekday' && (!recurringEntry?.enabled || configuredBudgetMinutes === 0))
+      (availabilitySource === 'recurring_weekday' && (!recurringEntry?.enabled || configuredBudgetMinutes === 0)) ||
+      (availabilityMode === 'full_day' && !isMissingConfig && configuredBudgetMinutes === 0)
     ) {
       rawAvailabilityMinutes = 0;
       availableCapacityMinutes = 0;
@@ -478,7 +501,46 @@ export function computeDailyCapacitySchedule(
       zeroCapacityReason =
         availabilitySource === 'daily_override'
           ? 'Daily availability override was explicitly set to 0m.'
-          : 'Day is disabled in recurring weekly availability.';
+          : availabilitySource === 'recurring_weekday'
+            ? 'Day is disabled in recurring weekly availability.'
+            : 'Configured daily availability is 0m.';
+    } else if (availabilityMode === 'full_day') {
+      // Only minutes set for this very date limit the day; a general daily budget does not.
+      const limitMinutes = availabilitySource === 'daily_override' ? configuredBudgetMinutes : Infinity;
+      rawAvailabilityMinutes = sumMinuteTuples(awakeWorkingIntervals);
+      configuredBudgetMinutes = Math.min(rawAvailabilityMinutes, limitMinutes);
+      const openMinutes = Math.min(
+        limitMinutes,
+        sumMinuteTuples(subtractMinuteTuples(freeWindowIntervals, lockedIntervals))
+      );
+
+      recoveryBufferMinutes =
+        typeof request.recoveryBufferMinutes === 'number' &&
+        Number.isFinite(request.recoveryBufferMinutes)
+          ? Math.min(openMinutes, Math.max(0, Math.round(request.recoveryBufferMinutes)))
+          : computeDefaultRecoveryBuffer(openMinutes);
+      availableCapacityMinutes = openMinutes - recoveryBufferMinutes;
+      if (sleepDay?.isRestDay) {
+        availableCapacityMinutes = Math.round(availableCapacityMinutes * 0.6);
+      }
+
+      if (availableCapacityMinutes === 0) {
+        if (rawAvailabilityMinutes === 0) {
+          capacityStatus = 'sleep_constrained';
+          zeroCapacityReason =
+            request.elapsedToday?.dayDate === dayDate
+              ? 'No awake time is left today.'
+              : 'Sleep schedule and protected buffers cover the entire day.';
+        } else if (freeAwakeMinutes > 0 && lockedTaskMinutes > 0) {
+          capacityStatus = 'locked_out';
+          zeroCapacityReason = `Free time (${freeAwakeMinutes}m) is filled by locked tasks.`;
+        } else {
+          capacityStatus = 'fully_blocked_by_commitments';
+          zeroCapacityReason = `Awake time (${rawAvailabilityMinutes}m) is filled by ${totalNonTaskBlockedMinutes}m of classes and calendar events.`;
+        }
+      } else if (sleepDay?.isRestDay) {
+        capacityStatus = 'rest_day';
+      }
     } else if (availabilityMode === 'focus_budget') {
       rawAvailabilityMinutes = sumMinuteTuples(awakeWorkingIntervals);
       const effectiveCandidateBeforeLock = Math.min(configuredBudgetMinutes, freeAwakeMinutes);
@@ -563,7 +625,7 @@ export function computeDailyCapacitySchedule(
     if (sleepDay?.warnings?.length) {
       warnings.push(...sleepDay.warnings);
     }
-    if (zeroCapacityReason && availableCapacityMinutes === 0 && !isMissingConfig) {
+    if (zeroCapacityReason && availableCapacityMinutes === 0 && capacityStatus !== 'no_availability_configured') {
       warnings.push(`${dayDate}: ${zeroCapacityReason}`);
     }
 

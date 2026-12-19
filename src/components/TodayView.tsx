@@ -11,7 +11,9 @@ import {
   Calendar,
   CalendarArrowUp,
   ChevronDown,
+  CheckCircle2,
   ChevronUp,
+  Clock,
   Combine,
   FileEdit,
   LayoutGrid,
@@ -22,6 +24,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Siren,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
@@ -32,7 +35,11 @@ import {
   getCurrentHHMMInTimeZone,
 } from '../../shared/classRoutine';
 import { inferEnvironmentIdForTask } from '../../shared/environments';
-import { addDaysToIsoDate, expandSleepWindowsForDates } from '../../shared/sleepSchedule';
+import {
+  addDaysToIsoDate,
+  expandSleepWindowsForDates,
+  hhmmToMinutes,
+} from '../../shared/sleepSchedule';
 import { getTranslatedCategoryLabel, getTranslatedTimeBlockLabel, useI18n } from '../i18n';
 import {
   AIDistributedTaskDraft,
@@ -65,8 +72,11 @@ import {
   formatMinutes,
   getDaysRemainingInMonth,
 } from '../utils/dateUtils';
+import { buildDayTimeline, findNowAndNext, tasksAsDayWork } from '../utils/dayTimeline';
+import { formatClockRange, formatDurationCompact } from '../utils/distributionViewHelpers';
 import { AITaskBatchingPanel } from './AITaskBatchingPanel';
 import { DailyJournal } from './DailyJournal';
+import { DayTimeline, DayTotals, DayWorkRow, describeDayEntry } from './DayTimeline';
 import { MinimalTaskCard, resolveDailyTaskCategoryLine } from './MinimalTaskCard';
 import { PriorityMatrix } from './PriorityMatrix';
 import { ProductivityScoreWidget } from './ProductivityScoreWidget';
@@ -123,6 +133,7 @@ interface TodayViewProps {
   onGoToMonthly: () => void;
   onGoToAlarms: () => void;
   onOpenDistributionPlanner?: () => void;
+  onAddEmergency?: () => void;
   calendarConnected?: boolean;
   calendarConnecting?: boolean;
   todayBusyMinutes?: number;
@@ -201,6 +212,7 @@ export function TodayView({
   onGoToMonthly,
   onGoToAlarms,
   onOpenDistributionPlanner,
+  onAddEmergency,
   calendarConnected = false,
   calendarConnecting = false,
   todayBusyMinutes = 0,
@@ -241,6 +253,7 @@ export function TodayView({
 
   // Quiet UI expansion states (all secondary surfaces collapsed by default)
   const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>({});
+  const [showWholeDay, setShowWholeDay] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
   const [showAttentionDrawer, setShowAttentionDrawer] = useState(false);
   const [showBacklogQueue, setShowBacklogQueue] = useState(false);
@@ -311,6 +324,32 @@ export function TodayView({
     () => allTodayTasks.filter((t) => t.isDone),
     [allTodayTasks]
   );
+
+  const dayTimeline = useMemo(
+    () =>
+      buildDayTimeline({
+        dayDate: todayDate,
+        routine: {
+          classRoutines,
+          classExceptions,
+          sleepSchedules,
+          sleepOverrides,
+          externalBusyBlocks,
+        },
+        work: tasksAsDayWork(allTodayTasks, todayDate),
+      }),
+    [
+      allTodayTasks,
+      classExceptions,
+      classRoutines,
+      externalBusyBlocks,
+      sleepOverrides,
+      sleepSchedules,
+      todayDate,
+    ]
+  );
+  const nowMin = hhmmToMinutes(dhakaNowHHMM);
+  const { now: nowEntry, next: nextEntry } = findNowAndNext(dayTimeline, nowMin);
 
   const liveTimingByTaskId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof getTaskLiveTimingStatus>>();
@@ -1030,7 +1069,12 @@ export function TodayView({
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-700 dark:text-slate-300"
               >
                 <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                  {t('today.budgetMeta', { budget: formatMinutes(defaultMinutes || 240) })}
+                  {t('today.openTimeMeta', {
+                    time: formatDurationCompact(
+                      dayTimeline.minutes.work + dayTimeline.minutes.free,
+                      language
+                    ),
+                  })}
                 </span>
                 {onOpenCustomWorkload && (
                   <button
@@ -1107,14 +1151,26 @@ export function TodayView({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowAddTask((v) => !v)}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t('today.quickTaskBtn')}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onAddEmergency && (
+              <button
+                type="button"
+                onClick={onAddEmergency}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Siren className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
+                <span>{t('emergency.button')}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowAddTask((v) => !v)}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{t('today.quickTaskBtn')}</span>
+            </button>
+          </div>
         </div>
 
         <div className="space-y-2">
@@ -1250,6 +1306,74 @@ export function TodayView({
           </form>
         )}
       </header>
+
+      {/* The whole day: sleep, classes, calendar, work and free time */}
+      <section
+        aria-labelledby="today-day-heading"
+        data-testid="today-whole-day"
+        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2
+            id="today-day-heading"
+            className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+          >
+            {t('today.dayTitle')}
+          </h2>
+          <button
+            type="button"
+            aria-expanded={showWholeDay}
+            onClick={() => setShowWholeDay((v) => !v)}
+            className="min-h-[36px] inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+          >
+            <span>{t(showWholeDay ? 'today.dayHide' : 'today.dayShow')}</span>
+            {showWholeDay ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+
+        <div className="space-y-1 text-sm text-slate-800 dark:text-slate-200">
+          {nowEntry && (
+            <p>
+              {t('today.dayNow', {
+                what: describeDayEntry(nowEntry, t),
+                time: formatClockRange(nowEntry.endTime, undefined, language),
+              })}
+            </p>
+          )}
+          {nextEntry && (
+            <p className="text-slate-600 dark:text-slate-300">
+              {t('today.dayNext', {
+                what: describeDayEntry(nextEntry, t),
+                time: formatClockRange(nextEntry.startTime, undefined, language),
+              })}
+            </p>
+          )}
+        </div>
+        <DayTotals minutes={dayTimeline.minutes} />
+
+        {showWholeDay && (
+          <DayTimeline
+            timeline={dayTimeline}
+            nowMin={nowMin}
+            renderWork={({ startTime, endTime, work: task }) => (
+              <button
+                type="button"
+                onClick={() => onOpenTaskDetail?.(task)}
+                className="w-full flex cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60"
+              >
+                <DayWorkRow
+                  startTime={startTime}
+                  endTime={endTime}
+                  title={task.title}
+                  minutes={task.estimatedMinutes}
+                  icon={task.isDone ? CheckCircle2 : Clock}
+                  isDone={task.isDone}
+                />
+              </button>
+            )}
+          />
+        )}
+      </section>
 
       {/* 2. Live Execution Flow: Currently Running & Next Upcoming */}
       {runningTodayTasks.length > 0 && (

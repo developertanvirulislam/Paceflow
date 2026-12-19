@@ -1,5 +1,5 @@
 import type { AvailabilitySource, DayCapacityStatus } from '../../shared/capacityEngine.ts';
-import { DEFAULT_USER_TIMEZONE } from '../../shared/classRoutine.ts';
+import { DEFAULT_USER_TIMEZONE, hhmmToMinutes } from '../../shared/classRoutine.ts';
 import { formatRecurrenceSummary } from '../../shared/recurrenceEngine.ts';
 import { formatPreferenceSummary } from '../../shared/schedulingPreferences.ts';
 import { generateAIProposals, type ProposalAIService } from './aiProposalAdapter.ts';
@@ -8,16 +8,31 @@ import { analyzeConflictsAndAccounting } from './conflictAnalyzer.ts';
 import { validateSchedule } from './constraintValidator.ts';
 import { allocateByPriorityAndUrgency } from './priorityAllocator.ts';
 import { resolveRecurrenceSchedule } from './recurrenceResolver.ts';
+import { shortestTotal } from './sessionLengths.ts';
 import { splitIntoSchedulableSessions } from './sessionSplitter.ts';
 import { getTodayDateInTimeZone, normalizeWorkItems } from './taskNormalizer.ts';
 import { optimizeTimeSlots } from './timeSlotOptimizer.ts';
 import type {
   AICandidateTaskProposal,
   AIProposalAdapterResult,
+  CapacityCalculationResult,
+  DayAvailability,
   DistributionDraftOutput,
   DistributionEngineRequest,
   DistributionEngineResult,
+  NormalizationResult,
+  PlacedSession,
+  RecurrenceResolutionResult,
 } from './types.ts';
+
+/** How often work may be planned again when the free gaps of its days are too short. */
+const MAX_FIT_ROUNDS = 8;
+
+/** Lower ceilings for the work of a day, in minutes by date. */
+interface DayLimits {
+  required: Map<string, number>;
+  movable: Map<string, number>;
+}
 
 function groupProposalsByTargetId(
   proposals?: AICandidateTaskProposal[]
@@ -45,6 +60,120 @@ function generateNextDates(afterDate: string, count: number): string[] {
     out.push(addDaysYYYYMMDD(afterDate, i));
   }
   return out;
+}
+
+function freshDays(
+  days: Map<string, DayAvailability>,
+  limits: DayLimits
+): Map<string, DayAvailability> {
+  return new Map(
+    [...days].map(([dayDate, day]) => [
+      dayDate,
+      {
+        ...day,
+        computation: { ...day.computation },
+        occupiedIntervals: day.occupiedIntervals.map((o) => ({ ...o })),
+        requiredWorkLimitMinutes: limits.required.get(dayDate),
+        movableWorkLimitMinutes: limits.movable.get(dayDate),
+      },
+    ])
+  );
+}
+
+/**
+ * Divides the work over the days, cuts it into sessions and gives each session its time.
+ * A day of 'full_day' planning can be filled up to its last minutes, so a session can find only gaps
+ * that are too short. The work is then planned again: with shorter daily sessions on that day, and
+ * with less of the work that may move to another day.
+ */
+function placeWork(recurrence: RecurrenceResolutionResult, capacity: CapacityCalculationResult) {
+  const { orderedDates } = capacity;
+  const limits: DayLimits = { required: new Map(), movable: new Map() };
+
+  for (let round = 1; ; round++) {
+    const daysByDate = freshDays(capacity.daysByDate, limits);
+
+    // 4. Priority-First & Capacity-Aware Allocation (Regular Must -> Critical -> High -> Medium -> Low)
+    const allocation = allocateByPriorityAndUrgency({
+      mandatoryByDate: recurrence.mandatoryByDate,
+      flexibleItems: recurrence.flexibleItems,
+      daysByDate,
+      orderedDates,
+    });
+
+    // 5. Session Splitting & Consolidation
+    const splitting = splitIntoSchedulableSessions({
+      allocationsByDate: allocation.allocationsByDate,
+      daysByDate,
+      orderedDates,
+    });
+
+    // 6. Time Slot Optimization (Soft Preferred Windows + Deterministic Fallback)
+    const optimization = optimizeTimeSlots({
+      sessionsByDate: splitting.sessionsByDate,
+      daysByDate,
+      orderedDates,
+    });
+
+    const tooFull: DayLimits = { required: new Map(), movable: new Map() };
+    for (const { session, reasonCode } of optimization.unplacedSessions) {
+      const { dayDate, isRegularMust, estimatedMinutes } = session;
+      const day = daysByDate.get(dayDate);
+      if (
+        reasonCode !== 'insufficient_daily_capacity' ||
+        day?.computation.availabilityMode !== 'full_day'
+      ) {
+        continue;
+      }
+      if (!isRegularMust) {
+        const limit = tooFull.movable.get(dayDate) ?? day.allocatedMinutes;
+        tooFull.movable.set(dayDate, limit - estimatedMinutes);
+        continue;
+      }
+      const required = (allocation.allocationsByDate.get(dayDate) ?? [])
+        .filter((chunk) => chunk.isRegularMust)
+        .map((chunk) => ({ minutes: chunk.allocatedMinutes }));
+      const planned = required.reduce((sum, { minutes }) => sum + minutes, 0);
+      if (planned <= shortestTotal(required)) continue;
+      tooFull.required.set(
+        dayDate,
+        (tooFull.required.get(dayDate) ?? planned) - estimatedMinutes
+      );
+    }
+    if (tooFull.required.size + tooFull.movable.size === 0 || round >= MAX_FIT_ROUNDS) {
+      return { capacity: { ...capacity, daysByDate }, allocation, splitting, optimization };
+    }
+    for (const [dayDate, limit] of tooFull.required) limits.required.set(dayDate, limit);
+    for (const [dayDate, limit] of tooFull.movable) limits.movable.set(dayDate, limit);
+  }
+}
+
+/**
+ * Old tasks that Apply must not remove, because the new plan has no session in their place:
+ * a user's own task that found no time, and a daily session of today whose time is already over
+ * (to be marked done or missed).
+ */
+function findTasksToKeep(
+  request: DistributionEngineRequest,
+  normalization: NormalizationResult,
+  acceptedSessions: PlacedSession[]
+): Set<string> {
+  const placedSourceIds = new Set(acceptedSessions.map((s) => s.sourceTaskId));
+  const placedWorkKeys = new Set(acceptedSessions.map((s) => s.workKey));
+  const keep = new Set<string>();
+
+  for (const item of normalization.workItems) {
+    if (item.sourceKind === 'existing_task' && item.sourceTaskId && !placedWorkKeys.has(item.workKey)) {
+      keep.add(item.sourceTaskId);
+    }
+    const oldSessionOfToday = item.isRegularMust && item.sourceTaskIdByDate?.[request.todayDate];
+    if (oldSessionOfToday && !placedSourceIds.has(oldSessionOfToday)) {
+      const task = request.existingTasks?.find((t) => t.id === oldSessionOfToday);
+      const endMin = hhmmToMinutes(task?.scheduledTime ?? '24:00') + (task?.estimatedMinutes ?? 0);
+      if (endMin <= (request.elapsedTodayMinutes ?? 0)) keep.add(oldSessionOfToday);
+    }
+  }
+  return keep;
 }
 
 function runSingleHorizonPass(params: {
@@ -78,7 +207,7 @@ function runSingleHorizonPass(params: {
   );
 
   // 2. Calculate Daily Usable Capacity & Free Intervals across Horizon
-  const capacity = calculateHorizonCapacity({
+  const horizonCapacity = calculateHorizonCapacity({
     request: {
       ...request,
       todayDate,
@@ -91,33 +220,14 @@ function runSingleHorizonPass(params: {
   // 3. Resolve Recurrence Rules, Eligibility & Regular Must Occurrences
   const recurrence = resolveRecurrenceSchedule({
     workItems: normalization.workItems,
-    horizonDates: capacity.orderedDates,
+    horizonDates: horizonCapacity.orderedDates,
     todayDate,
     subcategories: request.subcategories,
     existingTasks: request.existingTasks,
   });
 
-  // 4. Priority-First & Capacity-Aware Allocation (Regular Must -> Critical -> High -> Medium -> Low)
-  const allocation = allocateByPriorityAndUrgency({
-    mandatoryByDate: recurrence.mandatoryByDate,
-    flexibleItems: recurrence.flexibleItems,
-    daysByDate: capacity.daysByDate,
-    orderedDates: capacity.orderedDates,
-  });
-
-  // 5. Session Splitting & Consolidation
-  const splitting = splitIntoSchedulableSessions({
-    allocationsByDate: allocation.allocationsByDate,
-    daysByDate: capacity.daysByDate,
-    orderedDates: capacity.orderedDates,
-  });
-
-  // 6. Time Slot Optimization (Soft Preferred Windows + Deterministic Fallback)
-  const optimization = optimizeTimeSlots({
-    sessionsByDate: splitting.sessionsByDate,
-    daysByDate: capacity.daysByDate,
-    orderedDates: capacity.orderedDates,
-  });
+  // 4-6. Allocation, Session Splitting & Time Slots
+  const { capacity, allocation, splitting, optimization } = placeWork(recurrence, horizonCapacity);
 
   // 7. Independent Constraint Validation Gate
   const itemsByWorkKey = new Map(normalization.workItems.map((w) => [w.workKey, w]));
@@ -149,6 +259,9 @@ function runSingleHorizonPass(params: {
     maxHorizonDays,
   });
 
+  const tasksToKeep = findTasksToKeep({ ...request, todayDate }, normalization, validation.acceptedSessions);
+  const replacedTaskIds = normalization.replacedTaskIds.filter((id) => !tasksToKeep.has(id));
+
   const sessionIndexByKey = new Map<string, number>();
   validation.acceptedSessions.forEach((s, idx) => {
     sessionIndexByKey.set(s.sessionKey, idx);
@@ -160,7 +273,7 @@ function runSingleHorizonPass(params: {
       .filter((idx): idx is number => idx !== undefined);
     const normItem = itemsByWorkKey.get(s.workKey);
 
-    const recurrenceSummary = s.matchedSubcategory
+    const recurrenceSummary = s.matchedSubcategory && s.matchedSubcategory.recurrenceType !== 'flexible'
       ? formatRecurrenceSummary(
           s.matchedSubcategory.recurrenceType,
           s.matchedSubcategory.recurrenceConfig,
@@ -208,6 +321,7 @@ function runSingleHorizonPass(params: {
         ? { dependsOnSessionKeys: s.dependsOnSessionKeys }
         : {}),
       isRegularMust: s.isRegularMust,
+      ...(s.shortenedFromMinutes ? { shortenedFromMinutes: s.shortenedFromMinutes } : {}),
       schedulingPreferences: s.effectivePrefs,
       scheduleExplanation: s.scheduleExplanation,
     };
@@ -274,10 +388,10 @@ function runSingleHorizonPass(params: {
       preservedCompletedCount: normalization.preservedCompletedTasks.length,
       preservedLockedCount: normalization.preservedLockedTasks.length,
       missedTasksConsideredCount,
-      rescheduledPendingCount: normalization.replacedTaskIds.length,
-      replacedTaskIds: normalization.replacedTaskIds,
+      rescheduledPendingCount: replacedTaskIds.length,
+      replacedTaskIds,
     },
-    replacedTaskIds: normalization.replacedTaskIds,
+    replacedTaskIds,
     preservedCompletedCount: normalization.preservedCompletedTasks.length,
     preservedLockedCount: normalization.preservedLockedTasks.length,
     preservedInProgressCount: normalization.preservedInProgressTasks.length,

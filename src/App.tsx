@@ -38,6 +38,7 @@ import { PlaceAlarmModal, type PlaceAlarmSavePayload } from './components/PlaceA
 import { PlaceAlarmsView } from './components/PlaceAlarmsView';
 import { PlaceAlarmTriggerModal } from './components/PlaceAlarmTriggerModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { EmergencyTaskModal } from './components/EmergencyTaskModal';
 import { RescheduleModal } from './components/RescheduleModal';
 import { ScheduleResetModal } from './components/ScheduleResetModal';
 import { ScheduleRevisionModal } from './components/ScheduleRevisionModal';
@@ -91,6 +92,9 @@ import {
   parseActiveTabFromLocation,
   WORKSPACE_NAV_ITEMS,
 } from './utils/navigation';
+
+/** The planner counts the whole waking day; the forms warn only about more than that. */
+const WAKING_DAY_MINUTES = 16 * 60;
 
 export default function App() {
   const onWorkspaceMutationRef = useRef<(event: WorkspaceMutationEvent) => void>(() => {});
@@ -279,6 +283,9 @@ function AppShell({
     notificationId?: string;
   } | null>(null);
   const [customWorkloadDate, setCustomWorkloadDate] = useState<string | null>(null);
+  const [emergencyOpen, setEmergencyOpen] = useState(false);
+  /** Counts plans applied outside the Schedule screen, which then loads the latest one. */
+  const [plansAppliedElsewhere, setPlansAppliedElsewhere] = useState(0);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   const [undoState, setUndoState] = useState<{
     label: string;
@@ -415,6 +422,19 @@ function AppShell({
     [tasks]
   );
 
+  const openEmergency = useCallback(() => setEmergencyOpen(true), []);
+  const closeEmergency = useCallback(() => setEmergencyOpen(false), []);
+  const dayRoutine = useMemo(
+    () => ({
+      classRoutines,
+      classExceptions,
+      sleepSchedules,
+      sleepOverrides,
+      externalBusyBlocks: googleWorkspace.busyBlockInputs,
+    }),
+    [classRoutines, classExceptions, sleepSchedules, sleepOverrides, googleWorkspace.busyBlockInputs]
+  );
+
   const handleUndo = useCallback(async () => {
     if (!undoState) return;
     await restoreTaskSnapshots(undoState.snapshots);
@@ -474,7 +494,7 @@ function AppShell({
           todayDate,
           availableMinutes: profile?.dailyCapacityMinutes ?? 240,
           weekendMinutes: profile?.weekendCapacityMinutes ?? 300,
-          availabilityMode: profile?.availabilityMode ?? 'focus_budget',
+          availabilityMode: 'full_day',
           existingTasks: serializedExistingTasksForValidation,
           classRoutines,
           classExceptions,
@@ -560,7 +580,7 @@ function AppShell({
             todayDate,
             availableMinutes: profile?.dailyCapacityMinutes ?? 240,
             weekendMinutes: profile?.weekendCapacityMinutes ?? 300,
-            availabilityMode: profile?.availabilityMode ?? 'focus_budget',
+            availabilityMode: 'full_day',
             existingTasks: serializedExistingTasksForValidation,
             classRoutines,
             classExceptions,
@@ -589,7 +609,7 @@ function AppShell({
             todayDate,
             availableMinutes: profile?.dailyCapacityMinutes ?? 240,
             weekendMinutes: profile?.weekendCapacityMinutes ?? 300,
-            availabilityMode: profile?.availabilityMode ?? 'focus_budget',
+            availabilityMode: 'full_day',
             existingTasks: serializedExistingTasksForValidation,
             classRoutines,
             classExceptions,
@@ -1152,6 +1172,7 @@ function AppShell({
               onGoToMonthly={() => navigateToTab('month')}
               onGoToAlarms={() => navigateToTab('alarms')}
               onOpenDistributionPlanner={() => navigateToTab('distribution')}
+              onAddEmergency={openEmergency}
               calendarConnected={googleWorkspace.isConnected}
               calendarConnecting={googleWorkspace.connecting}
               todayBusyMinutes={googleWorkspace.busyMinutesByDay.get(todayDate) || 0}
@@ -1229,7 +1250,7 @@ function AppShell({
               tasks={tasks}
               dailyCapacityMinutes={profile?.dailyCapacityMinutes ?? 240}
               weekendCapacityMinutes={profile?.weekendCapacityMinutes ?? 300}
-              availabilityMode={profile?.availabilityMode ?? 'focus_budget'}
+              availabilityMode="full_day"
               classRoutines={classRoutines}
               classExceptions={classExceptions}
               sleepSchedules={sleepSchedules}
@@ -1269,7 +1290,7 @@ function AppShell({
               externalBusyBlocks={googleWorkspace.busyBlockInputs}
               dailyCapacityMinutes={profile?.dailyCapacityMinutes ?? 240}
               weekendCapacityMinutes={profile?.weekendCapacityMinutes ?? 300}
-              availabilityMode={profile?.availabilityMode ?? 'focus_budget'}
+              availabilityMode="full_day"
               onCreateRoutine={createClassRoutine}
               onEditRoutineWithScope={editClassRoutineWithScope}
               onToggleRoutineEnabled={toggleClassRoutineEnabled}
@@ -1296,7 +1317,7 @@ function AppShell({
               externalBusyBlocks={googleWorkspace.busyBlockInputs}
               dailyCapacityMinutes={profile?.dailyCapacityMinutes ?? 240}
               weekendCapacityMinutes={profile?.weekendCapacityMinutes ?? 300}
-              availabilityMode={profile?.availabilityMode ?? 'focus_budget'}
+              availabilityMode="full_day"
               onSaveSleepDay={saveSleepScheduleDay}
               onResetDefaults={resetDefaultSleepSchedule}
               onUpsertOverride={upsertSleepOverride}
@@ -1330,9 +1351,11 @@ function AppShell({
 
           {activeTab === 'distribution' && (
             <DistributionView
+              key={plansAppliedElsewhere}
               todayDate={todayDate}
               monthKey={selectedMonth}
               targets={targets}
+              tasks={tasks}
               profile={profile}
               externalBusyBlocks={googleWorkspace.busyBlockInputs}
               classRoutines={classRoutines}
@@ -1343,6 +1366,7 @@ function AppShell({
               subcategories={subcategories}
               aiProviderSettings={aiProviderSettings}
               onGoToTargets={() => navigateToTab('month')}
+              onAddEmergency={openEmergency}
             />
           )}
 
@@ -1352,7 +1376,7 @@ function AppShell({
               monthKey={selectedMonth}
               dailyCapacityMinutes={profile?.dailyCapacityMinutes ?? 240}
               weekendCapacityMinutes={profile?.weekendCapacityMinutes ?? 300}
-              availabilityMode={profile?.availabilityMode ?? 'focus_budget'}
+              availabilityMode="full_day"
               sleepSchedules={sleepSchedules}
               sleepOverrides={sleepOverrides}
               targets={targets}
@@ -1442,7 +1466,7 @@ function AppShell({
               schedulingFeedback={schedulingFeedback}
               dailyCapacityMinutes={profile?.dailyCapacityMinutes ?? 240}
               weekendCapacityMinutes={profile?.weekendCapacityMinutes ?? 300}
-              availabilityMode={profile?.availabilityMode ?? 'focus_budget'}
+              availabilityMode="full_day"
               classRoutines={classRoutines}
               classExceptions={classExceptions}
               sleepSchedules={sleepSchedules}
@@ -1551,7 +1575,7 @@ function AppShell({
         monthKey={selectedMonth}
         editingTarget={editingTarget}
         allTargets={targets}
-        dailyCapacityMinutes={profile?.dailyCapacityMinutes ?? 240}
+        dailyCapacityMinutes={WAKING_DAY_MINUTES}
         environmentCategories={environmentCategories}
         subcategories={subcategories}
         onClose={() => {
@@ -1609,7 +1633,7 @@ function AppShell({
         externalBusyBlocks={googleWorkspace.busyBlockInputs}
         dailyCapacityMinutes={profile?.dailyCapacityMinutes ?? 240}
         weekendCapacityMinutes={profile?.weekendCapacityMinutes ?? 300}
-        availabilityMode={profile?.availabilityMode ?? 'focus_budget'}
+        availabilityMode="full_day"
         onCreateCustomTask={createCustomTask}
         onScheduleBacklogTask={handleScheduleBacklogTask}
         onClose={() => setCustomWorkloadDate(null)}
@@ -1619,7 +1643,7 @@ function AppShell({
         task={detailTask}
         allTasks={tasks}
         targets={targets}
-        dailyCapacityMinutes={profile?.dailyCapacityMinutes ?? 240}
+        dailyCapacityMinutes={WAKING_DAY_MINUTES}
         todayDate={todayDate}
         environmentCategories={environmentCategories}
         subcategories={subcategories}
@@ -1663,6 +1687,26 @@ function AppShell({
           setRevisionError(null);
         }}
       />
+
+      {emergencyOpen && (
+        <EmergencyTaskModal
+          todayDate={todayDate}
+          tasks={tasks}
+          routine={dayRoutine}
+          onCreateTask={createCustomTask}
+          onDeleteTask={deleteTask}
+          onPlanApplied={() => setPlansAppliedElsewhere((count) => count + 1)}
+          onGoToSleep={() => {
+            closeEmergency();
+            navigateToTab('sleep');
+          }}
+          onGoToClasses={() => {
+            closeEmergency();
+            navigateToTab('classes');
+          }}
+          onClose={closeEmergency}
+        />
+      )}
 
       <RescheduleModal
         task={rescheduleTarget?.task ?? null}

@@ -15,13 +15,16 @@ import {
 import {
   resolveEffectivePreferences,
   type SchedulingPreferences,
+  type WorkFrequency,
 } from '../../shared/schedulingPreferences.ts';
 import { DEFAULT_USER_TIMEZONE } from '../../shared/classRoutine.ts';
+import { hhmmToMinutes } from '../../shared/sleepSchedule.ts';
 import type {
   EnergyRequirement,
   TargetCategory,
   TaskRecurrence,
 } from '../../src/types.ts';
+import { isSessionCountUnit } from './sessionLengths.ts';
 import type {
   AICandidateTaskProposal,
   DistributionEngineRequest,
@@ -85,13 +88,47 @@ function estimateTargetUnitMinutes(
   return Math.max(15, Math.min(90, categoryDefaultMinutes || 45));
 }
 
+/** How often the target itself says that it happens; null = as its subcategory or category says. */
+function ownFrequency(target: DistributionTargetInput | undefined): WorkFrequency | null {
+  const prefs = target?.schedulingPreferences;
+  if (prefs?.mustHappenDaily) return 'daily';
+  if (prefs?.workFrequency && prefs.workFrequency !== 'flexible') return prefs.workFrequency;
+  return target?.selectedDays?.length ? 'selected_days' : null;
+}
+
 /**
- * Units that count sessions rather than amounts of work ("120 days", "30 sessions").
- * A recurring target in these units advances exactly one unit per scheduled day.
+ * The category and subcategory settings that apply to a target. One that says itself how often it
+ * happens is planned that way: their days are only the default for targets without a plan.
  */
-export function isSessionCountUnit(unitLabel: string | undefined): boolean {
-  const unit = String(unitLabel || '').trim().toLowerCase();
-  return /^(day|days|session|sessions|দিন|সেশন)$/u.test(unit);
+function inheritedSettings(
+  target: DistributionTargetInput | undefined,
+  category: EnvironmentCategory | undefined,
+  subcategory: SubcategoryEntity | undefined
+) {
+  const categoryPreferences = category?.defaultSchedulingPreferences;
+  const subcategoryPreferences =
+    subcategory && mergeRecurrenceWithPreferences(subcategory.schedulingPreferences, subcategory);
+  const frequency = ownFrequency(target);
+  if (!frequency) return { categoryPreferences, subcategoryPreferences, subcategory };
+
+  const withoutDays = (prefs: SchedulingPreferences | undefined) => {
+    const rest = { ...prefs };
+    delete rest.workFrequency;
+    delete rest.mustHappenDaily;
+    delete rest.selectedDays;
+    delete rest.specificDates;
+    if (frequency === 'daily') delete rest.excludedDays;
+    return rest;
+  };
+  return {
+    categoryPreferences: withoutDays(categoryPreferences),
+    subcategoryPreferences: withoutDays(subcategoryPreferences),
+    subcategory: subcategory && {
+      ...subcategory,
+      recurrenceType: 'flexible' as const,
+      recurrenceConfig: {},
+    },
+  };
 }
 
 /**
@@ -114,14 +151,17 @@ function hasOwnRecurrence(task: DistributionTaskInput): boolean {
   return Boolean(task.recurrence?.frequency && task.recurrence.frequency !== 'none');
 }
 
-/** An untouched session that the engine made from the target itself (same title, no own settings). */
+/** An untouched session that the engine made from the target itself (its title, no own settings). */
 function isGeneratedSession(
   task: DistributionTaskInput,
   target: DistributionTargetInput,
   targetIdByTaskId: Map<string, string>
 ): boolean {
+  const title = task.title.replace(/\s*\(\d+\/\d+\)\s*$/, '').trim();
+  // The reason quotes the title the target had then, so sessions are still found after a rename.
+  const titleWhenPlanned = /\bfor "(.+)"\.$/.exec(task.aiRationale?.trim() ?? '')?.[1].trim();
   return (
-    task.title.replace(/\s*\(\d+\/\d+\)\s*$/, '').trim() === target.title.trim() &&
+    (title === target.title.trim() || title === titleWhenPlanned) &&
     task.status !== 'partially_complete' &&
     !(Number(task.completedUnits) > 0) &&
     !hasOwnRecurrence(task) &&
@@ -300,17 +340,20 @@ export function normalizeWorkItems(
       title: target.title,
     });
     const matchedCategory = envMap.get(envId);
-    const matchedSubcategory = resolveSubcategoryForItem({
-      subcategoryId: target.subcategoryId,
-      subcategoryName: target.subcategory,
-      categoryId: envId,
-      subcategories,
-    });
+    const inherited = inheritedSettings(
+      target,
+      matchedCategory,
+      resolveSubcategoryForItem({
+        subcategoryId: target.subcategoryId,
+        subcategoryName: target.subcategory,
+        categoryId: envId,
+        subcategories,
+      })
+    );
+    const matchedSubcategory = inherited.subcategory;
     const prefResult = resolveEffectivePreferences({
-      categoryPreferences: matchedCategory?.defaultSchedulingPreferences,
-      subcategoryPreferences: matchedSubcategory
-        ? mergeRecurrenceWithPreferences(matchedSubcategory.schedulingPreferences, matchedSubcategory)
-        : undefined,
+      categoryPreferences: inherited.categoryPreferences,
+      subcategoryPreferences: inherited.subcategoryPreferences,
       targetPreferences: target.schedulingPreferences,
       targetSelectedDays: target.selectedDays,
     });
@@ -334,6 +377,16 @@ export function normalizeWorkItems(
     const days = keptDaysByTarget.get(task.targetId) ?? new Set<string>();
     days.add(task.dayDate);
     keptDaysByTarget.set(task.targetId, days);
+  };
+  const keepAsItIs = (kept: DistributionTaskInput[], task: DistributionTaskInput) => {
+    kept.push(task);
+    keepDay(task);
+    if (horizonSet.has(task.dayDate)) {
+      lockedOrInProgressUnitsByTarget.set(
+        task.targetId,
+        (lockedOrInProgressUnitsByTarget.get(task.targetId) ?? 0) + Math.max(0, Number(task.plannedUnits) || 0)
+      );
+    }
   };
 
   const existingTasks = [...(request.existingTasks ?? [])].sort((a, b) =>
@@ -369,25 +422,11 @@ export function normalizeWorkItems(
 
     // Preserve locked or actively running in_progress tasks unconditionally
     if (task.locked) {
-      preservedLockedTasks.push(task);
-      keepDay(task);
-      if (horizonSet.has(task.dayDate)) {
-        lockedOrInProgressUnitsByTarget.set(
-          task.targetId,
-          (lockedOrInProgressUnitsByTarget.get(task.targetId) ?? 0) + Math.max(0, Number(task.plannedUnits) || 0)
-        );
-      }
+      keepAsItIs(preservedLockedTasks, task);
       continue;
     }
     if (task.status === 'in_progress') {
-      preservedInProgressTasks.push(task);
-      keepDay(task);
-      if (horizonSet.has(task.dayDate)) {
-        lockedOrInProgressUnitsByTarget.set(
-          task.targetId,
-          (lockedOrInProgressUnitsByTarget.get(task.targetId) ?? 0) + Math.max(0, Number(task.plannedUnits) || 0)
-        );
-      }
+      keepAsItIs(preservedInProgressTasks, task);
       continue;
     }
 
@@ -400,6 +439,7 @@ export function normalizeWorkItems(
     if (!inHorizon && !isBacklog && !isOverduePending) {
       continue;
     }
+    if (isBacklog && request.includeBacklog === false) continue;
 
     const partialInfo = computePartialRemainingWork(task);
     if (partialInfo.remainingMinutes <= 0) {
@@ -426,19 +466,21 @@ export function normalizeWorkItems(
       title: task.title,
     });
     const matchedCategory = envMap.get(envId);
-    const matchedSubcategory = resolveSubcategoryForItem({
-      subcategoryId: task.subcategoryId || parentTarget?.subcategoryId,
-      subcategoryName: task.subcategory || parentTarget?.subcategory,
-      categoryId: envId,
-      subcategories,
-    });
-    const mergedSubPrefs = matchedSubcategory
-      ? mergeRecurrenceWithPreferences(matchedSubcategory.schedulingPreferences, matchedSubcategory)
-      : undefined;
+    const inherited = inheritedSettings(
+      parentTarget,
+      matchedCategory,
+      resolveSubcategoryForItem({
+        subcategoryId: task.subcategoryId || parentTarget?.subcategoryId,
+        subcategoryName: task.subcategory || parentTarget?.subcategory,
+        categoryId: envId,
+        subcategories,
+      })
+    );
+    const matchedSubcategory = inherited.subcategory;
 
     const prefResult = resolveEffectivePreferences({
-      categoryPreferences: matchedCategory?.defaultSchedulingPreferences,
-      subcategoryPreferences: mergedSubPrefs,
+      categoryPreferences: inherited.categoryPreferences,
+      subcategoryPreferences: inherited.subcategoryPreferences,
       targetPreferences: parentTarget?.schedulingPreferences,
       targetSelectedDays: parentTarget?.selectedDays,
       // Generated sessions carry a copy of their target's old preferences; the target decides now.
@@ -481,6 +523,21 @@ export function normalizeWorkItems(
       !hasOwnRecurrence(task) &&
       matchedSubcategory?.recurrenceType !== 'weekly_frequency' &&
       (isRegularMust || sessionPlan === 'paced');
+
+    const ownDay =
+      inHorizon && !isBacklog && !generated && !isSingleSession && !isRegularMust && !hasOwnRecurrence(task)
+        ? task.dayDate
+        : undefined;
+    // An appointment that has begun stays as it is, and nothing else is planned on its time.
+    if (
+      ownDay === todayDate &&
+      isFixedTime &&
+      task.scheduledTime &&
+      hhmmToMinutes(task.scheduledTime) < (request.elapsedTodayMinutes ?? 0)
+    ) {
+      keepAsItIs(preservedLockedTasks, task);
+      continue;
+    }
 
     const workKey = `task:${task.id}`;
     if (Array.isArray(task.dependsOnTaskIds) && task.dependsOnTaskIds.length > 0) {
@@ -540,6 +597,7 @@ export function normalizeWorkItems(
       ...(isSingleSession
         ? { pinnedDate: inHorizon ? task.dayDate : orderedHorizon[0] }
         : {}),
+      ...(ownDay ? { ownDay } : {}),
       existingScheduledTime: task.scheduledTime,
       aiRationale:
         task.aiRationale?.trim() ||
@@ -796,7 +854,7 @@ export function normalizeWorkItems(
             requiredBreakMinutes: clampMinutes(effPrefs.requiredBreakMinutes ?? 0, 0, 120),
             maxSessionsPerDay: Math.max(1, Math.min(12, effPrefs.maxSessionsPerDay ?? 4)),
             energyRequirement: target.energyRequirement ?? matchedCategory?.defaultEnergyTier,
-            aiRationale: `${session.units} of ${uncoveredUnits} ${target.unitLabel || 'units'} left, spread evenly until ${effectiveDueDate}.`,
+            aiRationale: `${session.units} of ${uncoveredUnits} ${target.unitLabel || 'units'} left, spread evenly until ${effectiveDueDate}, for "${target.title}".`,
             stableOrderIndex: orderCounter++,
           });
         });
@@ -854,7 +912,9 @@ export function normalizeWorkItems(
         originalEstimatedMinutes: perOccurrenceMinutes,
         alreadyCompletedMinutes: 0,
         plannedUnits: perOccurrenceUnits,
-        ...(isSessionCountUnit(target.unitLabel) ? { maxOccurrences: Math.ceil(uncoveredUnits) } : {}),
+        ...(isSessionCountUnit(target.unitLabel)
+          ? { maxOccurrences: Math.ceil(uncoveredUnits) }
+          : { unitsLeft: uncoveredUnits }),
         preservedCompletedUnits: 0,
         unitLabel: target.unitLabel || 'session',
         startDate: target.startDate || matchedSubcategory?.startDate,

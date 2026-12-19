@@ -10,6 +10,7 @@ import {
   Lock,
   RefreshCw,
   RotateCcw,
+  Siren,
   SlidersHorizontal,
 } from 'lucide-react';
 import { addDaysToDateStr, DEFAULT_USER_TIMEZONE } from '../../../shared/classRoutine';
@@ -27,6 +28,7 @@ import {
   type AICapabilitiesResponse,
   type DistributionApplyRequest,
   type DistributionApplyResponse,
+  type DistributionDraftTask,
   type DistributionHorizon,
   type DistributionJobDetailResponse,
   type DistributionJobListResponse,
@@ -45,6 +47,7 @@ import type {
   CalendarBusyBlockInput,
   ClassRoutine,
   ClassScheduleException,
+  DailyTask,
   DistributionMode,
   EnergyLevel,
   EnvironmentCategory,
@@ -55,9 +58,11 @@ import type {
   TargetPriority,
   UserProfile,
 } from '../../types';
+import { buildDayTimeline, previewAsDayWork } from '../../utils/dayTimeline';
 import {
   canApplyDistributionJob,
   classifyPreviewIssues,
+  describePreviewError,
   formatClockRange,
   formatDurationCompact,
   formatHoursAndMinutes,
@@ -66,6 +71,7 @@ import {
   summarizeOverallCapacity,
   toLocalizedDigits,
 } from '../../utils/distributionViewHelpers';
+import { DayTimeline, DayTotals, DayWorkRow } from '../DayTimeline';
 import { DistributionApplyConfirmModal } from './DistributionApplyConfirmModal';
 import { DistributionHistoryPanel } from './DistributionHistoryPanel';
 
@@ -116,6 +122,8 @@ export interface DistributionViewProps {
   todayDate: string;
   monthKey: string;
   targets: MonthlyTarget[];
+  /** The saved tasks: what stays as it is shows up on the days of the preview. */
+  tasks?: DailyTask[];
   profile: UserProfile | null;
   externalBusyBlocks?: CalendarBusyBlockInput[];
   classRoutines: ClassRoutine[];
@@ -129,6 +137,7 @@ export interface DistributionViewProps {
   initialJob?: DistributionJobSummary | null;
   initialCapabilities?: AICapabilitiesResponse | null;
   onGoToTargets?: () => void;
+  onAddEmergency?: () => void;
 }
 
 function buildClientKey(prefix: string): string {
@@ -163,16 +172,87 @@ const PROVIDER_NAME_KEYS: Record<'gemini' | 'anthropic' | 'openai', TranslationK
   openai: 'dist.providerOpenai',
 };
 
+const SessionDetails: React.FC<{ task: DistributionDraftTask; targetName: string }> = ({
+  task,
+  targetName,
+}) => {
+  const { t, language, formatNumber } = useI18n();
+  const details: React.ReactNode[] = [targetName];
+  if (task.plannedUnits > 0) details.push(`${formatNumber(task.plannedUnits)} ${task.unitLabel}`);
+  if (task.priority) details.push(t(PRIORITY_KEYS[task.priority] ?? 'dist.priorityMedium'));
+  if (task.isRegularMust) {
+    details.push(
+      <span className="font-medium text-blue-700 dark:text-blue-400">{t('dist.regularMust')}</span>
+    );
+  }
+  if (task.flexibility === 'fixed') {
+    details.push(
+      <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300">
+        <Lock className="w-3 h-3" aria-hidden="true" />
+        {t('dist.fixed')}
+      </span>
+    );
+  }
+  if (task.partIndex && task.partTotal && task.partTotal > 1) {
+    details.push(
+      t('dist.partOfTotal', {
+        index: formatNumber(task.partIndex),
+        total: formatNumber(task.partTotal),
+      })
+    );
+  }
+  if (task.shortenedFromMinutes) {
+    details.push(
+      <span className="font-medium text-amber-700 dark:text-amber-300">
+        {t('day.shortened', {
+          from: formatDurationCompact(task.shortenedFromMinutes, language),
+          to: formatDurationCompact(task.estimatedMinutes, language),
+        })}
+      </span>
+    );
+  }
+
+  return (
+    <div className="pb-3 space-y-1">
+      <div className="-mb-1.5">
+        <DayWorkRow
+          startTime={task.scheduledTime ?? ''}
+          endTime={task.endTime ?? ''}
+          title={task.title}
+          minutes={task.estimatedMinutes}
+          icon={Clock}
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums pl-10 pr-4">
+        {details.map((detail, idx) => (
+          <React.Fragment key={idx}>
+            {idx > 0 && <span aria-hidden="true">·</span>}
+            <span>{detail}</span>
+          </React.Fragment>
+        ))}
+      </div>
+
+      {(task.scheduleExplanation?.summary || task.aiRationale) && (
+        <p className="text-xs text-slate-500 dark:text-slate-400 pl-10 pr-4 leading-relaxed">
+          {task.scheduleExplanation?.summary || task.aiRationale}
+        </p>
+      )}
+    </div>
+  );
+};
+
 export const DistributionView: React.FC<DistributionViewProps> = ({
   todayDate,
   monthKey,
   targets,
+  tasks,
   profile: _profile,
-  externalBusyBlocks: _externalBusyBlocks = [],
-  classRoutines: _classRoutines,
-  classExceptions: _classExceptions,
-  sleepSchedules: _sleepSchedules,
-  sleepOverrides: _sleepOverrides,
+  externalBusyBlocks,
+  classRoutines,
+  classExceptions,
+  sleepSchedules,
+  sleepOverrides,
   environmentCategories: _environmentCategories,
   subcategories: _subcategories,
   aiProviderSettings,
@@ -180,6 +260,7 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
   initialJob = null,
   initialCapabilities = null,
   onGoToTargets,
+  onAddEmergency,
 }) => {
   const { t, language, formatDate, formatNumber } = useI18n();
 
@@ -443,17 +524,8 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
           return;
         }
         const apiErr = err instanceof DistributionApiError ? err : null;
-        const message = apiErr?.isTimeout
-          ? t('dist.previewTimeoutMsg')
-          : apiErr?.code === 'network_error'
-          ? t('dist.previewNetworkMsg')
-          : apiErr?.code === 'unauthorized' || apiErr?.code === 'unauthenticated'
-          ? t('dist.previewAuthMsg')
-          : err instanceof Error && err.message
-          ? err.message
-          : t('dist.previewGenericError');
         setPreviewError({
-          message,
+          message: describePreviewError(err, t),
           retryable: apiErr ? apiErr.retryable : true,
           isTimeout: apiErr?.isTimeout,
         });
@@ -631,6 +703,37 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
     return dayGroups.find((g) => g.dayDate === selectedDayDate) ?? dayGroups[0];
   }, [dayGroups, selectedDayDate]);
 
+  const activeDayTimeline = useMemo(() => {
+    if (!activeDayGroup || !result) return null;
+    const { dayDate } = activeDayGroup;
+    return buildDayTimeline({
+      dayDate,
+      routine: {
+        classRoutines,
+        classExceptions,
+        sleepSchedules,
+        sleepOverrides,
+        externalBusyBlocks: externalBusyBlocks ?? [],
+      },
+      work: previewAsDayWork({
+        dayDate,
+        result,
+        tasks: tasks ?? [],
+        createdTaskIds: activeJob?.applyProgress?.stagedTaskIds,
+      }),
+    });
+  }, [
+    activeDayGroup,
+    activeJob,
+    classExceptions,
+    classRoutines,
+    externalBusyBlocks,
+    result,
+    sleepOverrides,
+    sleepSchedules,
+    tasks,
+  ]);
+
   const activeTargetsCount = useMemo(
     () => targets.filter((tgt) => !tgt.paused && tgt.completedUnits < tgt.totalUnits).length,
     [targets]
@@ -663,6 +766,16 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {onAddEmergency && (
+              <button
+                type="button"
+                onClick={onAddEmergency}
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              >
+                <Siren className="w-4 h-4 text-red-600 dark:text-red-400" aria-hidden="true" />
+                <span>{t('emergency.button')}</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={previewLoading || isSelectedAiProviderUnavailable}
@@ -1448,120 +1561,51 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
                               day: 'numeric',
                             })}
                           </h3>
-                          {activeDayGroup.breakdown && (
-                            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                              {t('dist.dayMetrics', {
-                                avail: formatDurationCompact(
-                                  activeDayGroup.breakdown.availableCapacityMinutes,
-                                  language
-                                ),
-                                assigned: formatDurationCompact(
-                                  activeDayGroup.breakdown.scheduledMinutes,
-                                  language
-                                ),
-                                remaining: formatDurationCompact(
-                                  activeDayGroup.breakdown.remainingMinutes,
-                                  language
-                                ),
-                              })}
-                              {activeDayGroup.breakdown.fixedCalendarMinutes > 0
-                                ? t('dist.dayCalendarSuffix', {
-                                    cal: formatDurationCompact(
-                                      activeDayGroup.breakdown.fixedCalendarMinutes,
-                                      language
-                                    ),
-                                  })
-                                : ''}
-                            </p>
-                          )}
+                          {activeDayTimeline && <DayTotals minutes={activeDayTimeline.minutes} />}
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            {t('day.freeHint')}
+                          </p>
                         </div>
                       </div>
 
-                      {activeDayGroup.tasks.length === 0 ? (
-                        <div className="py-8 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                      {activeDayGroup.tasks.length === 0 && (
+                        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                           {activeDayGroup.breakdown?.zeroCapacityReason ||
                             t('dist.noSessionsOnDate')}
-                        </div>
-                      ) : (
-                        <ul className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-                          {activeDayGroup.tasks.map((task, idx) => {
-                            const targetName =
-                              targetTitleMap.get(task.targetId) ||
-                              (task.targetId === 'general' ? t('dist.generalTask') : task.targetId);
-
-                            return (
-                              <li
-                                key={`${task.workKey}_${task.dayDate}_${idx}`}
-                                className="px-4 py-3.5 bg-white dark:bg-slate-900 space-y-1.5"
-                              >
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                                    <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-200 tabular-nums whitespace-nowrap">
-                                      {formatClockRange(task.scheduledTime, task.endTime, language)}
-                                    </span>
-                                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                      {task.title}
-                                    </span>
-                                  </div>
-                                  <span className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-200 tabular-nums shrink-0">
-                                    {formatDurationCompact(task.estimatedMinutes, language)}
-                                  </span>
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums pl-6">
-                                  <span>{targetName}</span>
-                                  <span aria-hidden="true">·</span>
-                                  <span>
-                                    {formatNumber(task.plannedUnits)} {task.unitLabel}
-                                  </span>
-                                  {task.priority && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span>
-                                        {t(PRIORITY_KEYS[task.priority] ?? 'dist.priorityMedium')}
-                                      </span>
-                                    </>
-                                  )}
-                                  {task.isRegularMust && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span className="font-medium text-blue-700 dark:text-blue-400">
-                                        {t('dist.regularMust')}
-                                      </span>
-                                    </>
-                                  )}
-                                  {task.flexibility === 'fixed' && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span className="inline-flex items-center gap-1 font-medium text-slate-700 dark:text-slate-300">
-                                        <Lock className="w-3 h-3" aria-hidden="true" />
-                                        {t('dist.fixed')}
-                                      </span>
-                                    </>
-                                  )}
-                                  {task.partIndex && task.partTotal && task.partTotal > 1 && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span>
-                                        {t('dist.partOfTotal', {
-                                          index: formatNumber(task.partIndex),
-                                          total: formatNumber(task.partTotal),
-                                        })}
-                                      </span>
-                                    </>
-                                  )}
-                                </div>
-
-                                {(task.scheduleExplanation?.summary || task.aiRationale) && (
-                                  <p className="text-xs text-slate-500 dark:text-slate-400 pl-6 leading-relaxed">
-                                    {task.scheduleExplanation?.summary || task.aiRationale}
-                                  </p>
+                        </p>
+                      )}
+                      {activeDayTimeline && (
+                        <DayTimeline
+                          timeline={activeDayTimeline}
+                          renderWork={({ startTime, endTime, title, work }) =>
+                            work.session ? (
+                              <SessionDetails
+                                task={work.session}
+                                targetName={
+                                  targetTitleMap.get(work.session.targetId) ||
+                                  (work.session.targetId === 'general'
+                                    ? t('dist.generalTask')
+                                    : work.session.targetId)
+                                }
+                              />
+                            ) : (
+                              <DayWorkRow
+                                startTime={startTime}
+                                endTime={endTime}
+                                title={title ?? ''}
+                                minutes={work.kept.estimatedMinutes}
+                                icon={work.kept.isDone ? CheckCircle2 : Lock}
+                                note={t(
+                                  work.kept.isDone
+                                    ? 'day.keptDone'
+                                    : work.kept.locked
+                                    ? 'day.keptLocked'
+                                    : 'day.keptStays'
                                 )}
-                              </li>
-                            );
-                          })}
-                        </ul>
+                              />
+                            )
+                          }
+                        />
                       )}
                     </>
                   )}

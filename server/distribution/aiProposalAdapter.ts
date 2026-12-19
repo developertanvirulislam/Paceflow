@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { aiService as defaultAIService, type MultiProviderAIService } from '../ai/aiService.ts';
 import { type AIProviderId, AIServiceError } from '../ai/types.ts';
-import { isSessionCountUnit } from './taskNormalizer.ts';
+import { isSessionCountUnit } from './sessionLengths.ts';
 import type {
   AICandidateTaskProposal,
   AIProposalAdapterResult,

@@ -12,7 +12,7 @@ import {
 import { createDefaultSleepSchedule } from '../../shared/sleepSchedule.ts';
 import { validatePreferenceContradictions } from '../../shared/schedulingPreferences.ts';
 import { runDeterministicDistribution } from '../distribution/orchestrator.ts';
-import { isSessionCountUnit } from '../distribution/taskNormalizer.ts';
+import { isSessionCountUnit } from '../distribution/sessionLengths.ts';
 import type { DistributionEngineRequest, DistributionTargetInput } from '../distribution/types.ts';
 
 test('goal dates count the start day: 120 days from 21 Dec ends on 19 Apr', () => {
