@@ -1,5 +1,5 @@
 import { isHourUnit } from '../../shared/deadlinePace.ts';
-import type { EnginePriority } from './types.ts';
+import type { EnginePriority, NormalizedWorkItem } from './types.ts';
 
 /** A crowded day still gives each required session at least this much. */
 export const SHORTEST_SESSION_MINUTES = 15;
@@ -28,6 +28,11 @@ export function unitsOfFirstPiece(units: number, unitLabel: string, share: numbe
   return Number.isInteger(units) && units >= 2 && !isHourUnit(unitLabel)
     ? Math.min(units - 1, Math.max(1, Math.round(part)))
     : Number(part.toFixed(2));
+}
+
+/** A task that already has its day and time, with nothing done yet, stays one session. */
+export function isPlannedAsOneBlock(item: NormalizedWorkItem): boolean {
+  return Boolean(item.ownDay && item.existingScheduledTime) && item.alreadyCompletedMinutes === 0;
 }
 
 const LEAST_IMPORTANT_FIRST: EnginePriority[] = ['low', 'medium', 'high', 'critical'];

@@ -67,6 +67,10 @@ const daysOf = (result: Plan, targetId: string) =>
   result.tasks.filter((t) => t.targetId === targetId).map((t) => t.dayDate).sort();
 const unitsOf = (result: Plan, targetId: string) =>
   total(result.tasks.filter((t) => t.targetId === targetId).map((t) => t.plannedUnits));
+const placesOf = (result: Plan, sourceTaskId: string) =>
+  result.tasks
+    .filter((t) => t.sourceTaskId === sourceTaskId)
+    .map((t) => `${t.dayDate} ${t.scheduledTime} ${t.estimatedMinutes}`);
 const saved = (result: Plan): DistributionTaskInput[] =>
   result.tasks.map((t, i) => ({ ...t, id: `saved_${i}`, status: 'pending', isDone: false, completedUnits: 0 }) as unknown as DistributionTaskInput);
 
@@ -210,6 +214,63 @@ test('a one-time appointment is never moved from its time', () => {
   assert.equal(result.tasks.length, 0);
   assert.equal(result.unscheduledItems.length, 1);
   assert.ok(!result.replacedTaskIds.includes('lunch'), 'Apply must not remove it');
+});
+
+test('a task that already has its day and time keeps them when the days are planned again', () => {
+  const own = [
+    task({ id: 'dentist', dayDate: '2026-12-23', scheduledTime: '16:00', flexibility: 'fixed' }),
+    task({ id: 'call', dayDate: '2026-12-24', scheduledTime: '18:00', estimatedMinutes: 90, priority: 'low' }),
+    task({ id: 'report', scheduledTime: '15:00' }),
+  ];
+  const result = plan([habit('video', 60, { dailyTime: '20:00' }), habit('book', 30)], { existingTasks: own });
+  assert.deepEqual(placesOf(result, 'dentist'), ['2026-12-23 16:00 60']);
+  assert.deepEqual(placesOf(result, 'call'), ['2026-12-24 18:00 90']);
+  assert.deepEqual(placesOf(result, 'report'), [`${TODAY} 15:00 60`]);
+  assert.deepEqual(daysOf(result, 'video'), DATES);
+  assert.deepEqual(result.validationViolations, []);
+});
+
+test('a task that loses its time gets the nearest free one, and on a full day the next day', () => {
+  const report = task({ id: 'report', scheduledTime: '15:00' });
+  const call = task({ id: 'call', scheduledTime: '17:30' });
+  const emergency = (scheduledTime: string, estimatedMinutes: number) =>
+    task({ id: `emergency-${scheduledTime}`, locked: true, scheduledTime, estimatedMinutes });
+
+  const result = plan([], { existingTasks: [report, call, emergency('15:00', 120)] });
+  assert.deepEqual(placesOf(result, 'report'), [`${TODAY} 14:00 60`]);
+  assert.deepEqual(placesOf(result, 'call'), [`${TODAY} 17:30 60`]);
+
+  // At 14:30 the time before the emergency is too short, and 17:30 belongs to the call.
+  const later = plan([], { existingTasks: [report, call, emergency('15:00', 120)], elapsedTodayMinutes: toMin('14:30') });
+  assert.deepEqual(placesOf(later, 'report'), [`${TODAY} 18:30 60`]);
+  assert.deepEqual(placesOf(later, 'call'), [`${TODAY} 17:30 60`]);
+
+  const fullDay = plan([], { existingTasks: [report, emergency('07:30', 480), emergency('15:30', 480)] });
+  assert.deepEqual(placesOf(fullDay, 'report'), [`${DATES[1]} 15:00 60`]);
+  for (const r of [result, later, fullDay]) assert.deepEqual(r.validationViolations, []);
+});
+
+test('an appointment comes before daily work, which is planned around it', () => {
+  // This Monday only 06:50-08:30 and 22:00-23:00 are free.
+  const monday = '2026-12-21';
+  const meeting = task({ id: 'meeting', dayDate: monday, scheduledTime: '22:00', flexibility: 'fixed', priority: 'low' });
+  const daily = [habit('video', 60, { dailyTime: '22:00' }), ...['a', 'b', 'c', 'd'].map((id) => habit(id, 60))];
+  const result = plan(daily, { classRoutines: [classOn(1, '08:30', '22:00')], existingTasks: [meeting] });
+
+  assert.deepEqual(placesOf(result, 'meeting'), [`${monday} 22:00 60`]);
+  for (const target of daily) assert.deepEqual(daysOf(result, target.id), DATES, target.id);
+  const sessions = result.tasks.filter((t) => t.dayDate === monday && t.targetId !== 'general');
+  assert.deepEqual(sessions.map((t) => t.estimatedMinutes), [20, 20, 20, 20, 20]);
+  assert.deepEqual(result.validationViolations, []);
+  assertNoOverlap(result, [{ dayDate: monday, start: '08:30', end: '22:00' }]);
+});
+
+test('an appointment that has begun stays, and nothing else is planned on its time', () => {
+  const meeting = task({ id: 'meeting', scheduledTime: '14:00', flexibility: 'fixed' });
+  const result = plan([habit('book', 30)], { existingTasks: [meeting], elapsedTodayMinutes: toMin('14:10') });
+  assert.ok(!result.replacedTaskIds.includes('meeting'));
+  assert.equal(result.unscheduledItems.length, 0);
+  assert.equal(result.tasks.find((t) => t.dayDate === TODAY)?.scheduledTime, '15:00');
 });
 
 test('nothing is planned in the part of today that is over', () => {

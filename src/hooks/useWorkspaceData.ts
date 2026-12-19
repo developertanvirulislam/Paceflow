@@ -88,6 +88,7 @@ import {
   validateTargetCompletionGate,
 } from '../../shared/targetRules';
 import { inferTimeBlockFromHHMMShared } from '../../shared/schedulingPreferences';
+import { sanitizeTaskModules } from '../../shared/taskSteps';
 import { auth, db, handleFirestoreError, OperationType, testFirestoreConnection } from '../firebase';
 import {
   deletePlaceAlarmOnServer,
@@ -197,43 +198,6 @@ function sanitizeTaskRecurrence(r?: TaskRecurrence): TaskRecurrence | undefined 
       : {}),
     ...(r.endDate && isValidDateStr(r.endDate) ? { endDate: r.endDate } : {}),
   };
-}
-
-function sanitizeTaskModules(modules?: TaskModule[]): TaskModule[] | undefined {
-  if (!Array.isArray(modules)) return undefined;
-  return modules.slice(0, 25).map((m, idx) => ({
-    id:
-      m.id && FIELD_LIMITS.ID_PATTERN.test(m.id)
-        ? m.id.slice(0, 128)
-        : `mod_${Date.now()}_${idx}`,
-    title: (m.title || `Module ${idx + 1}`).trim().slice(0, 160) || `Module ${idx + 1}`,
-    ...(m.description?.trim() ? { description: m.description.trim().slice(0, 400) } : {}),
-    estimatedMinutes: Math.min(720, Math.max(1, Math.round(Number(m.estimatedMinutes) || 15))),
-    ...(typeof m.actualMinutes === 'number' && Number.isFinite(m.actualMinutes)
-      ? { actualMinutes: Math.max(0, Math.round(m.actualMinutes)) }
-      : {}),
-    status: m.status === 'done' || m.status === 'in_progress' ? m.status : 'pending',
-    ...(m.priority ? { priority: m.priority } : {}),
-    ...(m.dueDate && isValidDateStr(m.dueDate) ? { dueDate: m.dueDate } : {}),
-    ...(m.energyRequirement ? { energyRequirement: m.energyRequirement } : {}),
-    ...(m.notes?.trim() ? { notes: m.notes.trim().slice(0, 400) } : {}),
-    ...(Array.isArray(m.units)
-      ? {
-          units: m.units.slice(0, 30).map((u, uIdx) => ({
-            id:
-              u.id && FIELD_LIMITS.ID_PATTERN.test(u.id)
-                ? u.id.slice(0, 128)
-                : `unit_${Date.now()}_${idx}_${uIdx}`,
-            title: (u.title || `Unit ${uIdx + 1}`).trim().slice(0, 140) || `Unit ${uIdx + 1}`,
-            status: u.status === 'done' ? ('done' as const) : ('pending' as const),
-            ...(typeof u.estimatedMinutes === 'number'
-              ? { estimatedMinutes: Math.min(360, Math.max(1, Math.round(u.estimatedMinutes))) }
-              : {}),
-            ...(u.energyRequirement ? { energyRequirement: u.energyRequirement } : {}),
-          })),
-        }
-      : {}),
-  }));
 }
 
 export type TaskUndoSnapshot = Pick<
@@ -4363,6 +4327,8 @@ export function useWorkspaceData(onWorkspaceChange?: (event: WorkspaceMutationEv
       flexibility?: DailyTask['flexibility'];
       schedulingPreferences?: SchedulingPreferences;
       status?: 'pending' | 'unscheduled';
+      /** Planning again leaves a locked task at its day and time. */
+      locked?: boolean;
       rescheduleOtherTask?: {
         task: DailyTask;
         newDayDate: string;
@@ -4450,6 +4416,7 @@ export function useWorkspaceData(onWorkspaceChange?: (event: WorkspaceMutationEv
         ...(cleanDependsOn && cleanDependsOn.length > 0 ? { dependsOnTaskIds: cleanDependsOn } : {}),
         ...(input.preferredTimeOfDay ? { preferredTimeOfDay: input.preferredTimeOfDay } : {}),
         ...(input.flexibility ? { flexibility: input.flexibility } : {}),
+        ...(input.locked ? { locked: true } : {}),
         ...(sanitizeSchedulingPreferencesForFirestore(input.schedulingPreferences)
           ? {
               schedulingPreferences: sanitizeSchedulingPreferencesForFirestore(

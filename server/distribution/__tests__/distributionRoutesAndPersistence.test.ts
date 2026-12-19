@@ -1906,6 +1906,61 @@ test('Phase 3 Data Integrity: preserves done/cancelled/locked/in_progress, parti
   }
 });
 
+test('Apply keeps what the user wrote on a task: description, notes and steps', async () => {
+  const ctx = await withDistributionServer({});
+  try {
+    const db = ctx.client.ensureUser(USER_1.uid);
+    const modules = [
+      { id: 'mod_1', title: 'Find the papers', estimatedMinutes: 20, status: 'done' },
+      { id: 'mod_2', title: 'Fill in the form', estimatedMinutes: 40, status: 'pending', notes: 'Page 2 too' },
+    ];
+    db.tasks.set('task_own', {
+      id: 'task_own',
+      ownerId: USER_1.uid,
+      targetId: 'general',
+      monthKey: '2026-12',
+      dayDate: '2026-12-01',
+      title: 'Passport renewal',
+      category: 'personal',
+      plannedUnits: 1,
+      completedUnits: 0,
+      unitLabel: 'step',
+      estimatedMinutes: 60,
+      timeBlock: 'afternoon',
+      scheduledTime: '16:00',
+      isDone: false,
+      status: 'pending',
+      description: 'At the regional office',
+      notes: 'Bring two photos',
+      measurementUnit: 'units',
+      isCustom: true,
+      modules,
+      aiRationale: 'Added manually by user.',
+    } as unknown as DistributionTaskInput & Record<string, unknown>);
+
+    const res = await apiJson(ctx.baseUrl, '/api/distribution/apply', {
+      method: 'POST',
+      token: USER_1.idToken,
+      body: {
+        previewRequest: { horizon: 'week', mode: 'plan', todayDate: '2026-11-30', loadFromFirestore: true },
+      },
+    });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal(db.tasks.has('task_own'), false, 'the old document is replaced');
+    const planned = Array.from(db.tasks.values()).filter((t) => t.title === 'Passport renewal');
+    assert.equal(planned.length, 1);
+    const [task] = planned;
+    assert.deepEqual([task.dayDate, task.scheduledTime], ['2026-12-01', '16:00']);
+    assert.equal(task.description, 'At the regional office');
+    assert.equal(task.notes, 'Bring two photos');
+    assert.equal(task.measurementUnit, 'units');
+    assert.equal(task.isCustom, true);
+    assert.deepEqual(task.modules, modules);
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('Phase 3.5 Rules Audit: validates nested task maps/lists, target existence, user profile existence, and revision optional fields', () => {
   const validTask = {
     ownerId: USER_1.uid,

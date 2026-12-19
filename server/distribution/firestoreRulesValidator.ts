@@ -7,6 +7,7 @@ import type {
   TargetPriority,
   TaskExecutionStatus,
   TaskFlexibility,
+  TaskModule,
   TaskRecurrence,
   TimeBlock,
 } from '../../src/types.ts';
@@ -445,6 +446,8 @@ export function buildTaskDocPayloadFromDraft(params: {
   resolvedDependsOnTaskIds?: string[];
   scheduleRevision: number;
   existingSourceTask?: Partial<DailyTask>;
+  /** The steps that this session takes over from the task it replaces. */
+  steps?: TaskModule[];
 }): Record<string, unknown> {
   const { draft, existingSourceTask } = params;
   const safeDayDate =
@@ -577,9 +580,32 @@ export function buildTaskDocPayloadFromDraft(params: {
     ...(isValidFirestoreDocId(draft.parentTaskId, 128)
       ? { parentTaskId: draft.parentTaskId }
       : {}),
+    ...detailsWrittenByUser(existingSourceTask),
+    ...(params.steps?.length ? { modules: params.steps } : {}),
     aiRationale: (typeof draft.aiRationale === 'string' ? draft.aiRationale : '')
       .trim()
       .slice(0, 400),
+  };
+}
+
+/** What the user wrote on a task. The planner does not know it, so it must outlive a new plan. */
+function detailsWrittenByUser(task?: Partial<DailyTask>): Partial<DailyTask> {
+  if (!task) return {};
+  const description = typeof task.description === 'string' ? task.description.slice(0, 600) : '';
+  const notes = typeof task.notes === 'string' ? task.notes.slice(0, 600) : '';
+  return {
+    ...(description ? { description } : {}),
+    ...(notes ? { notes } : {}),
+    ...(task.measurementUnit && VALID_MEASUREMENT_UNITS.has(task.measurementUnit)
+      ? { measurementUnit: task.measurementUnit }
+      : {}),
+    ...(typeof task.cognitiveIntensity === 'number' &&
+    task.cognitiveIntensity >= 1 &&
+    task.cognitiveIntensity <= 5
+      ? { cognitiveIntensity: task.cognitiveIntensity }
+      : {}),
+    ...(typeof task.splittable === 'boolean' ? { splittable: task.splittable } : {}),
+    ...(typeof task.isCustom === 'boolean' ? { isCustom: task.isCustom } : {}),
   };
 }
 

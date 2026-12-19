@@ -1,6 +1,7 @@
 import { sumMinuteTuples } from '../../shared/capacityEngine.ts';
 import {
   fitRequiredSessions,
+  isPlannedAsOneBlock,
   SHORTEST_SESSION_MINUTES,
   shortestTotal,
   unitsAfterShortening,
@@ -123,6 +124,28 @@ function movableRoom(day: DayAvailability): number {
   );
 }
 
+/** The reserve of a day that is planned as a whole: only for work that has to happen on that day. */
+function reserveOf(day: DayAvailability): number {
+  return day.computation.availabilityMode === 'full_day' ? day.computation.recoveryBufferMinutes : 0;
+}
+
+/** Counts the part of the reserve that the work of the day needs as usable time. */
+function borrowFromReserve(day: DayAvailability): void {
+  const borrowed = day.allocatedMinutes - day.usableCapacityMinutes;
+  if (borrowed <= 0) return;
+  day.usableCapacityMinutes += borrowed;
+  day.computation.availableCapacityMinutes += borrowed;
+  day.computation.recoveryBufferMinutes -= borrowed;
+}
+
+/** A day first, then the days after it, then the days before it, the closest ones first. */
+function byCloseness(dates: string[], dayDate: string): string[] {
+  return [
+    ...dates.filter((d) => d >= dayDate),
+    ...dates.filter((d) => d < dayDate).reverse(),
+  ];
+}
+
 function longestGap(day: DayAvailability): number {
   return day.baseFreeIntervals.reduce((max, [s, e]) => Math.max(max, e - s), 0);
 }
@@ -176,6 +199,31 @@ export function allocateByPriorityAndUrgency(params: {
     allocatedDatesByWorkKey.set(chunk.workKey, dList);
   };
 
+  // PASS 0: Appointments have their own day and time, so the rest is planned around them
+  for (const { item, eligibleDates } of flexibleItems) {
+    const day = item.isFixedTime && item.ownDay ? daysByDate.get(item.ownDay) : undefined;
+    if (
+      !day ||
+      !eligibleDates.includes(day.dayDate) ||
+      item.dependsOnWorkKeys.length > 0 ||
+      item.remainingMinutes > day.remainingCapacityMinutes + reserveOf(day)
+    ) {
+      continue;
+    }
+    recordAllocation({
+      chunkKey: `chk_${item.workKey}_${day.dayDate}`,
+      workKey: item.workKey,
+      dayDate: day.dayDate,
+      item,
+      allocatedMinutes: item.remainingMinutes,
+      plannedUnits: item.plannedUnits,
+      isRegularMust: false,
+      allocationReason: `Appointment on ${day.dayDate}.`,
+    });
+    borrowFromReserve(day);
+    fullyAllocatedWorkKeys.add(item.workKey);
+  }
+
   // PASS 1: Regular Must Tasks FIRST on every required recurrence date
   for (const dayDate of orderedDates) {
     const day = daysByDate.get(dayDate);
@@ -227,11 +275,9 @@ export function allocateByPriorityAndUrgency(params: {
 
     // Required work happens every day: on a crowded day the sessions get shorter, and they may use
     // the day's reserve. A session is left out only when even the shortest ones do not all fit.
-    const reserve =
-      day.computation.availabilityMode === 'full_day' ? day.computation.recoveryBufferMinutes : 0;
     const room = Math.min(
-      day.remainingCapacityMinutes + reserve,
-      sumMinuteTuples(day.baseFreeIntervals)
+      day.remainingCapacityMinutes + reserveOf(day),
+      sumMinuteTuples(day.baseFreeIntervals) - day.allocatedMinutes
     );
     const fitOpen = () => {
       const sessions = open.map((occ) => ({ minutes: occ.estimatedMinutes, priority: occ.item.priority }));
@@ -282,12 +328,7 @@ export function allocateByPriorityAndUrgency(params: {
       fullyAllocatedWorkKeys.add(occ.occurrenceKey);
     });
 
-    const borrowed = day.allocatedMinutes - day.usableCapacityMinutes;
-    if (borrowed > 0) {
-      day.usableCapacityMinutes += borrowed;
-      day.computation.availableCapacityMinutes += borrowed;
-      day.computation.recoveryBufferMinutes -= borrowed;
-    }
+    borrowFromReserve(day);
   }
 
   // Mark mandatory workKeys fully allocated if every occurrence succeeded
@@ -316,6 +357,7 @@ export function allocateByPriorityAndUrgency(params: {
 
   for (const flex of sortedFlexible) {
     const item = flex.item;
+    if (fullyAllocatedWorkKeys.has(item.workKey)) continue;
 
     // Check prerequisite status
     let blockedByFailure: UnallocatedWorkRecord | undefined;
@@ -375,7 +417,10 @@ export function allocateByPriorityAndUrgency(params: {
       continue;
     }
 
-    const candidateDates = flex.eligibleDates.filter((d) => d >= earliestAllowedDate);
+    const openDates = flex.eligibleDates.filter(
+      (d) => d >= earliestAllowedDate && (!item.ownDay || !item.isFixedTime || d === item.ownDay)
+    );
+    const candidateDates = item.ownDay ? byCloseness(openDates, item.ownDay) : openDates;
     if (candidateDates.length === 0) {
       const rec: UnallocatedWorkRecord = {
         workKey: item.workKey,
@@ -407,10 +452,7 @@ export function allocateByPriorityAndUrgency(params: {
       const pinned = item.pinnedDate;
       countPinned(item.targetId, pinned, -1);
       const sessionsOn = (d: string) => pinnedSessions.get(`${item.targetId}@${d}`) ?? 0;
-      const byCloseness = [
-        ...candidateDates.filter((d) => d >= pinned),
-        ...candidateDates.filter((d) => d < pinned).reverse(),
-      ];
+      const closestDates = byCloseness(candidateDates, pinned);
       const hasRoom = (d: string) => {
         const day = daysByDate.get(d);
         if (!day || movableRoom(day) < item.remainingMinutes) return false;
@@ -418,7 +460,7 @@ export function allocateByPriorityAndUrgency(params: {
           ? sumMinuteTuples(day.baseFreeIntervals) >= item.remainingMinutes
           : longestGap(day) >= item.remainingMinutes;
       };
-      const dayDate = byCloseness
+      const dayDate = closestDates
         .filter((d) => hasRoom(d))
         .sort((a, b) => sessionsOn(a) - sessionsOn(b))[0];
       if (dayDate) {
@@ -442,7 +484,7 @@ export function allocateByPriorityAndUrgency(params: {
 
       let minutesLeft = item.remainingMinutes;
       let unitsLeft = item.plannedUnits;
-      for (const d of item.splittable && !item.isFixedTime ? byCloseness : []) {
+      for (const d of item.splittable && !item.isFixedTime ? closestDates : []) {
         const day = daysByDate.get(d);
         if (!day || minutesLeft <= 0) continue;
         const free = Math.min(movableRoom(day), longestGap(day));
@@ -490,30 +532,37 @@ export function allocateByPriorityAndUrgency(params: {
       continue;
     }
 
-    // Small one-time tasks (<= 45m): prefer keeping completely in ONE session on a single day
-    if (item.isOneTime && item.remainingMinutes <= 45) {
-      const wholeFitDate = candidateDates.find((d) => {
-        const day = daysByDate.get(d);
-        return Boolean(
-          day && movableRoom(day) >= item.remainingMinutes && longestGap(day) >= item.remainingMinutes
-        );
+    // Small one-time tasks (<= 45m) and the ones that cannot be cut: ONE session on a single day.
+    // A longer task that already has its time stays in one piece on its day, if there is a gap for it.
+    const staysWhole =
+      item.isOneTime && (item.remainingMinutes <= 45 || !item.splittable || item.isFixedTime);
+    const staysWholeOnOwnDay =
+      isPlannedAsOneBlock(item) &&
+      item.remainingMinutes <= (item.explicitMaxSessionMinutes ?? Infinity);
+    const wholeFitDate = candidateDates.find((d) => {
+      if (!staysWhole && !(staysWholeOnOwnDay && d === item.ownDay)) return false;
+      const day = daysByDate.get(d);
+      return Boolean(
+        day && movableRoom(day) >= item.remainingMinutes && longestGap(day) >= item.remainingMinutes
+      );
+    });
+
+    if (wholeFitDate) {
+      recordAllocation({
+        chunkKey: `chk_${item.workKey}_${wholeFitDate}`,
+        workKey: item.workKey,
+        dayDate: wholeFitDate,
+        item,
+        allocatedMinutes: item.remainingMinutes,
+        plannedUnits: item.plannedUnits,
+        isRegularMust: false,
+        allocationReason: `Task of ${item.remainingMinutes}m kept intact in one session on ${wholeFitDate}.`,
       });
+      fullyAllocatedWorkKeys.add(item.workKey);
+      continue;
+    }
 
-      if (wholeFitDate) {
-        recordAllocation({
-          chunkKey: `chk_${item.workKey}_${wholeFitDate}`,
-          workKey: item.workKey,
-          dayDate: wholeFitDate,
-          item,
-          allocatedMinutes: item.remainingMinutes,
-          plannedUnits: item.plannedUnits,
-          isRegularMust: false,
-          allocationReason: `One-time task (${item.remainingMinutes}m <= 45m) kept intact in one session on ${wholeFitDate}.`,
-        });
-        fullyAllocatedWorkKeys.add(item.workKey);
-        continue;
-      }
-
+    if (staysWhole) {
       // If cannot fit intact anywhere and not splittable (or <= explicitMin), cannot place
       const minAllowed = item.explicitMinSessionMinutes ?? item.remainingMinutes;
       if (!item.splittable || item.isFixedTime || minAllowed >= item.remainingMinutes) {

@@ -1,3 +1,4 @@
+import { isPlannedAsOneBlock } from './sessionLengths.ts';
 import type {
   AllocatedWorkChunk,
   DayAvailability,
@@ -93,17 +94,18 @@ export function splitIntoSchedulableSessions(params: {
         lastSessionKeysByWorkKey.set(item.workKey, [sKey]);
       };
 
-      // 1. Small one-time tasks <= 45m stay in ONE session whenever feasible
-      const smallOneTimeKeepIntact =
-        item.isOneTime &&
-        totalMin <= 45 &&
+      // 1. Small one-time tasks <= 45m, and tasks that were already planned as one block, stay in
+      // ONE session whenever feasible
+      const keepIntact =
+        ((item.isOneTime && totalMin <= 45) ||
+          (isPlannedAsOneBlock(item) && totalMin === item.remainingMinutes)) &&
         totalMin <= maxContiguousGap &&
         (explicitMax === undefined || explicitMax >= totalMin);
 
       // 2. Non-splittable or fixed-time items stay in ONE session
       const cannotSplit = !item.splittable || item.isFixedTime || item.maxSessionsPerDay <= 1;
 
-      if (smallOneTimeKeepIntact || cannotSplit) {
+      if (keepIntact || cannotSplit) {
         addWholeSession();
         continue;
       }

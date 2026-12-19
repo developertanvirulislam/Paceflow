@@ -624,6 +624,7 @@ async function resolveAndValidatePreviewRequest(params: {
     recoveryBufferMinutes,
     targets: resolvedTargets,
     existingTasks: resolvedExistingTasks,
+    ...(v.includeBacklog === false ? { includeBacklog: false } : {}),
     environmentCategories: loadedContext.environmentCategories ?? [],
     subcategories: loadedContext.subcategories ?? [],
     classRoutines: loadedContext.classRoutines ?? [],

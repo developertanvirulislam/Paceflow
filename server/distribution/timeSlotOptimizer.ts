@@ -50,6 +50,32 @@ const AWAKE_HOURS: OrderedTimeWindow = {
   isPreferred: false,
 };
 
+/** The time that a task of its own already has, when it is still planned as one session. */
+function ownTimeOf({ item, estimatedMinutes, partTotal }: SessionCandidate): OrderedTimeWindow | null {
+  const time = item.existingScheduledTime ?? '';
+  if (!item.ownDay || (partTotal ?? 1) > 1 || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return null;
+  const startMin = Math.min(hhmmToMinutesSafe(time), 1440 - estimatedMinutes);
+  return {
+    key: 'own_time',
+    startMin,
+    endMin: startMin + estimatedMinutes,
+    label: time,
+    isPreferred: true,
+  };
+}
+
+/** Only a one-time appointment is bound to its time; daily and target-date work can leave it. */
+function isBoundToTime({ item, isRegularMust }: SessionCandidate): boolean {
+  return item.isFixedTime && !isRegularMust && !item.isPacedSession;
+}
+
+/** Appointments choose their time first, then usual times, then the times that tasks already have. */
+function placementRank(candidate: SessionCandidate): number {
+  if (candidate.item.isFixedTime) return isBoundToTime(candidate) ? 0 : 1;
+  if (ownTimeOf(candidate)) return 2;
+  return candidate.isRegularMust ? 3 : 4;
+}
+
 function buildOrderedWindows(candidate: SessionCandidate): {
   preferred: OrderedTimeWindow[];
   fallback: OrderedTimeWindow[];
@@ -134,6 +160,16 @@ function buildOrderedWindows(candidate: SessionCandidate): {
       label: candidate.item.existingScheduledTime,
       isPreferred: true,
     });
+  }
+
+  // A task keeps its time as long as the time suits its preferences
+  const ownTime = ownTimeOf(candidate);
+  if (
+    ownTime &&
+    (preferred.length === 0 ||
+      preferred.some((w) => ownTime.startMin >= w.startMin && ownTime.endMin <= w.endMin))
+  ) {
+    preferred.unshift(ownTime);
   }
 
   // Default anytime when nothing specified
@@ -277,7 +313,7 @@ export function optimizeTimeSlots(params: {
 
     const candidates = [...(sessionsByDate.get(dayDate) ?? [])];
 
-    // Topological ordering inside day + fixed-time first + Regular Must first + Priority
+    // Topological ordering inside day + given times first + Regular Must first + Priority
     const candMap = new Map(candidates.map((c) => [c.sessionKey, c]));
     const inDeg = new Map<string, number>();
     const children = new Map<string, string[]>();
@@ -294,8 +330,8 @@ export function optimizeTimeSlots(params: {
     }
 
     const sortReady = (a: SessionCandidate, b: SessionCandidate) => {
-      if (a.item.isFixedTime !== b.item.isFixedTime) return a.item.isFixedTime ? -1 : 1;
-      if (a.isRegularMust !== b.isRegularMust) return a.isRegularMust ? -1 : 1;
+      const rankCmp = placementRank(a) - placementRank(b);
+      if (rankCmp !== 0) return rankCmp;
       const pCmp = PRIORITY_RANK[a.item.priority] - PRIORITY_RANK[b.item.priority];
       if (pCmp !== 0) return pCmp;
       return a.item.stableOrderIndex - b.item.stableOrderIndex || (a.partIndex ?? 0) - (b.partIndex ?? 0);
@@ -410,9 +446,13 @@ export function optimizeTimeSlots(params: {
       }
 
       const { preferred, fallback } = buildOrderedWindows(cand);
-      // Daily and target-date work happens on its day even when its usual time is taken or over.
-      // Only a one-time appointment is bound to its time.
-      const canLeaveFixedTime = item.isFixedTime && (cand.isRegularMust || Boolean(item.isPacedSession));
+      // Work happens on its day even when its usual time is taken or over: then as close to that
+      // time as possible. Only a one-time appointment is bound to its time.
+      const wantedTime = isBoundToTime(cand)
+        ? null
+        : item.isFixedTime
+          ? preferred[0]
+          : ownTimeOf(cand);
 
       let chosenSlot: { startMin: number; endMin: number; window: OrderedTimeWindow } | null = null;
       for (const win of preferred) {
@@ -429,7 +469,7 @@ export function optimizeTimeSlots(params: {
       }
 
       // Soft preferred-window fallback when preferred windows are unavailable
-      if (!chosenSlot && !item.isFixedTime) {
+      if (!chosenSlot && !item.isFixedTime && !wantedTime) {
         for (const win of fallback) {
           const hit = findFirstSlotInWindow({
             freeIntervals: day.freeIntervals,
@@ -450,17 +490,15 @@ export function optimizeTimeSlots(params: {
         ]);
         const minutes = cand.estimatedMinutes;
         let hit: FreeSlot | null = null;
-        if (canLeaveFixedTime) {
-          const wantedStartMin = preferred[0].startMin;
-          const laterFixedTimes = orderedCandidates
+        if (wantedTime) {
+          const timesOfOthers = orderedCandidates
             .slice(candIndex + 1)
-            .filter((c) => c.item.isFixedTime)
             .map((c) => buildOrderedWindows(c).preferred[0])
-            .filter((w) => w.key === 'custom_range' || w.key === 'fixed_slot')
+            .filter((w) => ['custom_range', 'fixed_slot', 'own_time'].includes(w.key))
             .map((w): [number, number] => [w.startMin, w.endMin]);
           hit =
-            findNearestSlot(subtractMinuteTuples(openTime, laterFixedTimes), wantedStartMin, minutes) ??
-            findNearestSlot(openTime, wantedStartMin, minutes);
+            findNearestSlot(subtractMinuteTuples(openTime, timesOfOthers), wantedTime.startMin, minutes) ??
+            findNearestSlot(openTime, wantedTime.startMin, minutes);
         } else if (isFullDay && !item.isFixedTime) {
           hit = findNearestSlot(openTime, 0, minutes);
         }
@@ -478,7 +516,9 @@ export function optimizeTimeSlots(params: {
           ? diagnoseWindowBlocker({ day, window: primaryPref })
           : { reasonCode: 'preferred_window_unavailable' as const };
         const resolvedClass = classifyTimeWindowFromMinutes(chosenSlot.startMin);
-        softShifts.push({
+        // That the old time of a task is over needs no warning; that something else took it does.
+        const isWorthAWarning = primaryPref?.key !== 'own_time' || Boolean(blocker.blockerTitle);
+        if (isWorthAWarning) softShifts.push({
           sessionKey: cand.sessionKey,
           workKey: item.workKey,
           targetId: item.targetId,
@@ -498,8 +538,8 @@ export function optimizeTimeSlots(params: {
         const blocker = primaryPref
           ? diagnoseWindowBlocker({ day, window: primaryPref })
           : { reasonCode: 'insufficient_daily_capacity' as const };
-        const isBoundToTime = item.isFixedTime && !canLeaveFixedTime;
-        const reasonCode: ConflictReasonCode = isBoundToTime
+        const isBound = isBoundToTime(cand);
+        const reasonCode: ConflictReasonCode = isBound
           ? blocker.reasonCode === 'preferred_window_unavailable'
             ? 'fixed_time_unavailable'
             : blocker.reasonCode
@@ -510,7 +550,7 @@ export function optimizeTimeSlots(params: {
           reasonCode,
           blockerTitle: blocker.blockerTitle,
           requestedWindow: primaryPref?.label,
-          reason: isBoundToTime
+          reason: isBound
             ? `Fixed window (${primaryPref?.label || 'requested time'}) is blocked on ${dayDate}${blocker.blockerTitle ? ` by "${blocker.blockerTitle}"` : ''}.`
             : `No contiguous ${cand.estimatedMinutes}m slot open on ${dayDate} after existing commitments.`,
         });

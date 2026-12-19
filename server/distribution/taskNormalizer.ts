@@ -18,6 +18,7 @@ import {
   type WorkFrequency,
 } from '../../shared/schedulingPreferences.ts';
 import { DEFAULT_USER_TIMEZONE } from '../../shared/classRoutine.ts';
+import { hhmmToMinutes } from '../../shared/sleepSchedule.ts';
 import type {
   EnergyRequirement,
   TargetCategory,
@@ -377,6 +378,16 @@ export function normalizeWorkItems(
     days.add(task.dayDate);
     keptDaysByTarget.set(task.targetId, days);
   };
+  const keepAsItIs = (kept: DistributionTaskInput[], task: DistributionTaskInput) => {
+    kept.push(task);
+    keepDay(task);
+    if (horizonSet.has(task.dayDate)) {
+      lockedOrInProgressUnitsByTarget.set(
+        task.targetId,
+        (lockedOrInProgressUnitsByTarget.get(task.targetId) ?? 0) + Math.max(0, Number(task.plannedUnits) || 0)
+      );
+    }
+  };
 
   const existingTasks = [...(request.existingTasks ?? [])].sort((a, b) =>
     `${a.dayDate}:${a.id}`.localeCompare(`${b.dayDate}:${b.id}`)
@@ -411,25 +422,11 @@ export function normalizeWorkItems(
 
     // Preserve locked or actively running in_progress tasks unconditionally
     if (task.locked) {
-      preservedLockedTasks.push(task);
-      keepDay(task);
-      if (horizonSet.has(task.dayDate)) {
-        lockedOrInProgressUnitsByTarget.set(
-          task.targetId,
-          (lockedOrInProgressUnitsByTarget.get(task.targetId) ?? 0) + Math.max(0, Number(task.plannedUnits) || 0)
-        );
-      }
+      keepAsItIs(preservedLockedTasks, task);
       continue;
     }
     if (task.status === 'in_progress') {
-      preservedInProgressTasks.push(task);
-      keepDay(task);
-      if (horizonSet.has(task.dayDate)) {
-        lockedOrInProgressUnitsByTarget.set(
-          task.targetId,
-          (lockedOrInProgressUnitsByTarget.get(task.targetId) ?? 0) + Math.max(0, Number(task.plannedUnits) || 0)
-        );
-      }
+      keepAsItIs(preservedInProgressTasks, task);
       continue;
     }
 
@@ -442,6 +439,7 @@ export function normalizeWorkItems(
     if (!inHorizon && !isBacklog && !isOverduePending) {
       continue;
     }
+    if (isBacklog && request.includeBacklog === false) continue;
 
     const partialInfo = computePartialRemainingWork(task);
     if (partialInfo.remainingMinutes <= 0) {
@@ -526,6 +524,21 @@ export function normalizeWorkItems(
       matchedSubcategory?.recurrenceType !== 'weekly_frequency' &&
       (isRegularMust || sessionPlan === 'paced');
 
+    const ownDay =
+      inHorizon && !isBacklog && !generated && !isSingleSession && !isRegularMust && !hasOwnRecurrence(task)
+        ? task.dayDate
+        : undefined;
+    // An appointment that has begun stays as it is, and nothing else is planned on its time.
+    if (
+      ownDay === todayDate &&
+      isFixedTime &&
+      task.scheduledTime &&
+      hhmmToMinutes(task.scheduledTime) < (request.elapsedTodayMinutes ?? 0)
+    ) {
+      keepAsItIs(preservedLockedTasks, task);
+      continue;
+    }
+
     const workKey = `task:${task.id}`;
     if (Array.isArray(task.dependsOnTaskIds) && task.dependsOnTaskIds.length > 0) {
       rawTaskDependencies.set(workKey, [...task.dependsOnTaskIds]);
@@ -584,6 +597,7 @@ export function normalizeWorkItems(
       ...(isSingleSession
         ? { pinnedDate: inHorizon ? task.dayDate : orderedHorizon[0] }
         : {}),
+      ...(ownDay ? { ownDay } : {}),
       existingScheduledTime: task.scheduledTime,
       aiRationale:
         task.aiRationale?.trim() ||
