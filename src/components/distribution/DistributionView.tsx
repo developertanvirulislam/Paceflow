@@ -13,7 +13,13 @@ import {
   Siren,
   SlidersHorizontal,
 } from 'lucide-react';
-import { addDaysToDateStr, DEFAULT_USER_TIMEZONE } from '../../../shared/classRoutine';
+import {
+  addDaysToDateStr,
+  DEFAULT_USER_TIMEZONE,
+  getCurrentHHMMInTimeZone,
+} from '../../../shared/classRoutine';
+import { hhmmToMinutes } from '../../../shared/sleepSchedule';
+import { useWallClock } from '../../hooks/useWallClock';
 import { useI18n, type TranslationKey } from '../../i18n';
 import {
   applyDistribution as defaultApplyDistribution,
@@ -58,7 +64,7 @@ import type {
   TargetPriority,
   UserProfile,
 } from '../../types';
-import { buildDayTimeline, previewAsDayWork } from '../../utils/dayTimeline';
+import { buildDayTimeline, passedMinutesOf, previewAsDayWork } from '../../utils/dayTimeline';
 import {
   canApplyDistributionJob,
   classifyPreviewIssues,
@@ -703,6 +709,7 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
     return dayGroups.find((g) => g.dayDate === selectedDayDate) ?? dayGroups[0];
   }, [dayGroups, selectedDayDate]);
 
+  const nowMin = hhmmToMinutes(getCurrentHHMMInTimeZone(DEFAULT_USER_TIMEZONE, useWallClock()));
   const activeDayTimeline = useMemo(() => {
     if (!activeDayGroup || !result) return null;
     const { dayDate } = activeDayGroup;
@@ -721,6 +728,7 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
         tasks: tasks ?? [],
         createdTaskIds: activeJob?.applyProgress?.stagedTaskIds,
       }),
+      passedMin: passedMinutesOf(dayDate, todayDate, nowMin),
     });
   }, [
     activeDayGroup,
@@ -728,10 +736,12 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
     classExceptions,
     classRoutines,
     externalBusyBlocks,
+    nowMin,
     result,
     sleepOverrides,
     sleepSchedules,
     tasks,
+    todayDate,
   ]);
 
   const activeTargetsCount = useMemo(
@@ -1565,6 +1575,12 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
                           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                             {t('day.freeHint')}
                           </p>
+                          {activeDayGroup.dayDate === todayDate &&
+                            Boolean(activeDayTimeline?.minutes.passed) && (
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                {t('day.passedHint')}
+                              </p>
+                            )}
                         </div>
                       </div>
 
@@ -1577,6 +1593,7 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
                       {activeDayTimeline && (
                         <DayTimeline
                           timeline={activeDayTimeline}
+                          nowMin={activeDayGroup.dayDate === todayDate ? nowMin : undefined}
                           renderWork={({ startTime, endTime, title, work }) =>
                             work.session ? (
                               <SessionDetails

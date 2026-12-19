@@ -9,6 +9,7 @@ import {
   type DayTimelineData,
   type DayWork,
   findNowAndNext,
+  passedMinutesOf,
   tasksAsDayWork,
 } from '../../src/utils/dayTimeline.ts';
 
@@ -105,6 +106,32 @@ test('a cancelled class and tasks of other days take no time', () => {
   });
   assert.equal(timeline.minutes.class, 0);
   assert.deepEqual(timeline.entries.filter((e) => e.kind === 'work').map((e) => e.title), ['Mine']);
+});
+
+test('empty hours that are over are not free time', () => {
+  const day = { dayDate: MONDAY, routine: { ...routine, classRoutines: [], externalBusyBlocks: [] } };
+  // A plan made at 16:26 starts at 16:30; the hours before it were not left free.
+  const timeline = buildDayTimeline({ ...day, work: [work('Video', '16:30', 90)], passedMin: 16 * 60 + 26 });
+  assert.deepEqual(rows(timeline).slice(1, 6), [
+    '06:30-06:50 wake_prep',
+    '06:50-16:26 passed',
+    '16:26-16:30 free',
+    '16:30-18:00 work Video',
+    '18:00-23:00 free',
+  ]);
+  assert.equal(timeline.minutes.passed, 576);
+  assert.equal(timeline.minutes.free, 304);
+  assert.equal(sumOf(timeline.minutes), 1440);
+  assert.equal(findNowAndNext(timeline, 16 * 60 + 26).now?.kind, 'free');
+
+  // Work of the past stays work, and without a clock nothing is over.
+  const done = buildDayTimeline({ ...day, work: [work('Video', '09:00', 60)], passedMin: 12 * 60 });
+  assert.equal(done.minutes.work, 60);
+  assert.equal(buildDayTimeline({ ...day, work: [] }).minutes.passed, 0);
+
+  assert.equal(passedMinutesOf('2026-12-18', '2026-12-19', 600), 1440);
+  assert.equal(passedMinutesOf('2026-12-19', '2026-12-19', 600), 600);
+  assert.equal(passedMinutesOf('2026-12-20', '2026-12-19', 600), 0);
 });
 
 test('now and next follow the clock', () => {

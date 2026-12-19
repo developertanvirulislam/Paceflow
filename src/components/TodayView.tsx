@@ -325,6 +325,7 @@ export function TodayView({
     [allTodayTasks]
   );
 
+  const nowMin = hhmmToMinutes(dhakaNowHHMM);
   const dayTimeline = useMemo(
     () =>
       buildDayTimeline({
@@ -337,18 +338,19 @@ export function TodayView({
           externalBusyBlocks,
         },
         work: tasksAsDayWork(allTodayTasks, todayDate),
+        passedMin: nowMin,
       }),
     [
       allTodayTasks,
       classExceptions,
       classRoutines,
       externalBusyBlocks,
+      nowMin,
       sleepOverrides,
       sleepSchedules,
       todayDate,
     ]
   );
-  const nowMin = hhmmToMinutes(dhakaNowHHMM);
   const { now: nowEntry, next: nextEntry } = findNowAndNext(dayTimeline, nowMin);
 
   const liveTimingByTaskId = useMemo(() => {
