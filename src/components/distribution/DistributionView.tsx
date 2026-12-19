@@ -64,14 +64,19 @@ import type {
   TargetPriority,
   UserProfile,
 } from '../../types';
-import { buildDayTimeline, passedMinutesOf, previewAsDayWork } from '../../utils/dayTimeline';
+import {
+  buildDayTimeline,
+  DAY_MINUTES,
+  passedMinutesOf,
+  previewAsDayWork,
+  sumDayMinutes,
+} from '../../utils/dayTimeline';
 import {
   canApplyDistributionJob,
   classifyPreviewIssues,
   describePreviewError,
   formatClockRange,
   formatDurationCompact,
-  formatHoursAndMinutes,
   groupPreviewDays,
   isCapabilityProviderAvailable,
   isPlanGone,
@@ -744,31 +749,35 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
   }, [dayGroups, selectedDayDate]);
 
   const nowMin = hhmmToMinutes(getCurrentHHMMInTimeZone(DEFAULT_USER_TIMEZONE, useWallClock()));
-  const activeDayTimeline = useMemo(() => {
-    if (!activeDayGroup || !result) return null;
-    const { dayDate } = activeDayGroup;
-    return buildDayTimeline({
-      dayDate,
-      routine: {
-        classRoutines,
-        classExceptions,
-        sleepSchedules,
-        sleepOverrides,
-        externalBusyBlocks: externalBusyBlocks ?? [],
-      },
-      work: previewAsDayWork({
+  const timelineByDay = useMemo(() => {
+    const routine = {
+      classRoutines,
+      classExceptions,
+      sleepSchedules,
+      sleepOverrides,
+      externalBusyBlocks: externalBusyBlocks ?? [],
+    };
+    return new Map(
+      (result ? dayGroups : []).map(({ dayDate }) => [
         dayDate,
-        result,
-        tasks: tasks ?? [],
-        createdTaskIds: activeJob?.applyProgress?.stagedTaskIds,
-      }),
-      passedMin: passedMinutesOf(dayDate, todayDate, nowMin),
-    });
+        buildDayTimeline({
+          dayDate,
+          routine,
+          work: previewAsDayWork({
+            dayDate,
+            result: result!,
+            tasks: tasks ?? [],
+            createdTaskIds: activeJob?.applyProgress?.stagedTaskIds,
+          }),
+          passedMin: passedMinutesOf(dayDate, todayDate, nowMin),
+        }),
+      ])
+    );
   }, [
-    activeDayGroup,
     activeJob,
     classExceptions,
     classRoutines,
+    dayGroups,
     externalBusyBlocks,
     nowMin,
     result,
@@ -777,6 +786,11 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
     tasks,
     todayDate,
   ]);
+  const activeDayTimeline = activeDayGroup ? timelineByDay.get(activeDayGroup.dayDate) : undefined;
+  const allDays = useMemo(
+    () => sumDayMinutes([...timelineByDay.values()].map((timeline) => timeline.minutes)),
+    [timelineByDay]
+  );
 
   const activeTargetsCount = useMemo(
     () => targets.filter((tgt) => !tgt.paused && tgt.completedUnits < tgt.totalUnits).length,
@@ -1452,19 +1466,22 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
               <div className="p-4 sm:p-5">
                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {t('dist.availableCapacity')}
+                  {t('dist.totalTime')}
                 </p>
                 <p className="mt-1.5 font-mono text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                  {formatHoursAndMinutes(capacityOverview.availableCapacityMinutes, language)}
+                  {formatDurationCompact(dayGroups.length * DAY_MINUTES, language)}
                 </p>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  {t('dist.acrossDays', {
-                    count: formatNumber(capacityOverview.horizonDays),
-                    unit: t(
-                      capacityOverview.horizonDays === 1 ? 'dist.daySingular' : 'dist.dayPlural'
-                    ),
+                  {t('dist.daysOf24Hours', {
+                    count: formatNumber(dayGroups.length),
+                    unit: t(dayGroups.length === 1 ? 'dist.daySingular' : 'dist.dayPlural'),
                   })}
                 </p>
+                <DayTotals
+                  minutes={allDays}
+                  isWithoutWork
+                  className="text-xs text-slate-500 dark:text-slate-400"
+                />
               </div>
 
               <div className="p-4 sm:p-5">
@@ -1472,11 +1489,13 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
                   {t('dist.assignedWorkload')}
                 </p>
                 <p className="mt-1.5 font-mono text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                  {formatHoursAndMinutes(capacityOverview.assignedWorkloadMinutes, language)}
+                  {formatDurationCompact(allDays.work, language)}
                 </p>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   {t('dist.utilizationSessions', {
-                    percent: formatNumber(capacityOverview.utilizationPercent),
+                    percent: formatNumber(
+                      Math.round((allDays.work / Math.max(1, allDays.work + allDays.free)) * 100)
+                    ),
                     count: formatNumber(capacityOverview.scheduledSessionsCount),
                   })}
                 </p>
@@ -1484,10 +1503,10 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
 
               <div className="p-4 sm:p-5">
                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {t('dist.remainingCapacity')}
+                  {t('day.free')}
                 </p>
                 <p className="mt-1.5 font-mono text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                  {formatHoursAndMinutes(capacityOverview.remainingCapacityMinutes, language)}
+                  {formatDurationCompact(allDays.free, language)}
                 </p>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   {t('dist.protectedReplaced', {
@@ -1545,10 +1564,10 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
                       month: 'short',
                       day: 'numeric',
                     });
-                    const scheduledMins =
-                      group.breakdown?.scheduledMinutes ??
-                      group.tasks.reduce((sum, item) => sum + item.estimatedMinutes, 0);
-                    const availMins = group.breakdown?.availableCapacityMinutes ?? 0;
+                    const { minutes } = timelineByDay.get(group.dayDate)!;
+                    const mutedText = isSelected
+                      ? 'text-slate-200 dark:text-blue-200'
+                      : 'text-slate-500 dark:text-slate-400';
 
                     return (
                       <button
@@ -1557,7 +1576,7 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
                         role="tab"
                         aria-selected={isSelected}
                         onClick={() => setSelectedDayDate(group.dayDate)}
-                        className={`w-full min-h-[52px] px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
+                        className={`w-full min-h-[52px] px-4 py-3 text-left flex flex-wrap items-center justify-between gap-x-3 gap-y-1 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
                           isSelected
                             ? 'bg-slate-900 dark:bg-blue-600/20 text-white dark:text-blue-100'
                             : 'hover:bg-slate-50 dark:hover:bg-slate-800/40 text-slate-800 dark:text-slate-200'
@@ -1565,28 +1584,16 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
                       >
                         <div className="min-w-0">
                           <p className="text-xs font-semibold truncate">{dayLabel}</p>
-                          <p
-                            className={`text-[11px] font-mono tabular-nums ${
-                              isSelected
-                                ? 'text-slate-200 dark:text-blue-200'
-                                : 'text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
+                          <p className={`text-[11px] font-mono tabular-nums ${mutedText}`}>
                             {toLocalizedDigits(group.dayDate, language)}
                           </p>
                         </div>
                         <div className="text-right shrink-0 font-mono text-xs tabular-nums">
                           <p className="font-semibold">
-                            {formatDurationCompact(scheduledMins, language)} /{' '}
-                            {formatDurationCompact(availMins, language)}
+                            {formatDurationCompact(minutes.work, language)} /{' '}
+                            {formatDurationCompact(DAY_MINUTES, language)}
                           </p>
-                          <p
-                            className={`text-[11px] ${
-                              isSelected
-                                ? 'text-slate-200 dark:text-blue-200'
-                                : 'text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
+                          <p className={`text-[11px] ${mutedText}`}>
                             {t('dist.sessionCount', {
                               count: formatNumber(group.tasks.length),
                               unit: t(
@@ -1597,6 +1604,11 @@ export const DistributionView: React.FC<DistributionViewProps> = ({
                             })}
                           </p>
                         </div>
+                        <DayTotals
+                          minutes={minutes}
+                          isWithoutWork
+                          className={`w-full text-[11px] ${mutedText}`}
+                        />
                       </button>
                     );
                   })}

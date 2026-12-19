@@ -37,13 +37,24 @@ export function describeDayEntry(entry: DayEntry, t: Translate): string {
   return title;
 }
 
+interface DayTotalsProps {
+  minutes: DayTimelineData['minutes'];
+  /** Without the work, where that is shown next to it. */
+  isWithoutWork?: boolean;
+  className?: string;
+}
+
 /** Where the 24 hours of a day go. */
-export function DayTotals({ minutes }: { minutes: DayTimelineData['minutes'] }) {
+export function DayTotals({
+  minutes,
+  isWithoutWork,
+  className = 'text-xs text-slate-600 dark:text-slate-300',
+}: DayTotalsProps) {
   const { language, t } = useI18n();
   const length = (value: number) => formatDurationCompact(value, language);
   return (
-    <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums leading-relaxed">
-      {t('day.totals', {
+    <p className={`${className} tabular-nums leading-relaxed`}>
+      {t(isWithoutWork ? 'day.totalsRest' : 'day.totals', {
         sleep: length(minutes.sleep),
         class: length(minutes.class),
         work: length(minutes.work),

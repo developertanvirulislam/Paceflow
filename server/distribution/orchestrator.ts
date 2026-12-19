@@ -362,7 +362,7 @@ function runSingleHorizonPass(params: {
 
   const strategySummary =
     aiResult?.strategySummary ||
-    `Scheduled ${tasks.length} session(s) (${analysis.weeklyBalance.totalScheduledMinutes}m of ${analysis.weeklyBalance.totalAvailableCapacityMinutes}m usable capacity) across ${effectiveHorizonDays} day(s).`;
+    `Scheduled ${tasks.length} session(s), ${Math.floor(analysis.weeklyBalance.totalScheduledMinutes / 60)}h ${analysis.weeklyBalance.totalScheduledMinutes % 60}m of work, across ${effectiveHorizonDays} day(s).`;
 
   const weeklyPacingNote =
     aiResult?.weeklyPacingNote ||
