@@ -1,4 +1,4 @@
-import { BookOpen, Calendar, Coffee, Moon, Sun } from 'lucide-react';
+import { BookOpen, Calendar, Coffee, History, Moon, Sun } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type TranslationKey, useI18n } from '../i18n';
 import type { DayEntry, DayEntryKind, DayTimelineData } from '../utils/dayTimeline';
@@ -14,17 +14,20 @@ const ICONS: Record<Exclude<DayEntryKind, 'work'>, typeof Moon> = {
   class: BookOpen,
   calendar: Calendar,
   free: Coffee,
+  passed: History,
 };
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
 /** What an entry is, in the words of the user. */
 export function describeDayEntry(entry: DayEntry, t: Translate): string {
+  const isShort = entry.endMin - entry.startMin < SHORT_BREAK_MINUTES;
   const names: Partial<Record<DayEntryKind, TranslationKey>> = {
     sleep: entry.isAssumed ? 'day.sleepAssumed' : 'day.sleep',
     wind_down: 'day.windDown',
     wake_prep: 'day.wakePrep',
-    free: entry.endMin - entry.startMin < SHORT_BREAK_MINUTES ? 'day.break' : 'day.free',
+    free: isShort ? 'day.break' : 'day.free',
+    passed: isShort ? 'day.break' : 'day.passed',
   };
   const name = names[entry.kind];
   if (name) return t(name);
@@ -47,6 +50,7 @@ export function DayTotals({ minutes }: { minutes: DayTimelineData['minutes'] }) 
         free: length(minutes.free),
       })}
       {minutes.calendar > 0 && t('day.totalsCalendar', { calendar: length(minutes.calendar) })}
+      {minutes.passed > 0 && t('day.totalsPassed', { passed: length(minutes.passed) })}
     </p>
   );
 }
@@ -112,7 +116,7 @@ export function DayTimeline<W>({ timeline, renderWork, nowMin }: DayTimelineProp
           );
         }
         const Icon = ICONS[entry.kind];
-        const isFree = entry.kind === 'free';
+        const isFree = entry.kind === 'free' || entry.kind === 'passed';
         return (
           <li
             key={entry.key}

@@ -54,7 +54,9 @@ export type DayEntryKind =
   | 'class'
   | 'calendar'
   | 'work'
-  | 'free';
+  | 'free'
+  /** Time without anything in it that is already over. */
+  | 'passed';
 
 export interface DayEntry<W = unknown> {
   key: string;
@@ -74,7 +76,20 @@ export interface DayEntry<W = unknown> {
 export interface DayTimelineData<W = unknown> {
   entries: DayEntry<W>[];
   /** Every minute of the day once; the values add up to 1440. */
-  minutes: { sleep: number; class: number; calendar: number; work: number; free: number };
+  minutes: {
+    sleep: number;
+    class: number;
+    calendar: number;
+    work: number;
+    free: number;
+    passed: number;
+  };
+}
+
+/** How much of a day is over: all of an earlier day, none of a later one. */
+export function passedMinutesOf(dayDate: string, todayDate: string, nowMin: number): number {
+  if (dayDate === todayDate) return nowMin;
+  return dayDate < todayDate ? DAY_MINUTES : 0;
 }
 
 /** Everything that happens on one day in order of time, with the free time in between. */
@@ -82,8 +97,10 @@ export function buildDayTimeline<W>(params: {
   dayDate: string;
   routine: DayRoutineInputs;
   work: DayWork<W>[];
+  /** The minutes of this day that are over. An empty gap in them is not free time any more. */
+  passedMin?: number;
 }): DayTimelineData<W> {
-  const { dayDate, routine, work } = params;
+  const { dayDate, routine, work, passedMin = 0 } = params;
   const entries: DayEntry<W>[] = [];
   const add = (
     kind: DayEntryKind,
@@ -176,12 +193,17 @@ export function buildDayTimeline<W>(params: {
     class: claim('class'),
     calendar: claim('calendar'),
     sleep: claim('sleep', 'wind_down', 'wake_prep'),
-    free: sumMinuteTuples(open),
   };
-  for (const [start, end] of open) add('free', start, end);
+  const passed = intersectMinuteTuples(open, [[0, passedMin]]);
+  const free = subtractMinuteTuples(open, passed);
+  for (const [start, end] of passed) add('passed', start, end);
+  for (const [start, end] of free) add('free', start, end);
 
   entries.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
-  return { entries, minutes };
+  return {
+    entries,
+    minutes: { ...minutes, free: sumMinuteTuples(free), passed: sumMinuteTuples(passed) },
+  };
 }
 
 /** An end at midnight may be written as 00:00 or 24:00. */

@@ -346,8 +346,9 @@ export function EmergencyReview({
           { title: work.title, startTime: work.startTime, minutes: work.minutes, item: 'emergency' },
           ...previewAsDayWork({ dayDate, result, tasks: otherTasks }),
         ],
+        passedMin: nowMin,
       }),
-    [dayDate, routine, work, result, otherTasks]
+    [dayDate, routine, work, result, otherTasks, nowMin]
   );
 
   const describePlace = (place: SessionPlace, isDated: boolean) => {
