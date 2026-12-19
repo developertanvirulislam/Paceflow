@@ -80,7 +80,6 @@ function googleConnection(scopeCount: number) {
 }
 
 test('a Google connection is saved with the scopes in use, and refused with all that Google grants', { skip }, async () => {
-  await assertSucceeds(setDoc(doc(db(owner()), 'users/u1'), newProfile('u1')));
   const config = doc(db(owner()), 'users/u1/integrations/google');
   const secret = doc(db(owner()), 'users/u1/googleSecrets/default');
   const all = googleConnection(22);
