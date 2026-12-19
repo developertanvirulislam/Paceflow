@@ -52,6 +52,46 @@ function newProfile(uid: string) {
   };
 }
 
+/** The Google connection as googleAuthStore saves it. */
+function googleConnection(scopeCount: number) {
+  const common = {
+    ownerId: 'u1',
+    scopes: Array.from({ length: scopeCount }, (_, i) => `https://www.googleapis.com/auth/scope${i}`),
+    email: 'u1@paceflow.test',
+    connectedAtIso: '2026-12-19T12:24:04.000Z',
+    updatedAtIso: '2026-12-19T12:24:04.000Z',
+  };
+  return {
+    config: {
+      ...common,
+      connected: true,
+      selectedCalendarId: 'primary',
+      selectedTaskListId: '',
+      timeZone: 'Asia/Dhaka',
+      hasRefreshToken: false,
+    },
+    secret: {
+      ...common,
+      encryptedAccessToken: { encryptedToken: 'ab12', iv: 'cd34', authTag: 'ef56', keyVersion: 'v1' },
+      expiresAtIso: '2026-12-19T13:24:04.000Z',
+      tokenType: 'Bearer',
+    },
+  };
+}
+
+test('a Google connection is saved with the scopes in use, and refused with all that Google grants', { skip }, async () => {
+  await assertSucceeds(setDoc(doc(db(owner()), 'users/u1'), newProfile('u1')));
+  const config = doc(db(owner()), 'users/u1/integrations/google');
+  const secret = doc(db(owner()), 'users/u1/googleSecrets/default');
+  const all = googleConnection(22);
+  await assertFails(setDoc(config, all.config));
+  await assertFails(setDoc(secret, all.secret));
+  const used = googleConnection(5);
+  await assertSucceeds(setDoc(config, used.config));
+  await assertSucceeds(setDoc(secret, used.secret));
+  await assertSucceeds(setDoc(config, { ...used.config, lastSyncedAtIso: '2026-12-19T12:30:00.000Z' }));
+});
+
 /** A minimal monthly target the rules accept. */
 function newTarget(overrides: Record<string, unknown> = {}) {
   return {

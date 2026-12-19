@@ -38,6 +38,7 @@ import { PlaceAlarmModal, type PlaceAlarmSavePayload } from './components/PlaceA
 import { PlaceAlarmsView } from './components/PlaceAlarmsView';
 import { PlaceAlarmTriggerModal } from './components/PlaceAlarmTriggerModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { CalendarFollowNotice } from './components/CalendarFollowNotice';
 import { EmergencyTaskModal } from './components/EmergencyTaskModal';
 import { RescheduleModal } from './components/RescheduleModal';
 import { ScheduleResetModal } from './components/ScheduleResetModal';
@@ -51,6 +52,7 @@ import { WeeklyReflectionPrompt } from './components/WeeklyReflectionPrompt';
 import { WeeklyView } from './components/WeeklyView';
 import { signOutUser } from './firebase';
 import { useAlarmScheduler } from './hooks/useAlarmScheduler';
+import { useCalendarFollowsPlan } from './hooks/useCalendarFollowsPlan';
 import { useGoogleWorkspace } from './hooks/useGoogleWorkspace';
 import { useNotionIntegration } from './hooks/useNotionIntegration';
 import { usePlaceAlarmMonitor } from './hooks/usePlaceAlarmMonitor';
@@ -369,6 +371,13 @@ function AppShell({
   });
 
   const googleWorkspace = useGoogleWorkspace(tasks, todayDate, user);
+  const calendarFollow = useCalendarFollowsPlan({
+    uid: user?.uid,
+    tasks,
+    isConnected: googleWorkspace.isConnected,
+    onSync: googleWorkspace.followSchedule,
+    onConnect: googleWorkspace.connect,
+  });
 
   const detailTask = useMemo(
     () => (detailTaskId ? tasks.find((t) => t.id === detailTaskId) ?? null : null),
@@ -1050,6 +1059,13 @@ function AppShell({
             </div>
           )}
           <OfflineIndicator />
+          <CalendarFollowNotice
+            state={calendarFollow.state}
+            isConnecting={googleWorkspace.connecting}
+            onConnect={() => void calendarFollow.connectAndRetry()}
+            onRetry={calendarFollow.retry}
+            onDismiss={calendarFollow.dismiss}
+          />
           {resetBannerMessage && (
             <div
               role="status"
@@ -1367,6 +1383,12 @@ function AppShell({
               aiProviderSettings={aiProviderSettings}
               onGoToTargets={() => navigateToTab('month')}
               onAddEmergency={openEmergency}
+              calendarFollow={
+                calendarFollow.isOn === null
+                  ? undefined
+                  : { isOn: calendarFollow.isOn, onChange: calendarFollow.setIsOn }
+              }
+              onScheduleChanged={calendarFollow.planApplied}
             />
           )}
 
@@ -1544,7 +1566,10 @@ function AppShell({
               onGoogleConnect={googleWorkspace.connect}
               onGoogleTestConnection={googleWorkspace.testConnection}
               onGoogleRefresh={googleWorkspace.refreshWorkspace}
-              onGoogleDisconnect={googleWorkspace.disconnect}
+              onGoogleDisconnect={async () => {
+                await googleWorkspace.disconnect();
+                calendarFollow.forget();
+              }}
               onOpenScheduleReset={() => setScheduleResetOpen(true)}
             />
           )}
@@ -1695,7 +1720,10 @@ function AppShell({
           routine={dayRoutine}
           onCreateTask={createCustomTask}
           onDeleteTask={deleteTask}
-          onPlanApplied={() => setPlansAppliedElsewhere((count) => count + 1)}
+          onPlanApplied={(plan) => {
+            setPlansAppliedElsewhere((count) => count + 1);
+            calendarFollow.planApplied(plan);
+          }}
           onGoToSleep={() => {
             closeEmergency();
             navigateToTab('sleep');

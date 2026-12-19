@@ -119,6 +119,8 @@ export interface GoogleCalendarEvent {
   isAllDay: boolean;
   isBusy: boolean;
   paceflowTaskId?: string;
+  /** The PaceFlow account that made the entry; entries from before 2026-12-19 have none. */
+  paceflowOwnerId?: string;
   status?: string;
 }
 
