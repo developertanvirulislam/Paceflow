@@ -1,7 +1,7 @@
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type {
-  AvailabilityMode,
+  CapacityMode,
   RecurringWeekdayAvailability,
 } from '../shared/capacityEngine.ts';
 import {
@@ -850,7 +850,7 @@ Return 2 to 4 concrete, actionable steps sized for a calm daily workflow. recomm
         triggerReason?: string;
         availableMinutes?: number;
         weekendMinutes?: number;
-        availabilityMode?: AvailabilityMode;
+        availabilityMode?: CapacityMode;
         recurringWeeklyAvailability?: Partial<Record<WeekdayNumber, RecurringWeekdayAvailability>>;
         recoveryBufferMinutes?: number;
         targets?: TargetInput[];

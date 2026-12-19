@@ -1911,7 +1911,8 @@ test('TodayView capacity & API client regression: omits availableMinutes overrid
       forceRefresh: true,
     });
 
-    assert.equal(preview.result.dailyBreakdown[0]?.userAvailabilityMinutes, 180);
+    // No sleep schedule: awake 07:00-23:00. The 180m budget of the profile does not limit the day.
+    assert.equal(preview.result.dailyBreakdown[0]?.userAvailabilityMinutes, 960);
     assert.ok(preview.result.tasks.length >= 1);
     assert.equal(
       preview.result.tasks.reduce((sum, task) => sum + task.estimatedMinutes, 0),

@@ -1,5 +1,6 @@
 import type {
   AvailabilityMode,
+  CapacityMode,
   RecurringWeekdayAvailability,
 } from '../../shared/capacityEngine.ts';
 import {
@@ -68,7 +69,7 @@ export function validateAndResolveSchedule(params: {
   daysLeftInMonth: number;
   availableMinutes: number;
   weekendMinutes?: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   dailyAvailabilityOverrides?: Record<string, number>;
   recurringWeeklyAvailability?: Partial<Record<WeekdayNumber, RecurringWeekdayAvailability>>;
   dailyEnergyOverrides?: Record<string, 'low' | 'balanced' | 'high'>;

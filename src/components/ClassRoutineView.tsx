@@ -15,7 +15,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { AvailabilityMode } from '../../shared/capacityEngine';
+import type { CapacityMode } from '../../shared/capacityEngine';
 import {
   addDaysToDateStr,
   computeEffectiveClassSessions,
@@ -60,7 +60,7 @@ interface ClassRoutineViewProps {
   sleepOverrides?: SleepOverride[];
   dailyCapacityMinutes: number;
   weekendCapacityMinutes: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   onCreateRoutine: (input: ClassRoutineInput) => Promise<string | null>;
   onEditRoutineWithScope: (params: {
     existingRoutine: ClassRoutine;

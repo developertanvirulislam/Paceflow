@@ -1,5 +1,5 @@
 import {
-  type AvailabilityMode,
+  type CapacityMode,
   computeDailyCapacitySchedule,
   type DayCapacityComputation,
   mergeMinuteTuples,
@@ -294,7 +294,7 @@ function resolveCapacityMapForPreview(params: {
   tasks: DailyTask[];
   availableMinutes: number;
   weekendMinutes: number;
-  availabilityMode: AvailabilityMode;
+  availabilityMode: CapacityMode;
   dailyOverrides?: Record<string, number>;
   customRecoveryEnabled?: boolean;
   recoveryBufferMinutes?: number;
@@ -424,7 +424,7 @@ export function deriveLiveDaySummaries(params: {
   tasks: DailyTask[];
   availableMinutes: number;
   weekendMinutes: number;
-  availabilityMode: AvailabilityMode;
+  availabilityMode: CapacityMode;
   dailyOverrides?: Record<string, number>;
   customRecoveryEnabled?: boolean;
   recoveryBufferMinutes?: number;
@@ -633,7 +633,7 @@ export function buildDailyTimelineItems(params: {
   subcategories?: SubcategoryEntity[];
   availableMinutes: number;
   weekendMinutes: number;
-  availabilityMode: AvailabilityMode;
+  availabilityMode: CapacityMode;
   dailyOverrides?: Record<string, number>;
   customRecoveryEnabled?: boolean;
   recoveryBufferMinutes?: number;

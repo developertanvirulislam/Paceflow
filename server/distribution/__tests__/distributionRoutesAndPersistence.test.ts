@@ -4157,7 +4157,8 @@ test('Security & Ownership: rejects unauthorized target/task/AI IDs and forged s
       assert.equal(res.json.code, 'forbidden', `${tc.label}: expected forbidden`);
     }
 
-    // 3. Authoritative server-loaded preview (no forged fields): respects 120m profile (110m net after default 10m recovery), class 09:00-11:00, and server GCal 14:00-15:00
+    // 3. Authoritative server-loaded preview (no forged fields): awake 06:50-23:00 (970m) minus class 09:00-11:00,
+    // server GCal 14:00-15:00 and the 45m reserve. The 120m budget of the profile does not limit the day.
     const authPreview = await apiJson(ctx.baseUrl, '/api/distribution/preview', {
       method: 'POST',
       token: USER_1.idToken,
@@ -4179,13 +4180,15 @@ test('Security & Ownership: rejects unauthorized target/task/AI IDs and forged s
         configuredBudgetMinutes?: number;
       }>;
     };
-    assert.equal(authResult.dailyBreakdown[0]?.availableCapacityMinutes, 110);
-    const totalDayMinutes = authResult.tasks.reduce((sum, t) => sum + t.estimatedMinutes, 0);
-    assert.ok(totalDayMinutes > 0 && totalDayMinutes <= 110);
+    assert.equal(authResult.dailyBreakdown[0]?.availableCapacityMinutes, 970 - 120 - 60 - 45);
+    // Both labs fit into the day, and never collide with the server class or the server GCal block
+    assert.equal(authResult.tasks.reduce((sum, t) => sum + t.estimatedMinutes, 0), 120);
     for (const t of authResult.tasks) {
-      // Must never collide with server class (09:00-11:00) or server GCal block (14:00-15:00)
-      assert.notEqual(t.scheduledTime, '09:00');
-      assert.notEqual(t.scheduledTime, '14:00');
+      const [h, m] = t.scheduledTime!.split(':').map(Number);
+      const start = h * 60 + m;
+      for (const [busyStart, busyEnd] of [[9 * 60, 11 * 60], [14 * 60, 15 * 60]]) {
+        assert.ok(start >= busyEnd || start + t.estimatedMinutes <= busyStart, t.scheduledTime);
+      }
     }
 
     // Bounded downward check-in on horizon='today' succeeds cleanly (60m budget -> 54m net after 6m recovery)

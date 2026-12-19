@@ -1,7 +1,12 @@
 import crypto from 'crypto';
 import express, { type Router } from 'express';
 import type { CapacityBusyBlockInput } from '../../shared/capacityEngine.ts';
-import { DEFAULT_USER_TIMEZONE, getTodayDateInTimeZone } from '../../shared/classRoutine.ts';
+import {
+  DEFAULT_USER_TIMEZONE,
+  getCurrentHHMMInTimeZone,
+  getTodayDateInTimeZone,
+  hhmmToMinutes,
+} from '../../shared/classRoutine.ts';
 import { aiService as defaultAIService } from '../ai/aiService.ts';
 import { AIServiceError } from '../ai/types.ts';
 import { sanitizeSecretText } from '../ai/validation.ts';
@@ -61,6 +66,8 @@ export interface DistributionRouterDeps {
     datesToPlan: string[];
     timeZone: string;
   }) => Promise<CapacityBusyBlockInput[]>;
+  /** The current time; tests set their own. */
+  now?: () => Date;
 }
 
 class DistributionInputError extends Error {
@@ -268,6 +275,7 @@ async function resolveAndValidatePreviewRequest(params: {
   authUser: NonNullable<AuthenticatedRequest['authUser']>;
   client: DistributionFirestoreClient;
   loadExternalBusyBlocks?: DistributionRouterDeps['loadExternalBusyBlocks'];
+  now?: DistributionRouterDeps['now'];
 }): Promise<{
   engineRequest: DistributionEngineRequest;
   idempotencyKey?: string;
@@ -321,7 +329,8 @@ async function resolveAndValidatePreviewRequest(params: {
   const distributionMode: DistributionEngineRequest['distributionMode'] =
     v.distributionMode ?? 'manual';
   const timeZone = v.timeZone ?? DEFAULT_USER_TIMEZONE;
-  const todayDate = v.todayDate ?? getTodayDateInTimeZone(timeZone);
+  const now = params.now?.() ?? new Date();
+  const todayDate = v.todayDate ?? getTodayDateInTimeZone(timeZone, now);
 
   const datesToPlan =
     v.datesToPlan && v.datesToPlan.length > 0
@@ -474,7 +483,6 @@ async function resolveAndValidatePreviewRequest(params: {
   }
 
   // Enforce authoritative server capacity profile when loaded from server userProfile
-  let availabilityMode = v.availabilityMode;
   let availableMinutes = v.availableMinutes;
   let weekendMinutes = v.weekendMinutes;
   let weekendDays = v.weekendDays;
@@ -569,11 +577,13 @@ async function resolveAndValidatePreviewRequest(params: {
       }
     }
 
-    availabilityMode = serverMode;
-    availableMinutes =
-      horizon === 'today' && typeof v.availableMinutes === 'number'
-        ? v.availableMinutes
-        : serverDaily;
+    availableMinutes = serverDaily;
+    if (horizon === 'today' && typeof v.availableMinutes === 'number') {
+      dailyAvailabilityOverrides = {
+        ...dailyAvailabilityOverrides,
+        [todayDate]: v.availableMinutes,
+      };
+    }
     weekendMinutes = serverWeekend;
     weekendDays = serverWeekendDays;
     recoveryBufferMinutes = serverRecovery;
@@ -597,7 +607,15 @@ async function resolveAndValidatePreviewRequest(params: {
     timeZone,
     energyLevel: v.energyLevel,
     situationNote: v.situationNote,
-    availabilityMode,
+    // A plan uses all awake time outside classes, calendar events and locked tasks. The daily
+    // budget in the profile does not limit it; minutes sent for one date do.
+    availabilityMode: 'full_day',
+    ...(todayDate === getTodayDateInTimeZone(timeZone, now)
+      ? {
+          elapsedTodayMinutes:
+            Math.ceil(hhmmToMinutes(getCurrentHHMMInTimeZone(timeZone, now)) / 5) * 5,
+        }
+      : {}),
     availableMinutes,
     weekendMinutes,
     weekendDays,
@@ -676,6 +694,7 @@ export function createDistributionRouter(deps: DistributionRouterDeps = {}): {
           authUser,
           client,
           loadExternalBusyBlocks: deps.loadExternalBusyBlocks,
+          now: deps.now,
         });
 
       if (engineRequest.distributionMode === 'ai' && engineRequest.preferredProvider) {
@@ -910,6 +929,7 @@ export function createDistributionRouter(deps: DistributionRouterDeps = {}): {
           authUser,
           client,
           loadExternalBusyBlocks: deps.loadExternalBusyBlocks,
+          now: deps.now,
         });
 
         if (engineRequest.distributionMode === 'ai' && engineRequest.preferredProvider) {

@@ -9,6 +9,7 @@ import {
   TIME_WINDOW_BOUNDS,
   type TimeWindowKeyExtended,
 } from '../../shared/schedulingPreferences.ts';
+import { SHORTEST_SESSION_MINUTES, unitsAfterShortening } from './sessionLengths.ts';
 import type {
   DayAvailability,
   EnginePriority,
@@ -39,6 +40,15 @@ function minutesToHHMM(min: number): string {
   const clamped = Math.max(0, Math.min(1439, Math.round(min)));
   return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
 }
+
+/** 'full_day' plans may use every awake hour, also the ones outside the usual daytime. */
+const AWAKE_HOURS: OrderedTimeWindow = {
+  key: 'awake_hours',
+  startMin: 0,
+  endMin: 1440,
+  label: 'Awake hours',
+  isPreferred: false,
+};
 
 function buildOrderedWindows(candidate: SessionCandidate): {
   preferred: OrderedTimeWindow[];
@@ -186,6 +196,45 @@ function findFirstSlotInWindow(params: {
   return null;
 }
 
+interface FreeSlot {
+  startMin: number;
+  endMin: number;
+}
+
+/** The free slot closest to a wanted start time; of two equally close ones the later. */
+function findNearestSlot(
+  freeIntervals: Array<[number, number]>,
+  wantedStartMin: number,
+  durationMinutes: number
+): FreeSlot | null {
+  let best: FreeSlot | null = null;
+  for (const [ivStart, ivEnd] of freeIntervals) {
+    if (ivEnd - ivStart < durationMinutes) continue;
+    const startMin = Math.min(Math.max(wantedStartMin, ivStart), ivEnd - durationMinutes);
+    if (!best || Math.abs(startMin - wantedStartMin) <= Math.abs(best.startMin - wantedStartMin)) {
+      best = { startMin, endMin: startMin + durationMinutes };
+    }
+  }
+  return best;
+}
+
+/** The longest free stretch, cut to the session's length; null when only short slivers are free. */
+function findLongestSlot(
+  freeIntervals: Array<[number, number]>,
+  durationMinutes: number
+): FreeSlot | null {
+  let best: [number, number] | null = null;
+  for (const iv of freeIntervals) {
+    if (!best || iv[1] - iv[0] > best[1] - best[0]) best = iv;
+  }
+  if (!best || best[1] - best[0] < Math.min(SHORTEST_SESSION_MINUTES, durationMinutes)) return null;
+  return { startMin: best[0], endMin: Math.min(best[1], best[0] + durationMinutes) };
+}
+
+function shorteningNote(fromMinutes: number, toMinutes: number): string {
+  return ` Shortened from ${fromMinutes} to ${toMinutes} minutes so that every daily task fits into the day.`;
+}
+
 function diagnoseWindowBlocker(params: {
   day: DayAvailability;
   window: OrderedTimeWindow;
@@ -282,13 +331,56 @@ export function optimizeTimeSlots(params: {
       );
     }
 
-    for (const cand of orderedCandidates) {
+    const isFullDay = day.computation.availabilityMode === 'full_day';
+
+    /**
+     * Last way to give a daily session its time: the longest flexible daily session of the day ends
+     * earlier, and the new one takes the freed end.
+     */
+    const takeFromLongestSession = (minutes: number, notBeforeMin: number): FreeSlot | null => {
+      const halfOf = (p: PlacedSession) => Math.floor(p.estimatedMinutes / 10) * 5;
+      const donor = placedSessions
+        .filter((p) => p.dayDate === dayDate && p.isRegularMust && !p.isFixedTime)
+        .filter((p) => halfOf(p) >= SHORTEST_SESSION_MINUTES)
+        .filter((p) => p.endMin - Math.min(minutes, halfOf(p)) >= notBeforeMin)
+        .sort(
+          (a, b) =>
+            b.estimatedMinutes - a.estimatedMinutes ||
+            PRIORITY_RANK[b.priority] - PRIORITY_RANK[a.priority]
+        )[0];
+      if (!donor) return null;
+      const given = Math.min(minutes, halfOf(donor));
+      const slot = { startMin: donor.endMin - given, endMin: donor.endMin };
+
+      const before = donor.estimatedMinutes;
+      const occupied = day.occupiedIntervals.find(
+        (o) => o.kind === 'task' && o.workKey === donor.workKey && o.startMin === donor.startMin
+      );
+      if (occupied) occupied.endMin = slot.startMin;
+      donor.endMin = slot.startMin;
+      donor.endTime = minutesToHHMM(slot.startMin);
+      donor.estimatedMinutes = before - given;
+      donor.plannedUnits = unitsAfterShortening(
+        donor.plannedUnits,
+        donor.unitLabel,
+        donor.estimatedMinutes / before
+      );
+      donor.shortenedFromMinutes ??= before;
+      donor.scheduleExplanation = {
+        ...donor.scheduleExplanation,
+        summary: `Placed in ${donor.timeBlock} slot (${donor.scheduledTime}–${donor.endTime}).${shorteningNote(donor.shortenedFromMinutes, donor.estimatedMinutes)}`,
+      };
+      return slot;
+    };
+
+    for (const [candIndex, cand] of orderedCandidates.entries()) {
       const item = cand.item;
 
       // Determine earliestStartMin on dayDate from same-day dependencies and required breaks
       let earliestStartMin = allowsLateNightPreDawnSlots(item.effectivePrefs)
         ? 0
         : STANDARD_DAYTIME_START_MIN;
+      let afterPrerequisitesMin = 0;
 
       let blockedByDep: string | undefined;
       for (const depKey of cand.dependsOnSessionKeys) {
@@ -303,9 +395,8 @@ export function optimizeTimeSlots(params: {
         }
         if (depPlaced.dayDate === dayDate) {
           const minNext = depPlaced.endMin + item.requiredBreakMinutes;
-          if (minNext > earliestStartMin) {
-            earliestStartMin = minNext;
-          }
+          afterPrerequisitesMin = Math.max(afterPrerequisitesMin, minNext);
+          earliestStartMin = Math.max(earliestStartMin, minNext);
         }
       }
 
@@ -319,6 +410,9 @@ export function optimizeTimeSlots(params: {
       }
 
       const { preferred, fallback } = buildOrderedWindows(cand);
+      // Daily and target-date work happens on its day even when its usual time is taken or over.
+      // Only a one-time appointment is bound to its time.
+      const canLeaveFixedTime = item.isFixedTime && (cand.isRegularMust || Boolean(item.isPacedSession));
 
       let chosenSlot: { startMin: number; endMin: number; window: OrderedTimeWindow } | null = null;
       for (const win of preferred) {
@@ -345,27 +439,58 @@ export function optimizeTimeSlots(params: {
           });
           if (hit) {
             chosenSlot = { ...hit, window: win };
-            const primaryPref = preferred[0];
-            const blocker = primaryPref
-              ? diagnoseWindowBlocker({ day, window: primaryPref })
-              : { reasonCode: 'preferred_window_unavailable' as const };
-            const resolvedClass = classifyTimeWindowFromMinutes(hit.startMin);
-            softShifts.push({
-              sessionKey: cand.sessionKey,
-              workKey: item.workKey,
-              targetId: item.targetId,
-              title: item.title,
-              dayDate,
-              requestedWindow: primaryPref?.label || 'Preferred window',
-              resolvedWindow: `${resolvedClass.label} (${minutesToHHMM(hit.startMin)}–${minutesToHHMM(hit.endMin)})`,
-              blockerTitle: blocker.blockerTitle,
-              reason: blocker.blockerTitle
-                ? `Preferred window blocked by "${blocker.blockerTitle}"; placed in ${resolvedClass.label}.`
-                : `Preferred window unavailable on ${dayDate}; shifted to ${resolvedClass.label}.`,
-            });
             break;
           }
         }
+      }
+
+      if (!chosenSlot) {
+        const openTime = intersectMinuteTuples(day.freeIntervals, [
+          isFullDay ? [afterPrerequisitesMin, 1440] : [earliestStartMin, 23 * 60 + 30],
+        ]);
+        const minutes = cand.estimatedMinutes;
+        let hit: FreeSlot | null = null;
+        if (canLeaveFixedTime) {
+          const wantedStartMin = preferred[0].startMin;
+          const laterFixedTimes = orderedCandidates
+            .slice(candIndex + 1)
+            .filter((c) => c.item.isFixedTime)
+            .map((c) => buildOrderedWindows(c).preferred[0])
+            .filter((w) => w.key === 'custom_range' || w.key === 'fixed_slot')
+            .map((w): [number, number] => [w.startMin, w.endMin]);
+          hit =
+            findNearestSlot(subtractMinuteTuples(openTime, laterFixedTimes), wantedStartMin, minutes) ??
+            findNearestSlot(openTime, wantedStartMin, minutes);
+        } else if (isFullDay && !item.isFixedTime) {
+          hit = findNearestSlot(openTime, 0, minutes);
+        }
+        if (!hit && cand.isRegularMust) {
+          hit =
+            findLongestSlot(openTime, minutes) ??
+            takeFromLongestSession(minutes, isFullDay ? afterPrerequisitesMin : earliestStartMin);
+        }
+        if (hit) chosenSlot = { ...hit, window: AWAKE_HOURS };
+      }
+
+      if (chosenSlot && !chosenSlot.window.isPreferred) {
+        const primaryPref = preferred[0];
+        const blocker = primaryPref
+          ? diagnoseWindowBlocker({ day, window: primaryPref })
+          : { reasonCode: 'preferred_window_unavailable' as const };
+        const resolvedClass = classifyTimeWindowFromMinutes(chosenSlot.startMin);
+        softShifts.push({
+          sessionKey: cand.sessionKey,
+          workKey: item.workKey,
+          targetId: item.targetId,
+          title: item.title,
+          dayDate,
+          requestedWindow: primaryPref?.label || 'Preferred window',
+          resolvedWindow: `${resolvedClass.label} (${minutesToHHMM(chosenSlot.startMin)}–${minutesToHHMM(chosenSlot.endMin)})`,
+          blockerTitle: blocker.blockerTitle,
+          reason: blocker.blockerTitle
+            ? `Preferred window blocked by "${blocker.blockerTitle}"; placed in ${resolvedClass.label}.`
+            : `Preferred window unavailable on ${dayDate}; shifted to ${resolvedClass.label}.`,
+        });
       }
 
       if (!chosenSlot) {
@@ -373,7 +498,8 @@ export function optimizeTimeSlots(params: {
         const blocker = primaryPref
           ? diagnoseWindowBlocker({ day, window: primaryPref })
           : { reasonCode: 'insufficient_daily_capacity' as const };
-        const reasonCode: ConflictReasonCode = item.isFixedTime
+        const isBoundToTime = item.isFixedTime && !canLeaveFixedTime;
+        const reasonCode: ConflictReasonCode = isBoundToTime
           ? blocker.reasonCode === 'preferred_window_unavailable'
             ? 'fixed_time_unavailable'
             : blocker.reasonCode
@@ -384,7 +510,7 @@ export function optimizeTimeSlots(params: {
           reasonCode,
           blockerTitle: blocker.blockerTitle,
           requestedWindow: primaryPref?.label,
-          reason: item.isFixedTime
+          reason: isBoundToTime
             ? `Fixed window (${primaryPref?.label || 'requested time'}) is blocked on ${dayDate}${blocker.blockerTitle ? ` by "${blocker.blockerTitle}"` : ''}.`
             : `No contiguous ${cand.estimatedMinutes}m slot open on ${dayDate} after existing commitments.`,
         });
@@ -409,8 +535,11 @@ export function optimizeTimeSlots(params: {
       const scheduledTime = minutesToHHMM(chosenSlot.startMin);
       const endTime = minutesToHHMM(chosenSlot.endMin);
       const timeBlock = inferTimeBlockFromMinutesShared(chosenSlot.startMin);
+      const estimatedMinutes = chosenSlot.endMin - chosenSlot.startMin;
+      const wantedMinutes = cand.shortenedFromMinutes ?? cand.estimatedMinutes;
+      const atFixedTime = item.isFixedTime && chosenSlot.window.isPreferred;
 
-      const preferenceMatch = item.isFixedTime
+      const preferenceMatch = atFixedTime
         ? 'fixed_locked'
         : chosenSlot.window.key === 'anytime'
         ? 'flexible_fit'
@@ -443,8 +572,13 @@ export function optimizeTimeSlots(params: {
         scheduledTime,
         endTime,
         timeBlock,
-        estimatedMinutes: cand.estimatedMinutes,
-        plannedUnits: cand.plannedUnits,
+        estimatedMinutes,
+        ...(estimatedMinutes < wantedMinutes ? { shortenedFromMinutes: wantedMinutes } : {}),
+        plannedUnits: unitsAfterShortening(
+          cand.plannedUnits,
+          item.unitLabel,
+          estimatedMinutes / cand.estimatedMinutes
+        ),
         preservedCompletedUnits: item.preservedCompletedUnits,
         alreadyCompletedMinutes: item.alreadyCompletedMinutes,
         unitLabel: item.unitLabel,
@@ -461,7 +595,7 @@ export function optimizeTimeSlots(params: {
         priority: item.priority,
         dueDate: item.dueDate,
         isRegularMust: cand.isRegularMust,
-        isFixedTime: item.isFixedTime,
+        isFixedTime: atFixedTime,
         splitGroupId: cand.splitGroupId,
         partIndex: cand.partIndex,
         partTotal: cand.partTotal,
@@ -474,9 +608,10 @@ export function optimizeTimeSlots(params: {
         scheduleExplanation: {
           preferenceMatch,
           summary:
-            preferenceMatch === 'fallback_window'
+            (preferenceMatch === 'fallback_window'
               ? `Placed in open ${timeBlock} slot (${scheduledTime}–${endTime}) after preferred window conflict.`
-              : `Placed in ${timeBlock} slot (${scheduledTime}–${endTime}) respecting capacity and constraints.`,
+              : `Placed in ${timeBlock} slot (${scheduledTime}–${endTime}) respecting capacity and constraints.`) +
+            (estimatedMinutes < wantedMinutes ? shorteningNote(wantedMinutes, estimatedMinutes) : ''),
           appliedConstraints: appliedConstraints.slice(0, 12),
           preferenceSource: item.provenance,
         },

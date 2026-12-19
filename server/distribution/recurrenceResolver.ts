@@ -357,7 +357,10 @@ export function resolveRecurrenceSchedule(params: {
             ? [...openDates].sort().slice(0, Math.max(0, item.maxOccurrences))
             : openDates;
       }
+      let unitsLeft = item.unitsLeft ?? Infinity;
       for (const dayDate of occurrenceDates) {
+        const plannedUnits = Math.min(item.plannedUnits, unitsLeft);
+        unitsLeft = Number((unitsLeft - plannedUnits).toFixed(2));
         const sourceTaskId = item.sourceTaskIdByDate?.[dayDate] ?? item.sourceTaskId;
         const list = mandatoryByDate.get(dayDate) ?? [];
         list.push({
@@ -366,7 +369,7 @@ export function resolveRecurrenceSchedule(params: {
           dayDate,
           item: sourceTaskId === item.sourceTaskId ? item : { ...item, sourceTaskId },
           estimatedMinutes: item.remainingMinutes,
-          plannedUnits: item.plannedUnits,
+          plannedUnits,
           reason: `Mandatory recurring occurrence on ${dayDate}.`,
         });
         mandatoryByDate.set(dayDate, list);

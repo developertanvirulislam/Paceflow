@@ -992,7 +992,7 @@ test('12. Regular Must plannedUnits remains stable when unlimitedHorizon expands
     environmentCategoryId: 'env_reading',
     subcategoryId: 'sub_must_units',
     unitLabel: 'minutes',
-    totalUnits: 120,
+    totalUnits: 1200, // more than the whole horizon plans, so no occurrence is limited by the total
     completedUnits: 0,
     defaultSessionMinutes: 30, // 30m / 1m = 30 minutes per occurrence
     splittable: false,
@@ -1376,7 +1376,7 @@ test('15. Incomplete mandatory recurrence blocks dependent target work', () => {
       datesToPlan: ['2026-11-30', '2026-12-01'],
       availableMinutes: 240,
       dailyAvailabilityOverrides: {
-        '2026-11-30': 30,
+        '2026-11-30': 0,
         '2026-12-01': 90,
       },
       subcategories: [dailySub],
@@ -1409,12 +1409,12 @@ test('15. Incomplete mandatory recurrence blocks dependent target work', () => {
   const prerequisiteSessions = res.tasks.filter((t) => t.targetId === 't_daily_prerequisite');
   assert.deepEqual(
     prerequisiteSessions.map((t) => [t.dayDate, t.estimatedMinutes]),
-    [['2026-11-30', 30], ['2026-12-01', 30], ['2026-12-01', 30]]
+    [['2026-12-01', 30], ['2026-12-01', 30]]
   );
   assert.equal(
     res.tasks.some((t) => t.targetId === 't_dependent_after_daily'),
     false,
-    'A partially allocated mandatory occurrence must not satisfy a target-level dependency.'
+    'A missing mandatory occurrence must not satisfy a target-level dependency.'
   );
   assert.ok(
     res.unscheduledItems.some(

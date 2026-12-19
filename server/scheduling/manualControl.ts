@@ -1,5 +1,5 @@
 import {
-  type AvailabilityMode,
+  type CapacityMode,
   computeDailyCapacitySchedule,
   type DayCapacityStatus,
   type RecurringWeekdayAvailability,
@@ -72,7 +72,7 @@ export interface SchedulingContextInput {
   todayDate: string;
   availableMinutes?: number;
   weekendMinutes?: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   dailyAvailabilityOverrides?: Record<string, number>;
   recurringWeeklyAvailability?: Partial<Record<WeekdayNumber, RecurringWeekdayAvailability>>;
   recoveryBufferMinutes?: number;

@@ -12,7 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import {
-  type AvailabilityMode,
+  type CapacityMode,
   computeDailyCapacitySchedule,
   isWeekendIsoDateUTC,
 } from '../../shared/capacityEngine';
@@ -51,7 +51,7 @@ interface CalendarViewProps {
   monthKey: string;
   dailyCapacityMinutes: number;
   weekendCapacityMinutes: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   sleepSchedules?: SleepScheduleDay[];
   sleepOverrides?: SleepOverride[];
   targets: MonthlyTarget[];

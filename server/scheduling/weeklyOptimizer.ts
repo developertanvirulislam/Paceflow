@@ -1,5 +1,5 @@
 import {
-  type AvailabilityMode,
+  type CapacityMode,
   type AvailabilitySource,
   computeDailyCapacitySchedule,
   type DayCapacityStatus,
@@ -199,7 +199,7 @@ export interface DailyCapacityBreakdown {
   userAvailabilityMinutes: number;
   configuredBudgetMinutes?: number;
   rawAvailabilityMinutes?: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   availabilitySource?: AvailabilitySource;
   sleepMinutes: number;
   windDownMinutes: number;
@@ -452,7 +452,7 @@ export function optimizeWeeklyWorkload(params: {
   daysLeftInMonth: number;
   availableMinutes: number;
   weekendMinutes?: number;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
   dailyAvailabilityOverrides?: Record<string, number>;
   recurringWeeklyAvailability?: Partial<Record<WeekdayNumber, RecurringWeekdayAvailability>>;
   dailyEnergyOverrides?: Record<string, 'low' | 'balanced' | 'high'>;

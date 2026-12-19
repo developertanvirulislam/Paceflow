@@ -1,8 +1,8 @@
 import type { PerformanceProfile } from '../../shared/adaptiveLearning.ts';
 import type {
-  AvailabilityMode,
   AvailabilitySource,
   CapacityBusyBlockInput,
+  CapacityMode,
   DayCapacityComputation,
   DayCapacityStatus,
   RecurringWeekdayAvailability,
@@ -144,7 +144,9 @@ export interface DistributionEngineRequest {
   timeZone?: string;
   energyLevel?: EnergyLevel;
   situationNote?: string;
-  availabilityMode?: AvailabilityMode;
+  availabilityMode?: CapacityMode;
+  /** Minutes of `todayDate` that have already passed; nothing is planned in them. */
+  elapsedTodayMinutes?: number;
   availableMinutes?: number | null;
   weekendMinutes?: number | null;
   weekendDays?: WeekdayNumber[];
@@ -174,6 +176,8 @@ export interface DistributionEngineRequest {
 export interface NormalizedWorkItem {
   /** Recurring work in session-count units (days, sessions): never schedule more days than units remain. */
   maxOccurrences?: number;
+  /** Recurring work in amounts (pages, campaigns): what is left. Sessions after that carry 0 units. */
+  unitsLeft?: number;
   /** Recurring target: days that already have a session (done, locked, running or skipped). */
   skipDates?: string[];
   /** Recurring target: the old task whose details the new session of that day keeps. */
@@ -290,6 +294,12 @@ export interface DayAvailability {
   dayDate: string;
   computation: DayCapacityComputation;
   usableCapacityMinutes: number;
+  /** Today, when some of it has already passed. */
+  isPartlyOver?: boolean;
+  /** Lower ceilings when the day's free gaps are too short for its sessions. */
+  requiredWorkLimitMinutes?: number;
+  /** The same for work that may also go to another day; counts all work of the day. */
+  movableWorkLimitMinutes?: number;
   allocatedMinutes: number;
   remainingCapacityMinutes: number;
   baseFreeIntervals: Array<[number, number]>;
@@ -310,6 +320,8 @@ export interface AllocatedWorkChunk {
   dayDate: string;
   item: NormalizedWorkItem;
   allocatedMinutes: number;
+  /** Set when the session is shorter than planned because the day is crowded. */
+  shortenedFromMinutes?: number;
   plannedUnits: number;
   isRegularMust: boolean;
   allocationReason: string;
@@ -350,6 +362,8 @@ export interface SessionCandidate {
   dayDate: string;
   item: NormalizedWorkItem;
   estimatedMinutes: number;
+  /** Set when the session is shorter than planned because the day is crowded. */
+  shortenedFromMinutes?: number;
   plannedUnits: number;
   isRegularMust: boolean;
   splitGroupId?: string;
@@ -385,6 +399,8 @@ export interface PlacedSession {
   endTime: string;
   timeBlock: TimeBlock;
   estimatedMinutes: number;
+  /** Set when the session is shorter than planned because the day is crowded. */
+  shortenedFromMinutes?: number;
   plannedUnits: number;
   preservedCompletedUnits: number;
   alreadyCompletedMinutes: number;
@@ -505,6 +521,8 @@ export interface DistributionDraftOutput extends AIDistributedTaskDraft {
   completedUnits?: number;
   alreadyCompletedMinutes?: number;
   isRegularMust?: boolean;
+  /** Set when the session is shorter than planned because the day is crowded. */
+  shortenedFromMinutes?: number;
   dependsOnSessionKeys?: string[];
   recurrence?: TaskRecurrence;
 }

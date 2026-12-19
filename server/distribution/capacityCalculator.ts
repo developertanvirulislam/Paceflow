@@ -46,6 +46,9 @@ export function calculateHorizonCapacity(params: {
     dailyAvailabilityOverrides: request.dailyAvailabilityOverrides,
     recurringWeeklyAvailability: request.recurringWeeklyAvailability,
     recoveryBufferMinutes: request.recoveryBufferMinutes,
+    ...(request.elapsedTodayMinutes
+      ? { elapsedToday: { dayDate: request.todayDate, minutes: request.elapsedTodayMinutes } }
+      : {}),
     classSessions: request.classSessions,
     classRoutines: request.classRoutines,
     classExceptions: request.classExceptions,
@@ -105,6 +108,7 @@ export function calculateHorizonCapacity(params: {
       dayDate,
       computation: comp,
       usableCapacityMinutes: comp.availableCapacityMinutes,
+      ...(request.elapsedTodayMinutes && dayDate === request.todayDate ? { isPartlyOver: true } : {}),
       allocatedMinutes: 0,
       remainingCapacityMinutes: comp.availableCapacityMinutes,
       baseFreeIntervals: baseFreeIntervals.map(([s, e]) => [s, e]),
